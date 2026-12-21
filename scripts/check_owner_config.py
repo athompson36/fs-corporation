@@ -117,7 +117,13 @@ def main() -> int:
     )
     github_core = all(file_configured(env, k) for k in (
         "GITHUB_APP_ID", "GITHUB_INSTALLATION_ID", "GITHUB_PRIVATE_KEY_FILE"))
-    model_ready = file_configured(env, "MODEL_PROVIDER_API_KEY") or file_configured(env, "ANTHROPIC_API_KEY")
+    model_ready = (
+        file_configured(env, "MODEL_PROVIDER_API_KEY")
+        or file_configured(env, "OPENAI_API_KEY")
+        or file_configured(env, "ANTHROPIC_API_KEY")
+        or file_configured(env, "GEMINI_API_KEY")
+        or file_configured(env, "GOOGLE_API_KEY")
+    )
     print(f"\nSummary: {required_missing} required env gaps (excludes optional keys)")
     print(f"  GitHub pilot ready: {'yes' if github_core else 'no'}")
     print(f"  Model v1 ready: {'yes' if model_ready else 'no'}")

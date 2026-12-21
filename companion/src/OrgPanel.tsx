@@ -1,7 +1,8 @@
 import { type Dispatch, type ReactNode, type SetStateAction } from "react";
-import type { ApiClient, HeadDispatch, OrgDepartment, WorkerCard } from "./api/client";
+import type { ApiClient, HeadDispatch, OrgDepartment, SpriteSetSpec, WorkerCard } from "./api/client";
 import { ManageClusters } from "./ManageClusters";
 import { ModeSwitch, type PanelMode } from "./ModeSwitch";
+import { SpriteAvatar, SpriteCustomizer } from "./world/SpriteAvatar";
 
 type FormStatus = { ok: boolean; text: string };
 
@@ -40,6 +41,7 @@ type OrgPanelProps = {
   setWorkerLookupId: Dispatch<SetStateAction<string>>;
   workerCard: WorkerCard | null;
   setWorkerCard: Dispatch<SetStateAction<WorkerCard | null>>;
+  spriteSets: SpriteSetSpec[];
   setFormStatus: Dispatch<SetStateAction<Record<string, FormStatus>>>;
   runAction: (
     key: string,
@@ -64,7 +66,7 @@ export function OrgPanel(props: OrgPanelProps) {
     positionReportsTo, setPositionReportsTo, releaseAssignmentId, setReleaseAssignmentId,
     assignDispatchId, setAssignDispatchId, assignAssignee, setAssignAssignee,
     assignAction, setAssignAction, assignCost, setAssignCost,
-    workerLookupId, setWorkerLookupId, workerCard, setWorkerCard,
+    workerLookupId, setWorkerLookupId, workerCard, setWorkerCard, spriteSets,
     setFormStatus, runAction, status, scopeNotice,
     mode, onModeChange, manageGroup, onManageGroupChange,
   } = props;
@@ -465,10 +467,34 @@ export function OrgPanel(props: OrgPanelProps) {
                 {status("worker-card")}
                 {workerCard && (
                   <div className="muted" style={{ marginTop: "0.75rem" }}>
-                    <strong>{workerCard.identity.display_name}</strong>
-                    <div>{workerCard.identity.headline || "No headline"}</div>
-                    <div>Position: {workerCard.identity.position_id}</div>
-                    <div>Sprite: {workerCard.sprite?.sprite_set || workerCard.sprite_placeholder.label}</div>
+                    <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", marginBottom: "0.5rem" }}>
+                      <SpriteAvatar
+                        employeeId={workerCard.identity.id}
+                        displayName={workerCard.identity.display_name}
+                        sprite={workerCard.sprite}
+                        size={72}
+                      />
+                      <div>
+                        <strong>{workerCard.identity.display_name}</strong>
+                        <div>{workerCard.identity.headline || "No headline"}</div>
+                        <div>Position: {workerCard.identity.position_id}</div>
+                        <div>Sprite: {workerCard.sprite?.sprite_set || workerCard.sprite_placeholder.label}</div>
+                      </div>
+                    </div>
+                    <SpriteCustomizer
+                      employeeId={workerCard.identity.id}
+                      displayName={workerCard.identity.display_name}
+                      initialSprite={workerCard.sprite}
+                      spriteSets={spriteSets}
+                      canManage={canManage}
+                      onSave={async (payload) => {
+                        await runAction("worker-sprite-save", "Sprite saved.", async () => {
+                          await api.setWorkerSprite(workerCard.identity.id, payload);
+                          setWorkerCard(await api.workerCard(workerCard.identity.id));
+                        });
+                      }}
+                    />
+                    {status("worker-sprite-save")}
                   </div>
                 )}
               </form>

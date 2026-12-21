@@ -1,5 +1,141 @@
 # Verification record
 
+Updated 2026-12-21 for **0.3.93** (AI Recruiting Office, Simple Per-Connection `$ USD` API Usage
+Limits, Organized Tab-Grouped CEO Desk, Enhanced Resizable / Full-Screen Interactive 3D HQ with
+Room Zoom, Live Meetings & Direct Employee AI Interaction, Native `fs-tech.io` SSO: ADR-081 &
+ADR-082; Alembic head `0031_recruiting_and_interactions`).
+
+## Verified in this workspace (0.3.93)
+
+- **662 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests`
+  on Python 3.14.3 in `.venv` (including `tests/test_recruiting_and_usd_limits.py` and
+  `tests/test_fstech_auth.py`).
+- **Alembic migration `0031_recruiting_and_interactions`**: verified clean upgrade on file-backed
+  SQLite DB creating `recruiting_candidates` and `employee_interactions`.
+- **Full Headless Chromium E2E (`e2e_v0393_full.mjs`)** against live Uvicorn + loopback mock Gemini
+  `v1beta` server at `1440×900` and `1280×800`:
+  - Organized default `HQ 3D Campus` tab (`1320px` scroll height, `0px` overflow) and every grouped
+    tab + sub-tab (`0px` horizontal overflow).
+  - Simple `$ USD` per-connection API spend limits (`$25.00` saved & rendered; backend `$0.50` cap
+    verified fail-closed `403` on 2nd call and unlocked at `$5.00`).
+  - AI Recruiting Office: auto-selected best active model (`gemini-2.5-pro`), generated 2 applicants,
+    customized Name (`Nova Vance`), Traits, Skills, and 3D Sprite appearance, saved, and hired live
+    into Engineering (`engineering:CTO`).
+  - Resizable & Full-Screen 3D HQ: `Compact` (`400px`) → `Theater` (`684px`) → `Full Screen`
+    (`1440×900`), zoomed into Engineering room showing confirmed Live Meeting (`Q4 Architecture Sync`)
+    and `Nova Vance`, clicked `Nova Vance` inside 3D HUD and exchanged live AI message with 3D speech
+    bubble & persisted transcript.
+  - Read-only fail-closed check (Recruiting Generate disabled), Companion PWA clean load, **`0`**
+    console errors, **`0`** page errors, **`0`** HTTP 4xx/5xx responses.
+- **Bundle link & JSON check**: `.venv/bin/python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `.venv/bin/python -m company.consultant` → 0 findings.
+- **Companion PWA build**: `npm --prefix companion run build` (`tsc` + Vite 6 + Workbox `generateSW`,
+  version lockstep **0.3.93**) → clean production bundle (`dist/sw.js`, 7 precache entries).
+
+Updated 2026-12-19 for **0.3.92** (Interactive 3D Corporate Headquarters Campus, Paramount CEO
+Dashboard Overhaul & Full Documented Feature Parity, End-to-End Gemini `v1beta` Chain Hardening,
+API-Gated Auto-Generate Workforce & Full Workflow, Full 20-Group Playwright/Chromium UX Audit &
+Refinement Pass, Layered Sprites, Audit Closure, Desktop Installers, Universal Agent API Routing,
+and Native API Manager: ADR-074 through ADR-080; no Alembic).
+
+## Verified in this workspace (0.3.92)
+
+- **654 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests`
+  on Python 3.14.3 in `.venv` (including `tests/test_gemini_chain_and_auto_workflow.py`,
+  `tests/test_desk_paramount_upgrade.py`, `tests/test_hq_world_graphics.py`,
+  `tests/test_owner_followups.py`, `tests/test_full_e2e.py`, `tests/test_installers.py`,
+  `tests/test_agent_routing_and_settings.py`, `tests/test_api_manager.py`, and
+  `tests/test_url_state_behavior.py`).
+- **End-to-End Gemini `v1beta` Chain & API-Gated Auto-Workforce / Full Workflow (ADR-080)**:
+  - Verified against a loopback mock Gemini `v1beta` HTTP server (`tests/test_gemini_chain_and_auto_workflow.py`
+    + live Chromium E2E): Gemini 3 `thinkingLevel` `maxOutputTokens` headroom (`HIGH >= 8192`),
+    `responseMimeType: application/json`, `systemInstruction`, `thought: true` part filtering,
+    `usageMetadata` + `thoughtsTokenCount` billing into `billed_costs`, `promptFeedback.blockReason`
+    error handling, `dispatch_recommend` preferring configured/assigned Gemini ahead of unconfigured
+    placeholders, isolated `worker.py` gateway-mediated `invoke_model`, `scripts/verify_model_provider.py`
+    exit 0 with Gemini-only config, and value-tracked `local_secrets.py` vault sync.
+  - Verified strict fail-closed gating when no API key/local model is connected (`403` on
+    `POST /api/v1/company/auto-generate-workforce` & `POST /api/v1/company/auto-generate-workflow`,
+    disabled buttons in Desk Auto-Launch Studio), automatic hot-reload unlocking upon saving
+    `GEMINI_API_KEY` to `<data_dir>/secrets.env`, idempotent 14-department / 16-employee / 16-sprite
+    workforce generation, live software workflow execution (planning + dispatches + cross-dept arc +
+    Gemini deliverables + SHA-256 artifacts + independent QC pass), and honest ESP32 hardware skill
+    gating without bypassing certification.
+- **Exhaustive 20-Group Full-UX Headless Chromium E2E & Refinement Pass (ADR-080)**:
+  - Exercised every interactive surface across `/welcome` and `/desk` against a live Uvicorn +
+    loopback mock Gemini `v1beta` server: **20/20 passed**, **`0`** console errors, **`0`** uncaught
+    JS exceptions, **`0`** HTTP 4xx/5xx responses, **`0px`** horizontal overflow, **`0`** pairwise
+    DOM overlaps, and **`0`** clipped buttons across all 12 viewport×tab combinations (`1440×900`
+    and `1280×800` × `All/Home/Work/People/Money/More`).
+  - Verified real fixes surfaced during the E2E pass: `#esc-kind` enum alignment (`escalation`,
+    `approval_needed`, `feedback`), `#wh-url` required HTTPS origin validation, `/favicon.ico` SVG
+    endpoint, live API-connection refresh on key sync & window focus, parallel `loadFinance()` +
+    `refreshExtraPanels()`, `align-items: start` on accordion grids, active-first Token Telemetry
+    sorting, unclipped `1280px` workflow domain selector, and elevated 3D Orbit framing.
+- **Rebuilt Desktop Installers (`dist/installers/SHA256SUMS.txt` 4/4 OK)**:
+  - `FS-Corporation-0.3.92-macOS-arm64.dmg` (50.59 MB) & `.pkg` (32.31 MB): deep codesign verified
+    on both `FS-Corporation.app` and `API Manager.app`, distinct `FS-Corporation.icns` vs
+    `API-Manager.icns` verified, and clean `env -i` bundled CPython 3.12 smoke test passed (fail-closed
+    no-key check → vault `GEMINI_API_KEY` detection → 16-employee Gemini workforce generation).
+  - `FS-Corporation-0.3.92-Windows-x64-Setup.exe` (18.43 MB) & `Portable.zip` (28.74 MB) verified
+    via SHA-256 manifest. Live Windows 10/11 execution remains a smoke check on a Windows host.
+- **Bundle link & JSON check**: `.venv/bin/python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `.venv/bin/python -m company.consultant` → 0 findings.
+- **Companion PWA build**: `cd companion && npm run build` (`tsc` + Vite 6 + Workbox `generateSW`,
+  version lockstep **0.3.92**) → clean production bundle (`dist/sw.js`, 7 precache entries).
+- **Full-stack live HTTP E2E (`tests/test_full_e2e.py`)**: live Uvicorn server + Alembic file DB +
+  full governance, floorplan, sprite customization, project/task/QC/accept, refund + CSV import,
+  allowlisted study URL, consultant review cooldown, SSE streaming, pairing redemption, and
+  process-restart persistence verified.
+- **Live Headless Chromium Visual & Automated DOM Overlap Audit (ADR-079)**:
+  - Verified `/desk` against a populated live Uvicorn server (14 starter rooms, 4 hired staff with
+    custom layered + neutral sprites, Software + Hardware ESP32 projects, active cross-department
+    arcs & owner escalations, Policy v2→v3 diff + delegation, billed token telemetry, and active
+    `GEMINI_API_KEY` vault auto-assignment) at BOTH **`1440×900`** and **`1280×800`**:
+    - Horizontal overflow: **`0px`** at `1440×900` and **`0px`** at `1280×800`.
+    - Pairwise visible DOM element/label/control overlaps across all sections: **`0`** at `1440×900`
+      and **`0`** at `1280×800`; **`0`** stretched checkboxes; **`0`** console/page errors.
+    - Interactive 3D Corporate Campus (`#hq-3d-canvas`, `1112×574` at 1440px / `952×574` at 1280px,
+      >9,200 active painted pixel samples): verified Cosmic, Dusk, and Blueprint 3D themes, Orbit
+      & Low-angle camera presets, mouse orbit drag, smart room-centroid auto-framing, non-overlapping
+      floating glass labels with leader lines, Isometric collision-free badges, Engineering Room
+      Inspector + Marcus Lin Sprite Studio side-by-side split, Policy Diff drawer, Hardware ESP32
+      Skill Readiness drawer (`esp32-idf`, `esp32-peripherals`), People Development drawer with
+      real sprite portraits, Token Budget telemetry (`18,450` tokens / `$2.75`), 1280px Role Routing
+      Matrix alignment, and live Operations Pause → Resume toggle.
+- **Native Desktop API Manager, Local API Key Vault, Thinking Levels & Current Gemini API (ADR-078)**:
+  - Verified `tests/test_api_manager.py`: current Google Gemini `v1beta` handling (`thinkingLevel`
+    for Gemini 3+, `thinkingBudget` for Gemini 2.5 with `gemini-2.5-pro` non-zero `128` minimum
+    and `maxOutputTokens` auto-bump, omitting `thinkingConfig` on Gemini 2.0/1.5, stripping
+    `models/` prefix, filtering `thought: true` reasoning parts, tracking `thoughtsTokenCount`,
+    `GOOGLE_API_KEY` fallback, and live `list_provider_models` discovery), owner-local `0600`
+    `secrets.env` vault (`company/local_secrets.py`) masking & hot-reload with zero DB leaks,
+    fail-closed global (`FS_CORP_TOKEN_BUDGET`) & per-profile `token_budget` gates,
+    `GET /api/v1/model-usage`, `POST /api/v1/model-profiles/{id}/thinking`, and regression guard
+    banning raw `tk.Button`/`tk.Checkbutton` across both desktop Tk windows.
+  - Verified live native Tkinter GUI (`ApiManagerWindow`) on macOS using standalone CPython
+    3.12.16 + Tcl/Tk 9.0 bundled inside `FS-Corporation.app` in isolated `env -i`: verified
+    `clam` theme across all 13 dark styles (zero beige/white button backgrounds, zero raw
+    `tk.Button`/`tk.Checkbutton`), saved `GEMINI_API_KEY` into `0600` `secrets.env` with masked
+    preview (`AIza••••9012`), loaded `google-gemini-3-pro` (`gemini-3.1-pro-preview`), switched
+    default model, set thinking to `high`, updated global budget to `250,000`, and confirmed raw
+    secret never entered `company.db`.
+- **Desktop installers (ADR-076, ADR-078 & ADR-079)** rebuilt via
+  `.venv/bin/python -m packaging.build_installers` into `dist/installers/` with verified `SHA256SUMS.txt`:
+  - `FS-Corporation-0.3.92-macOS-arm64.dmg` (51.74 MB) + `FS-Corporation-0.3.92-macOS-arm64.pkg`
+    (32.30 MB): mounted temp copy of `.dmg`, verified `codesign --verify --deep --strict` on BOTH
+    `FS-Corporation.app` (`FS-Corporation.icns`) and renamed **`API Manager.app`** (distinct
+    emerald-and-gold `API-Manager.icns`, `CFBundleDisplayName='API Manager'`), and verified clean
+    `env -i` CPython 3.12 live smoke (`bootstrap_starter_workspace()` 14 rooms, `/static/hq/world-3d.js`,
+    `/static/hq/desk-ui.css`, `/static/hq/desk-features.js`, `/api/v1/governance`, `/api/v1/signals`).
+  - `FS-Corporation-0.3.92-Windows-x64-Setup.exe` (18.42 MB, NSIS 3 Modern UI 2 PE32 GUI setup) +
+    `FS-Corporation-0.3.92-Windows-x64-Portable.zip` (28.72 MB): verified `SHA256SUMS.txt`, distinct
+    `FS-Corporation.ico` vs `API-Manager.ico`, `API Manager.lnk` Start Menu/Desktop shortcuts,
+    bundled `app/assets/hq/{world-3d.js,desk-ui.css,desk-features.js,world-engine.js}`,
+    `app/company/api_manager_app.py`, `Launch-API-Manager.vbs`, and zero POSIX `.so`/`.dylib` leaks.
+    Live Windows 10/11 execution remains a smoke check on a Windows host.
+- Alembic head **0030_provider_invoices** (unchanged; single linear head).
+
 Updated 2026-09-14 for **0.3.91** (ChatDev worker native build deps: opt-in image installs
 `build-essential` + cairo headers for `uv sync`/pycairo; purge toolchain after sync; keep
 `libcairo2`; ADR-073; fs-dev deploy enables `FS_CORP_WORKER_CHATDEV=1`).
@@ -122,22 +258,22 @@ not a check any clone can repeat.
 
 ## Not tested or not implemented
 
-- Real provider invoices / refunds.
-- Live Web Push delivery (needs VAPID keys).
-- Phone offline smoke after generateSW.
-- Remaining M10-03: benchmark_results / model_profiles consumer or removal; role fixtures.
-- Live remote container execution on a dedicated second host; full ChatDev dependency install
-  in the worker image.
+- Live Web Push delivery (needs owner VAPID keys).
+- Phone offline smoke after `generateSW` on a physical device.
+- Live remote container execution on a dedicated second host.
+- Provider invoice PDF import and multi-currency billing (CSV import, allocations, and integer-cent `refund` adjustments are implemented).
+- Optional photoreal raster room art packs (layered SVG architectural interiors and sprites are implemented).
 
 ## Known drift
 
 - Root / `companion-native` Expo tree may still report transitive `npm audit` findings.
 - Without `FS_CORP_MODEL_CENTS_PER_1K_TOKENS` (or profile rate), billed `amount_cents` stays 0
   while `usage_tokens` still records live usage.
-- `Company()` now runs Alembic on file-backed databases (0.3.43). Ephemeral `:memory:`
+- `Company()` runs Alembic on file-backed databases (0.3.43). Ephemeral `:memory:`
   databases still rely on `apply_schema` alone; that is intentional.
 - A locally built `fs-corporation-worker:local` image can predate the current
   `Dockerfile.worker`. Rebuild to pick up labels and entrypoint changes.
 
-Metrics, HQ tiles, and activity badges remain bound to persisted state; no UI surface
-invents operational activity. Furnished room art is deferred.
+Metrics, HQ tiles, architectural interiors, character sprites, and activity badges remain bound
+to persisted state; no UI surface invents operational activity. Photoreal raster art packs
+remain optional/deferred.

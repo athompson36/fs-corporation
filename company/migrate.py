@@ -13,7 +13,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-HEAD_REVISION = "0030_provider_invoices"
+HEAD_REVISION = "0031_recruiting_and_interactions"
 ROOT = Path(__file__).resolve().parents[1]
 
 _locks_guard = threading.Lock()
@@ -68,7 +68,10 @@ def ensure_migrations(db_path: str) -> str:
         from alembic.script import ScriptDirectory
 
         cfg = Config(str(ROOT / "alembic.ini"))
-        cfg.set_main_option("sqlalchemy.url", f"sqlite:///{absolute}")
+        script_loc = str(ROOT / "alembic").replace("%", "%%")
+        db_url = f"sqlite:///{Path(absolute).as_posix()}".replace("%", "%%")
+        cfg.set_main_option("script_location", script_loc)
+        cfg.set_main_option("sqlalchemy.url", db_url)
         os.environ["FS_CORP_ALEMBIC_QUIET"] = "1"
         logging.getLogger("alembic").setLevel(logging.WARNING)
         logging.getLogger("alembic.runtime.migration").setLevel(logging.WARNING)

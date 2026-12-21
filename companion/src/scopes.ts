@@ -30,3 +30,7 @@ export function canEscalate(scopes: string[] | undefined): boolean {
 export function canManageOrganization(scopes: string[] | undefined): boolean {
   return hasScope(scopes, "organization.write");
 }
+
+export function canAssignModels(scopes: string[] | undefined): boolean {
+  return hasScope(scopes, "model.assign");
+}

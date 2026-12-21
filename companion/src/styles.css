@@ -388,6 +388,32 @@ button.chip {
   .app { padding-bottom: calc(3.75rem + env(safe-area-inset-bottom)); }
 }
 
+.hq-companion-stage {
+  position: relative;
+  border-radius: 0.8rem;
+  border: 1px solid var(--glass-border);
+  background:
+    radial-gradient(420px 220px at 20% 10%, rgba(59, 130, 246, 0.16), transparent 60%),
+    radial-gradient(360px 200px at 85% 90%, rgba(139, 92, 246, 0.14), transparent 60%),
+    #060a14;
+  overflow: hidden;
+  margin-top: 0.45rem;
+}
+
+.hq-companion-cam {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  padding: 0.35rem 0.45rem;
+  border-bottom: 1px solid rgba(120, 170, 255, 0.14);
+}
+
+.hq-companion-cam button {
+  min-height: 32px;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.78rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }

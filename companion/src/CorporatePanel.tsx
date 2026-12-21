@@ -10,14 +10,17 @@ import type {
   ApiClient,
   CrossDeptRequest,
   DivisionItem,
+  HeadquartersResponse,
   IndustryPack,
   ObjectiveItem,
   PromotionItem,
+  SpriteSetSpec,
   StaffingProposal,
 } from "./api/client";
 import { ManageClusters } from "./ManageClusters";
 import { ModeSwitch, type PanelMode } from "./ModeSwitch";
 import type { CorporateClusterId } from "./urlState";
+import { HqWorldView } from "./world/HqWorldView";
 
 type FormStatus = { ok: boolean; text: string };
 
@@ -38,7 +41,10 @@ type CorporatePanelProps = {
   staffing: StaffingProposal[];
   crossDept: CrossDeptRequest[];
   activity: ActivityItem[];
+  headquarters: HeadquartersResponse | null;
+  spriteSets: SpriteSetSpec[];
   hqRoomCount: number;
+  onRefresh: () => Promise<void>;
   canManage: boolean;
   runAction: (
     key: string,
@@ -59,7 +65,7 @@ type CorporatePanelProps = {
 export function CorporatePanel(props: CorporatePanelProps) {
   const {
     api, scorecard, objectives, packs, divisions, promotions, staffing, crossDept,
-    activity, hqRoomCount, canManage, runAction, setFormStatus, status, scopeNotice,
+    activity, headquarters, spriteSets, hqRoomCount, onRefresh, canManage, runAction, setFormStatus, status, scopeNotice,
     mode, onModeChange, cluster, onClusterChange, manageGroup, onManageGroupChange,
   } = props;
   const wide = useWideViewport();
@@ -163,6 +169,15 @@ export function CorporatePanel(props: CorporatePanelProps) {
                   {JSON.stringify(scorecard || {}, null, 2)}
                 </pre>
               </div>
+
+              <HqWorldView
+                api={api}
+                headquarters={headquarters}
+                activity={activity}
+                spriteSets={spriteSets}
+                canManage={canManage}
+                onMutated={onRefresh}
+              />
 
               <div className="section-head">
                 <h2>Objectives</h2>

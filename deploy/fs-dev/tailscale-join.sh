@@ -66,26 +66,18 @@ write_tailscale_ip() {
 }
 
 patch_caddy() {
-  local ip caddy=/etc/caddy/Caddyfile
-  ip="$(tailscale ip -4 | head -n1 | tr -d '[:space:]')"
-  [[ -f "${caddy}" ]] || { echo "tailscale-join: no ${caddy}; skip Caddy patch"; return 0; }
-  if grep -q '# fs-corp-tailscale-site' "${caddy}"; then
+  local caddy=/etc/caddy/Caddyfile
+  local ts_port="${FS_CORP_TAILSCALE_HTTPS_PORT:-8448}"
+  if [[ -f "${caddy}" ]] && grep -q '# fs-corp-tailscale-site' "${caddy}"; then
+    # Remove legacy 100.x.x.x:443 block that collides with tailscaled on tailscale0:443
     sed -i '/# fs-corp-tailscale-site/,/# fs-corp-tailscale-site-end/d' "${caddy}"
+    caddy validate --config "${caddy}" --adapter caddyfile
+    systemctl restart caddy
   fi
-  cat >> "${caddy}" <<EOF
-
-# fs-corp-tailscale-site
-https://${ip} {
-	import lan_site
-}
-http://${ip} {
-	import lan_site
-}
-# fs-corp-tailscale-site-end
-EOF
-  echo "tailscale-join: Caddy sites https://${ip} and http://${ip}"
-  caddy validate --config "${caddy}" --adapter caddyfile
-  systemctl restart caddy
+  if command -v tailscale >/dev/null 2>&1; then
+    tailscale serve --bg --https="${ts_port}" http://127.0.0.1:8088 || true
+    echo "tailscale-join: Tailscale Serve HTTPS :${ts_port} -> http://127.0.0.1:8088"
+  fi
 }
 
 main() {

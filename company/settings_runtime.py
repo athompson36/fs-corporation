@@ -5,11 +5,21 @@ import json
 import os
 from pathlib import Path
 
+from company.local_secrets import sync_local_secrets_if_changed
 from company.settings_catalog import CATALOG, _coerce_bool, validate_value
 
 SECRET_NAMES = (
     "MODEL_PROVIDER_API_KEY",
+    "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GROQ_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "MISTRAL_API_KEY",
+    "TOGETHER_API_KEY",
+    "XAI_API_KEY",
     "GITHUB_APP_ID",
     "GITHUB_INSTALLATION_ID",
     "GITHUB_PRIVATE_KEY_FILE",
@@ -96,6 +106,7 @@ def list_settings(company) -> list[dict]:
 
 
 def _secret_configured(name: str) -> bool:
+    sync_local_secrets_if_changed()
     raw = os.environ.get(name)
     if raw is not None and str(raw).strip() != "":
         if name.endswith("_FILE") or name.endswith("_PATH"):
@@ -111,5 +122,9 @@ def _secret_configured(name: str) -> bool:
     return False
 
 
-def secrets_status() -> list[dict]:
-    return [{"name": name, "configured": _secret_configured(name)} for name in SECRET_NAMES]
+def secrets_status(extra_names: list[str] | tuple[str, ...] = ()) -> list[dict]:
+    seen: list[str] = list(SECRET_NAMES)
+    for name in extra_names:
+        if isinstance(name, str) and name.strip() and name not in seen:
+            seen.append(name.strip())
+    return [{"name": name, "configured": _secret_configured(name)} for name in seen]

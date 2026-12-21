@@ -85,6 +85,25 @@ def run_isolated_work(envelope: dict, scratch_root: Path, request, text_artifact
             adapter_result = ChatDevAdapter().run(order, allow_control_plane=True)
         except Exception as exc:
             return {"type": "error", "reason": str(exc)}
+    elif payload.get("model_profile_id") and payload.get("model_registry"):
+        try:
+            prompt = str(payload.get("task_prompt") or payload.get("prompt") or f"Execute task {task_id} for project {payload['project']}")
+            model_res = request(
+                "invoke_model",
+                profile_id=str(payload["model_profile_id"]),
+                prompt=prompt,
+                registry=payload["model_registry"],
+            )
+            adapter_result = {
+                "final_message": str(model_res.get("text") or f"completed {task_id}"),
+                "provider": model_res.get("provider"),
+                "model": model_res.get("model"),
+                "profile_id": model_res.get("profile_id"),
+                "usage_tokens": int(model_res.get("usage_tokens") or 0),
+                "cost_cents": int(model_res.get("cost_cents") or 0),
+            }
+        except Exception as exc:
+            return {"type": "error", "reason": str(exc)}
     else:
         adapter_result = MockChatDevAdapter().run(order)
     scratch_file = scratch_root / f"{task_id}.txt"

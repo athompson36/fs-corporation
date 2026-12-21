@@ -1,19 +1,56 @@
 {
   "default": {
     "layers": {
-      "eyewear": ["glasses"],
-      "headwear": ["headset", "cap"]
+      "eyewear": ["glasses", "visor"],
+      "headwear": ["headset", "cap", "beanie"],
+      "badge": ["spark"]
     },
-    "allowed_palettes": ["aurora", "cosmic", "neutral"],
-    "body": ["round", "square"]
+    "allowed_palettes": ["aurora", "cosmic", "neutral", "amber"],
+    "body": ["round", "square", "hoodie"]
   },
   "executive": {
     "layers": {
-      "eyewear": ["glasses"],
+      "eyewear": ["glasses", "monocle"],
       "headwear": ["headset"],
-      "badge": ["executive"]
+      "badge": ["executive", "lead"]
     },
-    "allowed_palettes": ["cosmic", "ultraviolet", "neutral"],
-    "body": ["round", "tailored"]
+    "allowed_palettes": ["cosmic", "ultraviolet", "neutral", "amber"],
+    "body": ["round", "tailored", "square"]
+  },
+  "engineering": {
+    "layers": {
+      "eyewear": ["glasses", "visor", "safety-goggles"],
+      "headwear": ["headset", "cap", "beanie"],
+      "badge": ["architect", "lead", "spark"]
+    },
+    "allowed_palettes": ["cosmic", "aurora", "neutral", "ultraviolet"],
+    "body": ["hoodie", "square", "round"]
+  },
+  "creative": {
+    "layers": {
+      "eyewear": ["glasses", "visor"],
+      "headwear": ["beret", "beanie", "headset"],
+      "badge": ["spark", "lead"]
+    },
+    "allowed_palettes": ["ultraviolet", "aurora", "amber", "crimson"],
+    "body": ["smock", "round", "hoodie"]
+  },
+  "quality": {
+    "layers": {
+      "eyewear": ["glasses", "safety-goggles", "monocle"],
+      "headwear": ["headset", "cap"],
+      "badge": ["qc-shield", "lead"]
+    },
+    "allowed_palettes": ["aurora", "cosmic", "neutral", "crimson"],
+    "body": ["labcoat", "tailored", "square"]
+  },
+  "operations": {
+    "layers": {
+      "eyewear": ["glasses", "safety-goggles"],
+      "headwear": ["hardhat", "headset", "cap"],
+      "badge": ["hr-star", "architect", "lead"]
+    },
+    "allowed_palettes": ["neutral", "cosmic", "amber", "aurora"],
+    "body": ["square", "tailored", "labcoat"]
   }
 }

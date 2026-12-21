@@ -1,0 +1,46 @@
+# Docker Compose production stack for the FS-Corporation control-plane server on fs-dev.
+#
+# Publishes ONLY on host loopback 127.0.0.1:8000 (Caddy + Tailscale Serve handle LAN/Tailscale HTTPS).
+# Secrets remain on host ext4 (/etc/fs-corporation, mounted read-only), never baked into the image
+# and never placed on /Data (which is NTFS exported over SMB).
+#
+# Usage (from repository root on fs-dev):
+#   docker compose -f deploy/fs-dev/docker-compose.api.yml up -d --build
+
+name: fs-dev
+
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/fs-dev/Dockerfile.api
+    image: fs-corporation-api:local
+    container_name: fs-corporation-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      FS_CORP_DATA_DIR: /Data/fs-corporation/data
+      FS_CORP_DB: /Data/fs-corporation/data/company.db
+      FS_CORP_TOKEN_FILE: /etc/fs-corporation/owner.token
+      FS_CORP_SECRETS_FILE: /etc/fs-corporation/secrets.env
+      FS_CORP_COMPANION_DIST: /Data/fs-corporation/data/companion/dist
+      FS_CORP_WORKER_SCRATCH: /Data/fs-corporation/data/worker-scratch
+      FS_CORP_WORKER_SCRATCH_HOST: /Data/fs-corporation/data/worker-scratch
+      FS_CORP_WORKER_IMAGE: fs-corporation-worker:local
+      FS_CORP_DEFAULT_WORKER_RUNTIME: container
+      FS_CORP_RATE_LIMIT_AUTH: "600"
+      FS_CORP_FSTECH_AUTH_URL: ${FS_CORP_FSTECH_AUTH_URL:-http://fs-tech-website:4100}
+      FS_CORP_FSTECH_PUBLIC_URL: ${FS_CORP_FSTECH_PUBLIC_URL:-https://fs-tech.io}
+    volumes:
+      - /Data/fs-corporation/data:/Data/fs-corporation/data
+      - /etc/fs-corporation:/etc/fs-corporation:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 15s

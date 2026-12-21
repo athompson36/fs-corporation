@@ -201,12 +201,68 @@ def model_registry_for_dispatch(company) -> dict:
     return data
 
 
-def _pick_live_profile(registry: dict) -> str | None:
-    for profile_id, profile in (registry.get("profiles") or {}).items():
-        if not profile.get("enabled"):
-            continue
-        if profile.get("provider") in model_provider.LIVE_PROVIDERS:
+def _is_ready_live_profile(profile: dict) -> bool:
+    if not isinstance(profile, dict) or not profile.get("enabled"):
+        return False
+    provider = str(profile.get("provider") or "")
+    if provider not in model_provider.LIVE_PROVIDERS:
+        return False
+    model = str(profile.get("model") or "").strip()
+    if not model or model.startswith("configure-"):
+        return False
+    return model_provider.credential_is_configured(profile)
+
+
+def _pick_live_profile(
+    registry: dict,
+    company=None,
+    *,
+    allow_unverified_when_live: bool = False,
+) -> str | None:
+    profiles = registry.get("profiles") or {}
+    # 1. Prefer the company's explicitly assigned default or executive model profile if ready
+    if company is not None and hasattr(company, "_latest_model_assignments"):
+        try:
+            assignments = company._latest_model_assignments()
+            for key in (("company", "default"), ("department", "executive"), ("department", "engineering")):
+                rec = assignments.get(key)
+                if rec:
+                    pid = rec.get("profile_id")
+                    if pid in profiles and _is_ready_live_profile(profiles[pid]):
+                        return pid
+        except Exception:
+            pass
+    # 2. Prefer configured cloud/local live profiles in deterministic quality order
+    preferred_order = (
+        "google-gemini",
+        "google-gemini-3-pro",
+        "google-gemini-flash",
+        "google-gemini-3-flash",
+        "anthropic-claude",
+        "openai-gpt4o",
+        "deepseek-coder",
+        "openrouter-agent",
+        "groq-fast",
+        "mistral-large",
+        "ollama-local",
+    )
+    for pid in preferred_order:
+        if pid in profiles and _is_ready_live_profile(profiles[pid]):
+            return pid
+    # 3. Any other enabled live profile whose credential is configured and model is concrete
+    for profile_id, profile in profiles.items():
+        if _is_ready_live_profile(profile):
             return profile_id
+    # 4. If status_summary() already confirmed live availability (e.g. legacy env or test stub),
+    # fall back to any enabled non-mock live profile so invoke_model remains the single enforcement point.
+    if allow_unverified_when_live:
+        for profile_id, profile in profiles.items():
+            if (
+                isinstance(profile, dict)
+                and profile.get("enabled")
+                and str(profile.get("provider") or "") in model_provider.LIVE_PROVIDERS
+            ):
+                return profile_id
     return None
 
 
@@ -219,27 +275,51 @@ def _parse_json_object(text: str) -> dict:
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         raw = "\n".join(lines).strip()
-    data = json.loads(raw)
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        data = json.loads(raw[start : end + 1])
     if not isinstance(data, dict):
         raise ValueError("recommendation must be a JSON object")
     return data
 
 
 def live_recommend(company, project_id: str) -> tuple[str, dict | None]:
-    """Try live model recommend.
+    """Try live model recommend using the company's assigned or ready live API (Gemini/OpenAI/Anthropic/local).
 
     Returns (status, payload) where status is ``ok``, ``unavailable``, or ``unusable``.
     """
+    if hasattr(company, "_sync_local_secrets"):
+        company._sync_local_secrets()
     summary = model_provider.status_summary(probe=False)
-    if not (summary.get("configured") and summary.get("live")):
+    registry = model_registry_for_dispatch(company)
+    profile_id = _pick_live_profile(
+        registry,
+        company=company,
+        allow_unverified_when_live=bool(summary.get("live")),
+    )
+    if not profile_id:
         return "unavailable", None
+    chosen_prof = (registry.get("profiles") or {}).get(profile_id) or {}
+    # If chosen profile is OpenAI/Anthropic/Gemini and summary provides a provider sub-report, honor it;
+    # other ready providers (OpenRouter, Groq, Ollama, etc.) proceed via credential_is_configured.
+    prov = str(chosen_prof.get("provider") or "")
+    if prov in {"openai", "openai-compatible", "configure-provider"} and "openai" in summary:
+        if not ((summary.get("openai") or {}).get("configured") and (summary.get("openai") or {}).get("live")):
+            return "unavailable", None
+    elif prov in model_provider.ANTHROPIC_PROVIDERS and "anthropic" in summary:
+        if not ((summary.get("anthropic") or {}).get("configured") and (summary.get("anthropic") or {}).get("live")):
+            return "unavailable", None
+    elif prov in model_provider.GEMINI_PROVIDERS and "gemini" in summary:
+        if not ((summary.get("gemini") or {}).get("configured") and (summary.get("gemini") or {}).get("live")):
+            return "unavailable", None
     opts = build_dispatch_options(company, project_id)
     catalog_ids = {d["id"] for d in opts["departments"]}
     max_cents = opts["fields"]["department_budgets"]["max_cents"]
-    registry = model_registry_for_dispatch(company)
-    profile_id = _pick_live_profile(registry)
-    if not profile_id:
-        return "unavailable", None
     dept_lines = ", ".join(sorted(catalog_ids))
     prompt = (
         "Return JSON only (no markdown) with keys brief, acceptance_criteria, "
@@ -250,6 +330,15 @@ def live_recommend(company, project_id: str) -> tuple[str, dict | None]:
         "Recommend a small practical subset of departments."
     )
     try:
+        # Hint structured JSON output for Gemini while preserving normal text compatibility
+        if prov in model_provider.GEMINI_PROVIDERS:
+            registry = {
+                **registry,
+                "profiles": {
+                    **registry["profiles"],
+                    profile_id: {**chosen_prof, "response_mime_type": "application/json"},
+                },
+            }
         result = company.invoke_model(profile_id, prompt, registry)
         parsed = _parse_json_object(result.get("text") or "")
         validated = validate_suggestion(parsed, catalog_ids, max_cents)

@@ -4,18 +4,27 @@ from __future__ import annotations
 import json
 import sys
 
-from company.model_provider import anthropic_configured, model_configured, openai_configured, status_summary
+from company.model_provider import (
+    anthropic_configured,
+    gemini_configured,
+    model_configured,
+    openai_configured,
+    status_summary,
+)
 
 
 def main() -> int:
     if not model_configured():
-        print("No model provider configured. Set MODEL_PROVIDER_API_KEY and/or ANTHROPIC_API_KEY.")
+        print("No model provider configured. Set GEMINI_API_KEY, OPENAI_API_KEY / MODEL_PROVIDER_API_KEY, and/or ANTHROPIC_API_KEY.")
         return 1
     summary = status_summary(probe=True)
     print(json.dumps(summary, indent=2))
     openai = summary.get("openai") or {}
     anthropic = summary.get("anthropic") or {}
+    gemini = summary.get("gemini") or {}
     ok = False
+    if gemini_configured():
+        ok = ok or bool(gemini.get("live"))
     if openai_configured():
         ok = ok or bool(openai.get("live"))
     if anthropic_configured():

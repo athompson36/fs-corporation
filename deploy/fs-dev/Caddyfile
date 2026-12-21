@@ -1,20 +1,22 @@
-# FS-Corporation edge proxy for fs-dev (Debian + Caddy 2)
+# FS-Corporation edge proxy for fs-dev (Debian/Ubuntu + Caddy 2)
 #
 # Install:
-#   sudo apt install caddy
 #   sudo cp deploy/fs-dev/Caddyfile /etc/caddy/Caddyfile
-#   # Set FS_CORP_LAN_IP and optional tailnet IP below, then:
+#   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 #   sudo systemctl restart caddy
 #
 # Use restart, not reload: `admin off` disables the admin API that
 # `caddy reload` posts the new config to, so reload can never succeed.
 #
-# API stays on 127.0.0.1:8000; only Caddy listens on LAN/Tailscale HTTPS.
+# API runs in Docker on 127.0.0.1:8000; Caddy binds ONLY LAN 192.168.4.100
+# (avoiding collision with tailscaled holding 100.x.x.x:443) plus loopback :8088
+# for Tailscale Serve HTTPS (e.g. https://fs-dev.tail824ab1.ts.net:8448).
 
 {
 	admin off
 	# The caddy service user cannot sudo, so trusting the local CA fails and
-	# aborts config load. Browsers get a self-signed warning for the IP site.
+	# aborts config load. Browsers get a self-signed warning for the LAN IP site;
+	# use Tailscale HTTPS (:8448) for a trusted Let's Encrypt certificate.
 	skip_install_trust
 
 	servers {
@@ -36,7 +38,11 @@
 		reverse_proxy 127.0.0.1:8000
 	}
 
-	# Shared UI tokens and other API-served assets (desk <link href="/static/…">)
+	handle /favicon.ico {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Shared UI tokens, 3D HQ assets, and fonts (desk <link href="/static/…">)
 	handle /static/* {
 		reverse_proxy 127.0.0.1:8000
 	}
@@ -62,15 +68,20 @@
 }
 
 https://192.168.4.100 {
+	bind 192.168.4.100
 	import lan_site
 }
 
 # HTTP on LAN for native apps (Expo/React Native cannot trust tls internal).
 http://192.168.4.100 {
+	bind 192.168.4.100
 	import lan_site
 }
 
-# Uncomment and set your tailnet IP after `tailscale ip -4`:
-# https://100.x.x.x {
-# 	import lan_site
-# }
+# Loopback edge consumed by `tailscale serve --bg --https=8448 http://127.0.0.1:8088`
+# Use `:8088` with `bind 127.0.0.1` so Tailscale's forwarded Host header
+# (`fs-dev.tail824ab1.ts.net:8448`) matches cleanly while staying loopback-only.
+:8088 {
+	bind 127.0.0.1
+	import lan_site
+}

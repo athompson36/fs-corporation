@@ -5,6 +5,7 @@ Production requires authenticated principals and a separate credentialed action 
 """
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
 import json
 import os
@@ -39,6 +40,29 @@ def money(value):
     if type(value) is not int or value < 0:
         raise ValueError("Costs must be nonnegative integer USD cents")
     return value
+
+
+def parse_spend_limit_cents(spend_limit_cents=None, spend_limit_usd=None) -> int:
+    """Convert dollar or integer-cent limit into nonnegative integer USD cents (0 = unlimited)."""
+    if spend_limit_cents is not None and spend_limit_cents != "":
+        if isinstance(spend_limit_cents, bool) or not isinstance(spend_limit_cents, int) or spend_limit_cents < 0:
+            raise ValueError("spend_limit_cents must be a nonnegative integer (0 = unlimited)")
+        return spend_limit_cents
+    if spend_limit_usd is not None and spend_limit_usd != "":
+        if isinstance(spend_limit_usd, bool):
+            raise ValueError("spend_limit_usd must be a nonnegative number")
+        raw = str(spend_limit_usd).strip().lstrip("$").replace(",", "")
+        if not raw:
+            return 0
+        try:
+            dec = Decimal(raw)
+        except InvalidOperation as exc:
+            raise ValueError("spend_limit_usd must be a valid dollar amount (e.g. 25 or 12.50)") from exc
+        if dec < 0 or dec > Decimal("1000000"):
+            raise ValueError("spend_limit_usd must be between $0.00 and $1,000,000.00")
+        cents = int((dec * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        return max(0, cents)
+    return 0
 
 
 class _MaterializedCursor:
@@ -100,6 +124,14 @@ class _LockedConnection:
 class Company:
     def __init__(self, path=":memory:", ceo="human-ceo"):
         self.db_path = str(path)
+        self.data_dir = (
+            Path(self.db_path).resolve().parent
+            if not is_ephemeral_path(self.db_path)
+            else None
+        )
+        if self.data_dir is not None:
+            from .local_secrets import sync_local_secrets_if_changed
+            sync_local_secrets_if_changed(self.data_dir)
         raw = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         raw.row_factory = sqlite3.Row
         raw.execute("PRAGMA foreign_keys=ON")
@@ -833,6 +865,10 @@ class Company:
         from company.finance import void_provider_invoice
         return void_provider_invoice(self, actor, invoice_id)
 
+    def import_provider_invoices_csv(self, actor, csv_text):
+        from company.finance import import_provider_invoices_csv
+        return import_provider_invoices_csv(self, actor, csv_text)
+
     def create_worker_host(self, actor, *, label, base_url):
         from company.worker_hosts import create_worker_host
         return create_worker_host(self, actor, label=label, base_url=base_url)
@@ -975,6 +1011,43 @@ class Company:
                 "current":current,"proposed":proposed,
                 "grant_added":sorted(set(proposed["grants"])-set(current["grants"])),
                 "grant_removed":sorted(set(current["grants"])-set(proposed["grants"]))}
+
+    def governance_summary(self):
+        """Return persisted policy version, history, policy proposals, delegations, and pause state."""
+        current = self.policy()
+        paused = (self.db.execute("SELECT value FROM settings WHERE key='paused'").fetchone() or {"value": "false"})["value"] == "true"
+        versions = [
+            {"version": int(r["version"]), "body": json.loads(r["body"])}
+            for r in self.db.execute("SELECT version, body FROM policies ORDER BY version DESC LIMIT 20")
+        ]
+        proposals = [
+            {
+                "id": r["id"],
+                "base": int(r["base"]),
+                "author": r["author"],
+                "reason": r["reason"],
+                "status": r["status"],
+                "body": json.loads(r["body"]),
+            }
+            for r in self.db.execute("SELECT * FROM proposals ORDER BY rowid DESC LIMIT 30")
+        ]
+        delegations = []
+        for r in self.db.execute("SELECT * FROM delegations ORDER BY created_at DESC, id DESC LIMIT 50"):
+            d = dict(r)
+            for k in ("actions", "projects", "requires_approval", "approval_rights"):
+                try:
+                    d[k] = json.loads(d[k])
+                except Exception:
+                    d[k] = []
+            d["can_redelegate"] = bool(d.get("can_redelegate"))
+            delegations.append(d)
+        return {
+            "paused": paused,
+            "policy": current,
+            "versions": versions,
+            "proposals": proposals,
+            "delegations": delegations,
+        }
 
     def create_delegation(self,grantor,*,grantee,actions,projects,budget_cents,per_action_cents,expires_at,
                           requires_approval=None,approval_rights=None,can_redelegate=False,parent_id=None):
@@ -1231,6 +1304,7 @@ class Company:
         return {"allow":True,"policy_version":p["version"],"reason":"allow"}
 
     def invoke_model(self,profile_id,prompt,registry):
+        self._sync_local_secrets()
         profiles=registry["profiles"]
         if profile_id not in profiles:raise LookupError("Unknown profile")
         profile=profiles[profile_id]
@@ -1239,15 +1313,50 @@ class Company:
         provider=profile.get("provider")
         if provider=="mock":
             return {"text":"mock-provider-output","profile_id":profile_id,"cost_cents":0,"provider":"mock"}
-        from .model_provider import LIVE_PROVIDERS, complete, _credential_env
+        from .model_provider import LIVE_PROVIDERS, complete, _credential_env, credential_is_configured
         if provider in LIVE_PROVIDERS:
             env_name = _credential_env(profile)
-            if not (os.environ.get(env_name) or "").strip():
+            if env_name is not None and not credential_is_configured(profile):
                 raise NotImplementedError(
                     f"Live model requires {env_name} inside the worker boundary; see docs/06-model-routing.md")
+            global_tok_budget = int(self.effective_setting("FS_CORP_TOKEN_BUDGET") or 0)
+            if global_tok_budget > 0:
+                used_global = int(self.db.execute("SELECT COALESCE(SUM(usage_tokens),0) FROM billed_costs").fetchone()[0])
+                if used_global >= global_tok_budget:
+                    raise PermissionError(
+                        f"Global token budget exhausted ({used_global}/{global_tok_budget} tokens)"
+                    )
+            prof_tok_budget = int(profile.get("token_budget") or 0)
+            if prof_tok_budget > 0:
+                used_prof = int(self.db.execute(
+                    "SELECT COALESCE(SUM(usage_tokens),0) FROM billed_costs WHERE profile_id=?",
+                    (profile_id,),
+                ).fetchone()[0])
+                if used_prof >= prof_tok_budget:
+                    raise PermissionError(
+                        f"Profile {profile_id!r} token budget exhausted ({used_prof}/{prof_tok_budget} tokens)"
+                    )
+            prof_spend_limit = int(profile.get("spend_limit_cents") or 0)
+            if prof_spend_limit > 0:
+                used_cents = int(self.db.execute(
+                    "SELECT COALESCE(SUM(amount_cents),0) FROM billed_costs WHERE profile_id=?",
+                    (profile_id,),
+                ).fetchone()[0])
+                if used_cents >= prof_spend_limit:
+                    raise PermissionError(
+                        f"Dollar usage limit reached for {profile_id!r} "
+                        f"(${used_cents / 100:.2f} / ${prof_spend_limit / 100:.2f})"
+                    )
+            effective_profile = dict(profile)
+            if not effective_profile.get("base_url"):
+                cfg_base = str(self.effective_setting("MODEL_PROVIDER_BASE_URL") or "").strip()
+                if cfg_base and provider in {"openai", "openai-compatible", "configure-provider"}:
+                    effective_profile["base_url"] = cfg_base
+            if effective_profile.get("max_tokens") is None:
+                effective_profile["max_tokens"] = self.effective_setting("MODEL_PROVIDER_MAX_TOKENS")
             result = complete(
                 profile_id,
-                profile,
+                effective_profile,
                 prompt,
                 default_rate=self.effective_setting(
                     "FS_CORP_MODEL_CENTS_PER_1K_TOKENS"
@@ -1893,16 +2002,915 @@ class Company:
                                 (pid,canonical(body),1 if body.get("enabled") else 0))
             self._event("models.seeded",{"profiles":len(data.get("profiles",{}))})
 
+    def _sync_local_secrets(self):
+        from .local_secrets import sync_local_secrets_if_changed
+        if self.data_dir is not None:
+            sync_local_secrets_if_changed(self.data_dir)
+        else:
+            sync_local_secrets_if_changed()
+
+    def active_api_keys(self):
+        """Return masked metadata for all active provider keys (vault + host env; never raw secrets)."""
+        from .local_secrets import active_provider_keys
+        from .model_provider import _credential_env
+        extra = []
+        for row in self.db.execute("SELECT body FROM model_profiles"):
+            try:
+                body = json.loads(row["body"])
+                ref = _credential_env(body)
+                if ref and ref not in extra:
+                    extra.append(ref)
+            except Exception:
+                continue
+        return active_provider_keys(self.data_dir, extra_names=extra)
+
+    def bootstrap_starter_workspace(self, actor=None):
+        """Idempotently populate departments, industry packs, 14-room HQ floorplan, and starter models.
+
+        Ensures a freshly installed desktop app opens directly to a populated HQ floorplan
+        and full department/role roster with zero manual typing required.
+        """
+        who = actor or self.ceo
+        dept_count = int(self.db.execute("SELECT COUNT(*) FROM departments").fetchone()[0])
+        if dept_count == 0:
+            dept_file = Path(__file__).resolve().parents[1] / "config" / "departments.json"
+            if dept_file.is_file():
+                self.seed_catalog(dept_file)
+        self.seed_industry_packs()
+        room_count = int(self.db.execute("SELECT COUNT(*) FROM floorplan_rooms").fetchone()[0])
+        if room_count == 0:
+            self.default_floorplan_for(who)
+        if not self.list_model_profiles():
+            self.seed_default_models()
+        # If active provider API keys are already present and no assignments exist yet, wire them automatically.
+        has_assignments = self.db.execute("SELECT 1 FROM model_assignments LIMIT 1").fetchone() is not None
+        if not has_assignments and self.active_api_keys():
+            self.auto_assign_from_active_keys(who, overwrite_existing=False)
+
     def list_model_profiles(self):
+        self._sync_local_secrets()
+        from .model_provider import _credential_env, credential_is_configured, validate_thinking_level
         rows = []
         for row in self.db.execute("SELECT id, body, enabled FROM model_profiles ORDER BY id"):
             body = json.loads(row["body"])
+            thinking = validate_thinking_level(body.get("thinking_level"))
+            token_budget = int(body.get("token_budget") or 0)
+            spend_limit_cents = int(body.get("spend_limit_cents") or 0)
+            body_eff = {**body, "enabled": bool(row["enabled"]), "thinking_level": thinking}
+            if token_budget > 0:
+                body_eff["token_budget"] = token_budget
+            if spend_limit_cents > 0:
+                body_eff["spend_limit_cents"] = spend_limit_cents
             rows.append({
                 "id": row["id"],
                 "enabled": bool(row["enabled"]),
-                "body": body,
+                "body": body_eff,
+                "thinking_level": thinking,
+                "token_budget": token_budget,
+                "spend_limit_cents": spend_limit_cents,
+                "spend_limit_usd": round(spend_limit_cents / 100.0, 2) if spend_limit_cents > 0 else None,
+                "credential_ref": _credential_env(body_eff),
+                "credential_configured": credential_is_configured(body_eff),
             })
         return rows
+
+    def seed_default_models(self, actor=None):
+        """Seed starter profiles from config/models.example.json without overwriting existing profiles."""
+        if actor is not None:
+            self._ceo_or_admin_companion(actor)
+        models_path = Path(__file__).resolve().parents[1] / "config" / "models.example.json"
+        data = json.loads(models_path.read_text())
+        created = 0
+        with self.tx():
+            for pid, body in data.get("profiles", {}).items():
+                exists = self.db.execute("SELECT 1 FROM model_profiles WHERE id=?", (pid,)).fetchone()
+                if exists:
+                    continue
+                self.db.execute(
+                    "INSERT INTO model_profiles VALUES(?,?,?)",
+                    (pid, canonical(body), 1 if body.get("enabled") else 0),
+                )
+                created += 1
+            if created:
+                self._event("models.seeded", {"profiles": created}, actor_id=actor)
+        return {"created": created, "profiles": self.list_model_profiles()}
+
+    def upsert_model_profile(self, actor, profile_id, payload):
+        """Create or update an agent API / model profile (credentials stay in env vars only)."""
+        self._ceo_or_admin_companion(actor)
+        import re
+        from .model_provider import (
+            ALL_PROVIDERS,
+            validate_base_url,
+            validate_credential_ref,
+            validate_extra_headers,
+            validate_thinking_level,
+        )
+        pid = str(profile_id or "").strip()
+        if not pid or not re.match(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", pid):
+            raise ValueError("profile_id must be 1-64 chars (letters, digits, '.', '_', '-')")
+        if not isinstance(payload, dict):
+            raise ValueError("profile payload must be an object")
+        provider = str(payload.get("provider") or "").strip().lower()
+        if provider not in ALL_PROVIDERS:
+            raise ValueError(f"Unsupported provider {provider!r}; valid: {sorted(ALL_PROVIDERS)}")
+        model = str(payload.get("model") or "").strip()
+        if not model:
+            raise ValueError("model id is required")
+        enabled = bool(payload.get("enabled", True))
+        raw_caps = payload.get("capabilities")
+        if raw_caps is None:
+            capabilities = ["text"]
+        else:
+            if not isinstance(raw_caps, list) or not raw_caps:
+                raise ValueError("capabilities must be a non-empty list of strings")
+            capabilities = sorted({str(c).strip() for c in raw_caps if isinstance(c, str) and str(c).strip()})
+            if not capabilities:
+                raise ValueError("capabilities must contain at least one capability")
+        raw_data = payload.get("allowed_data")
+        if raw_data is None:
+            allowed_data = ["public"]
+        else:
+            if not isinstance(raw_data, list) or not raw_data:
+                raise ValueError("allowed_data must be a non-empty list")
+            allowed_data = []
+            for item in raw_data:
+                val = str(item).strip()
+                if val not in {"public", "internal", "restricted"}:
+                    raise ValueError(f"Unknown data classification: {val}")
+                if val not in allowed_data:
+                    allowed_data.append(val)
+        base_url = validate_base_url(payload.get("base_url"))
+        credential_ref = validate_credential_ref(payload.get("credential_ref"))
+        headers = validate_extra_headers(payload.get("headers"))
+        cents = payload.get("cents_per_1k_tokens")
+        if cents is not None and cents != "":
+            if isinstance(cents, bool) or not isinstance(cents, int) or cents < 0:
+                raise ValueError("cents_per_1k_tokens must be a nonnegative integer")
+        else:
+            cents = None
+        max_tokens = payload.get("max_tokens")
+        if max_tokens is not None and max_tokens != "":
+            if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1 or max_tokens > 131072:
+                raise ValueError("max_tokens must be an integer between 1 and 131072")
+        else:
+            max_tokens = None
+        thinking_level = validate_thinking_level(payload.get("thinking_level"))
+        token_budget = payload.get("token_budget")
+        if token_budget is not None and token_budget != "":
+            if isinstance(token_budget, bool) or not isinstance(token_budget, int) or token_budget < 0:
+                raise ValueError("token_budget must be a nonnegative integer (0 = unlimited)")
+        else:
+            token_budget = 0
+        spend_limit_cents = parse_spend_limit_cents(
+            payload.get("spend_limit_cents"),
+            payload.get("spend_limit_usd"),
+        )
+        label = str(payload.get("label") or "").strip()[:120]
+        notes = str(payload.get("notes") or "").strip()[:500]
+        body = {
+            "provider": provider,
+            "model": model,
+            "enabled": enabled,
+            "thinking_level": thinking_level,
+            "capabilities": capabilities,
+            "allowed_data": allowed_data,
+            "credential_ref": credential_ref,
+        }
+        if base_url:
+            body["base_url"] = base_url
+        if headers:
+            body["headers"] = headers
+        if cents is not None:
+            body["cents_per_1k_tokens"] = cents
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+        if token_budget > 0:
+            body["token_budget"] = token_budget
+        if spend_limit_cents > 0:
+            body["spend_limit_cents"] = spend_limit_cents
+        if label:
+            body["label"] = label
+        if notes:
+            body["notes"] = notes
+        with self.tx():
+            self.db.execute(
+                "INSERT OR REPLACE INTO model_profiles VALUES(?,?,?)",
+                (pid, canonical(body), 1 if enabled else 0),
+            )
+            self._event(
+                "model.profile_saved",
+                {
+                    "profile_id": pid,
+                    "provider": provider,
+                    "model": model,
+                    "enabled": enabled,
+                    "thinking_level": thinking_level,
+                    "token_budget": token_budget,
+                    "spend_limit_cents": spend_limit_cents,
+                },
+                actor_id=actor,
+            )
+        return next(p for p in self.list_model_profiles() if p["id"] == pid)
+
+    def set_model_profile_spend_limit(self, actor, profile_id, *, spend_limit_cents=None, spend_limit_usd=None):
+        """Set or clear a simple USD dollar usage cap for an AI agent API connection."""
+        self._ceo_or_admin_companion(actor)
+        limit_cents = parse_spend_limit_cents(spend_limit_cents, spend_limit_usd)
+        row = self.db.execute("SELECT id, body, enabled FROM model_profiles WHERE id=?", (profile_id,)).fetchone()
+        if not row:
+            raise LookupError("Unknown model profile")
+        body = json.loads(row["body"])
+        if limit_cents > 0:
+            body["spend_limit_cents"] = limit_cents
+        else:
+            body.pop("spend_limit_cents", None)
+        with self.tx():
+            self.db.execute(
+                "UPDATE model_profiles SET body=? WHERE id=?",
+                (canonical(body), profile_id),
+            )
+            self._event(
+                "model.spend_limit_updated",
+                {"profile_id": profile_id, "spend_limit_cents": limit_cents},
+                actor_id=actor,
+            )
+        return next(p for p in self.list_model_profiles() if p["id"] == profile_id)
+
+    def set_model_profile_thinking(self, actor, profile_id, thinking_level):
+        """Quick-switch thinking/reasoning level for an existing model profile."""
+        self._ceo_or_admin_companion(actor)
+        from .model_provider import validate_thinking_level
+        level = validate_thinking_level(thinking_level)
+        row = self.db.execute("SELECT id, body, enabled FROM model_profiles WHERE id=?", (profile_id,)).fetchone()
+        if not row:
+            raise LookupError("Unknown model profile")
+        body = json.loads(row["body"])
+        body["thinking_level"] = level
+        with self.tx():
+            self.db.execute(
+                "UPDATE model_profiles SET body=? WHERE id=?",
+                (canonical(body), profile_id),
+            )
+            self._event(
+                "model.thinking_updated",
+                {"profile_id": profile_id, "thinking_level": level},
+                actor_id=actor,
+            )
+        return next(p for p in self.list_model_profiles() if p["id"] == profile_id)
+
+    def token_usage_summary(self, limit=25):
+        """Return persisted token usage and budget telemetry from billed_costs + model_profiles."""
+        global_budget = int(self.effective_setting("FS_CORP_TOKEN_BUDGET") or 0)
+        agg_rows = self.db.execute(
+            """SELECT profile_id,
+                      COUNT(*) AS call_count,
+                      COALESCE(SUM(usage_tokens), 0) AS tokens_used,
+                      COALESCE(SUM(amount_cents), 0) AS cost_cents,
+                      MAX(recorded_at) AS last_used_at
+               FROM billed_costs
+               GROUP BY profile_id"""
+        ).fetchall()
+        by_pid = {r["profile_id"]: dict(r) for r in agg_rows}
+
+        totals = self.db.execute(
+            """SELECT COUNT(*) AS call_count,
+                      COALESCE(SUM(usage_tokens), 0) AS tokens_used,
+                      COALESCE(SUM(amount_cents), 0) AS cost_cents
+               FROM billed_costs"""
+        ).fetchone()
+        total_used = int(totals["tokens_used"] or 0)
+        total_cost = int(totals["cost_cents"] or 0)
+        total_calls = int(totals["call_count"] or 0)
+
+        profiles = self.list_model_profiles()
+        seen = set()
+        by_profile = []
+        for p in profiles:
+            pid = p["id"]
+            seen.add(pid)
+            b = p["body"]
+            stats = by_pid.get(pid, {})
+            used = int(stats.get("tokens_used") or 0)
+            cost_cents = int(stats.get("cost_cents") or 0)
+            budget = int(p.get("token_budget") or 0)
+            spend_limit_cents = int(p.get("spend_limit_cents") or 0)
+            remaining = max(0, budget - used) if budget > 0 else None
+            util = round((used * 100.0) / budget, 1) if budget > 0 else None
+            spend_remaining_cents = max(0, spend_limit_cents - cost_cents) if spend_limit_cents > 0 else None
+            spend_util = round((cost_cents * 100.0) / spend_limit_cents, 1) if spend_limit_cents > 0 else None
+            by_profile.append({
+                "profile_id": pid,
+                "provider": b.get("provider"),
+                "model": b.get("model"),
+                "thinking_level": p.get("thinking_level", "off"),
+                "enabled": p["enabled"],
+                "credential_ref": p.get("credential_ref"),
+                "credential_configured": p.get("credential_configured", False),
+                "token_budget": budget,
+                "tokens_used": used,
+                "tokens_remaining": remaining,
+                "utilization_pct": util,
+                "budget_exhausted": bool(budget > 0 and used >= budget),
+                "cost_cents": cost_cents,
+                "cost_usd": round(cost_cents / 100.0, 2),
+                "spend_limit_cents": spend_limit_cents,
+                "spend_limit_usd": round(spend_limit_cents / 100.0, 2) if spend_limit_cents > 0 else None,
+                "spend_remaining_cents": spend_remaining_cents,
+                "spend_utilization_pct": spend_util,
+                "spend_limit_exceeded": bool(spend_limit_cents > 0 and cost_cents >= spend_limit_cents),
+                "call_count": int(stats.get("call_count") or 0),
+                "last_used_at": stats.get("last_used_at"),
+            })
+        # Include historical billed rows for removed/external profiles honestly
+        for pid, stats in sorted(by_pid.items()):
+            if pid in seen:
+                continue
+            hist_cost = int(stats.get("cost_cents") or 0)
+            by_profile.append({
+                "profile_id": pid,
+                "provider": None,
+                "model": None,
+                "thinking_level": "off",
+                "enabled": False,
+                "credential_ref": None,
+                "credential_configured": False,
+                "token_budget": 0,
+                "tokens_used": int(stats.get("tokens_used") or 0),
+                "tokens_remaining": None,
+                "utilization_pct": None,
+                "budget_exhausted": False,
+                "cost_cents": hist_cost,
+                "cost_usd": round(hist_cost / 100.0, 2),
+                "spend_limit_cents": 0,
+                "spend_limit_usd": None,
+                "spend_remaining_cents": None,
+                "spend_utilization_pct": None,
+                "spend_limit_exceeded": False,
+                "call_count": int(stats.get("call_count") or 0),
+                "last_used_at": stats.get("last_used_at"),
+            })
+
+        recent = [
+            dict(r)
+            for r in self.db.execute(
+                """SELECT id, recorded_at, amount_cents, usage_tokens, provider, profile_id, source, task_id
+                   FROM billed_costs
+                   ORDER BY recorded_at DESC, rowid DESC
+                   LIMIT ?""",
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
+        ]
+        active = self._latest_model_assignments()
+        company_default_rec = active.get(("company", "default"))
+        setting_default = str(self.effective_setting("FS_CORP_DEFAULT_MODEL_PROFILE") or "").strip()
+        active_default_id = (
+            company_default_rec["profile_id"]
+            if company_default_rec
+            else (setting_default or None)
+        )
+        return {
+            "global_token_budget": global_budget,
+            "total_tokens_used": total_used,
+            "total_tokens_remaining": max(0, global_budget - total_used) if global_budget > 0 else None,
+            "global_utilization_pct": round((total_used * 100.0) / global_budget, 1) if global_budget > 0 else None,
+            "global_budget_exhausted": bool(global_budget > 0 and total_used >= global_budget),
+            "total_cost_cents": total_cost,
+            "total_calls": total_calls,
+            "active_default_profile_id": active_default_id,
+            "by_profile": by_profile,
+            "recent_calls": recent,
+        }
+
+    def set_model_profile_enabled(self, actor, profile_id, enabled):
+        self._ceo_or_admin_companion(actor)
+        row = self.db.execute("SELECT id, body FROM model_profiles WHERE id=?", (profile_id,)).fetchone()
+        if not row:
+            raise LookupError("Unknown model profile")
+        flag = bool(enabled)
+        body = json.loads(row["body"])
+        body["enabled"] = flag
+        with self.tx():
+            self.db.execute(
+                "UPDATE model_profiles SET body=?, enabled=? WHERE id=?",
+                (canonical(body), 1 if flag else 0, profile_id),
+            )
+            self._event("model.profile_updated", {"profile_id": profile_id, "enabled": flag}, actor_id=actor)
+        return next(p for p in self.list_model_profiles() if p["id"] == profile_id)
+
+    def delete_model_profile(self, actor, profile_id):
+        self._ceo_or_admin_companion(actor)
+        row = self.db.execute("SELECT id FROM model_profiles WHERE id=?", (profile_id,)).fetchone()
+        if not row:
+            raise LookupError("Unknown model profile")
+        active = self._latest_model_assignments()
+        in_use = [f"{sk}:{sid}" for (sk, sid), rec in active.items() if rec["profile_id"] == profile_id]
+        if in_use:
+            raise ValueError(
+                f"Cannot delete profile {profile_id!r}; currently assigned to {', '.join(in_use[:5])}"
+            )
+        with self.tx():
+            self.db.execute("DELETE FROM model_profiles WHERE id=?", (profile_id,))
+            self._event("model.profile_deleted", {"profile_id": profile_id}, actor_id=actor)
+        return {"deleted": profile_id}
+
+    def probe_model_profile(self, profile_id, live=False):
+        self._sync_local_secrets()
+        from .model_provider import probe_profile
+        row = self.db.execute("SELECT id, body, enabled FROM model_profiles WHERE id=?", (profile_id,)).fetchone()
+        if not row:
+            raise LookupError("Unknown model profile")
+        body = {**json.loads(row["body"]), "enabled": bool(row["enabled"])}
+        return probe_profile(profile_id, body, live=bool(live))
+
+    def _latest_model_assignments(self):
+        rows = self.db.execute(
+            """SELECT a.*
+               FROM model_assignments a
+               JOIN (
+                 SELECT scope_kind, scope_id, MAX(version) AS max_ver
+                 FROM model_assignments
+                 GROUP BY scope_kind, scope_id
+               ) latest
+                 ON a.scope_kind = latest.scope_kind
+                AND a.scope_id = latest.scope_id
+                AND a.version = latest.max_ver
+               ORDER BY a.scope_kind, a.scope_id"""
+        ).fetchall()
+        out = {}
+        for r in rows:
+            rec = dict(r)
+            if rec["profile_id"]:
+                out[(rec["scope_kind"], rec["scope_id"])] = rec
+        return out
+
+    def list_model_assignments(self):
+        profiles_list = self.list_model_profiles()
+        profiles_by_id = {p["id"]: p for p in profiles_list}
+        active = self._latest_model_assignments()
+        history = [
+            dict(r)
+            for r in self.db.execute(
+                "SELECT * FROM model_assignments ORDER BY effective_at DESC, version DESC LIMIT 50"
+            ).fetchall()
+        ]
+        company_rec = active.get(("company", "default"))
+        setting_default = str(self.effective_setting("FS_CORP_DEFAULT_MODEL_PROFILE") or "").strip()
+        company_default_id = (
+            company_rec["profile_id"]
+            if company_rec
+            else (setting_default if setting_default in profiles_by_id else None)
+        )
+
+        def _profile_meta(pid):
+            p = profiles_by_id.get(pid) if pid else None
+            if not p:
+                return None
+            b = p["body"]
+            return {
+                "id": p["id"],
+                "provider": b.get("provider"),
+                "model": b.get("model"),
+                "enabled": p["enabled"],
+                "base_url": b.get("base_url", ""),
+                "credential_ref": p.get("credential_ref"),
+                "credential_configured": p.get("credential_configured", False),
+                "capabilities": b.get("capabilities", []),
+                "allowed_data": b.get("allowed_data", []),
+            }
+
+        roles = []
+        # 1. Company default row
+        roles.append({
+            "scope_kind": "company",
+            "scope_id": "default",
+            "label": "Company Default (All Roles Fallback)",
+            "department_id": None,
+            "department_name": "Company-Wide",
+            "direct_profile_id": company_rec["profile_id"] if company_rec else None,
+            "effective_profile_id": company_default_id,
+            "inherited_from": "company" if company_default_id else "unassigned",
+            "effective_profile": _profile_meta(company_default_id),
+        })
+
+        # 2. All non-retired departments
+        depts = self.db.execute(
+            "SELECT id, name, head_title, status FROM departments WHERE status != 'retired' ORDER BY display_order, name"
+        ).fetchall()
+        dept_names = {d["id"]: d["name"] for d in depts}
+        dept_heads = {d["id"]: d["head_title"] for d in depts}
+        dept_assigned = {}
+        for d in depts:
+            did = d["id"]
+            rec = active.get(("department", did))
+            direct = rec["profile_id"] if rec else None
+            dept_assigned[did] = direct
+            eff = direct or company_default_id
+            inherited = "department" if direct else ("company" if company_default_id else "unassigned")
+            roles.append({
+                "scope_kind": "department",
+                "scope_id": did,
+                "label": f"{d['name']} (Department Default)",
+                "department_id": did,
+                "department_name": d["name"],
+                "status": d["status"],
+                "direct_profile_id": direct,
+                "effective_profile_id": eff,
+                "inherited_from": inherited,
+                "effective_profile": _profile_meta(eff),
+            })
+
+        # 3. All non-retired positions / roles
+        positions = self.db.execute(
+            "SELECT id, department_id, title, status FROM positions WHERE status != 'retired' ORDER BY department_id, display_order, title"
+        ).fetchall()
+        seen_positions = set()
+        for pos in positions:
+            pos_id = pos["id"]
+            seen_positions.add(pos_id)
+            did = pos["department_id"]
+            is_head = bool(pos["title"] and pos["title"] == dept_heads.get(did))
+            rec = active.get(("position", pos_id))
+            direct = rec["profile_id"] if rec else None
+            dept_pid = dept_assigned.get(did)
+            eff = direct or dept_pid or company_default_id
+            inherited = (
+                "position" if direct
+                else ("department" if dept_pid else ("company" if company_default_id else "unassigned"))
+            )
+            roles.append({
+                "scope_kind": "position",
+                "scope_id": pos_id,
+                "label": pos["title"] + (" (Head)" if is_head else ""),
+                "department_id": did,
+                "department_name": dept_names.get(did, did),
+                "is_head": is_head,
+                "direct_profile_id": direct,
+                "effective_profile_id": eff,
+                "inherited_from": inherited,
+                "effective_profile": _profile_meta(eff),
+            })
+
+        # 4. Built-in Master Consultant advisory role (if not already a position)
+        if "master-consultant" not in seen_positions:
+            rec = active.get(("position", "master-consultant"))
+            direct = rec["profile_id"] if rec else None
+            eff = direct or company_default_id
+            roles.append({
+                "scope_kind": "position",
+                "scope_id": "master-consultant",
+                "label": "Master Consultant (Advisory)",
+                "department_id": "executive",
+                "department_name": "Advisory",
+                "direct_profile_id": direct,
+                "effective_profile_id": eff,
+                "inherited_from": "position" if direct else ("company" if company_default_id else "unassigned"),
+                "effective_profile": _profile_meta(eff),
+            })
+
+        # 5. Active hired employees (per-agent overrides)
+        employees = self.db.execute(
+            "SELECT id, display_name, position_id, status FROM employees WHERE status='active' ORDER BY position_id, display_name"
+        ).fetchall()
+        for emp in employees:
+            eid = emp["id"]
+            pos_id = emp["position_id"] or ""
+            did = pos_id.split(":", 1)[0] if ":" in pos_id else ""
+            role_title = pos_id.split(":", 1)[1] if ":" in pos_id else pos_id
+            rec = active.get(("employee", eid))
+            direct = rec["profile_id"] if rec else None
+            pos_rec = active.get(("position", pos_id)) if pos_id else None
+            pos_pid = pos_rec["profile_id"] if pos_rec else None
+            dept_pid = dept_assigned.get(did)
+            eff = direct or pos_pid or dept_pid or company_default_id
+            inherited = (
+                "employee" if direct
+                else ("position" if pos_pid else ("department" if dept_pid else ("company" if company_default_id else "unassigned")))
+            )
+            roles.append({
+                "scope_kind": "employee",
+                "scope_id": eid,
+                "label": f"{emp['display_name']} — {role_title}",
+                "department_id": did or None,
+                "department_name": dept_names.get(did, did or "Staff"),
+                "direct_profile_id": direct,
+                "effective_profile_id": eff,
+                "inherited_from": inherited,
+                "effective_profile": _profile_meta(eff),
+            })
+
+        # 6. Any additional custom pinned scopes (tasks or custom positions)
+        listed_keys = {(r["scope_kind"], r["scope_id"]) for r in roles}
+        for (sk, sid), rec in active.items():
+            if (sk, sid) in listed_keys:
+                continue
+            roles.append({
+                "scope_kind": sk,
+                "scope_id": sid,
+                "label": f"{sk}: {sid}",
+                "department_id": None,
+                "department_name": "Custom",
+                "direct_profile_id": rec["profile_id"],
+                "effective_profile_id": rec["profile_id"],
+                "inherited_from": sk,
+                "effective_profile": _profile_meta(rec["profile_id"]),
+            })
+
+        return {
+            "current": list(active.values()),
+            "roles": roles,
+            "history": history,
+        }
+
+    def resolve_role_model(
+        self,
+        department_id=None,
+        position_id=None,
+        employee_id=None,
+        task_id=None,
+        capability="text",
+        classification="public",
+    ):
+        """Resolve which enabled agent API profile would run for a role + capability + data class."""
+        profiles = {p["id"]: p["body"] for p in self.list_model_profiles()}
+        active = self._latest_model_assignments()
+        reg_departments = {}
+        reg_positions = {}
+        company_default = []
+        for (sk, sid), rec in active.items():
+            if rec["profile_id"] not in profiles:
+                continue
+            if sk == "department":
+                reg_departments[sid] = [rec["profile_id"]]
+            elif sk == "position":
+                reg_positions[sid] = [rec["profile_id"]]
+            elif sk == "company" and sid == "default":
+                company_default = [rec["profile_id"]]
+        if not company_default:
+            setting_default = str(self.effective_setting("FS_CORP_DEFAULT_MODEL_PROFILE") or "").strip()
+            if setting_default and setting_default in profiles:
+                company_default = [setting_default]
+
+        task_override = None
+        if task_id and ("task", task_id) in active and active[("task", task_id)]["profile_id"] in profiles:
+            task_override = [active[("task", task_id)]["profile_id"]]
+        elif employee_id and ("employee", employee_id) in active and active[("employee", employee_id)]["profile_id"] in profiles:
+            task_override = [active[("employee", employee_id)]["profile_id"]]
+
+        registry = {
+            "profiles": profiles,
+            "departments": reg_departments,
+            "positions": reg_positions,
+            "company_default": company_default,
+        }
+        chosen = self.choose_model(
+            registry,
+            department_id or "",
+            position_id or "",
+            capability,
+            classification=classification,
+            task_assignment=task_override,
+            company_default=company_default or None,
+            role=position_id or department_id,
+        )
+        from .model_provider import _credential_env, credential_is_configured
+        chosen["credential_ref"] = _credential_env(chosen)
+        chosen["credential_configured"] = credential_is_configured(chosen)
+        return chosen
+
+    def auto_assign_from_active_keys(self, actor, *, overwrite_existing=False):
+        """Auto-provision ready model profiles for active API keys and assign company & department roles.
+
+        Reads active provider keys from the local 0600 secrets.env vault and host environment
+        (never stores raw keys in SQLite). Enables/creates matching preset profiles, then assigns
+        a primary reasoning profile and fast/operational profile across company:default,
+        departments, and Master Consultant with zero manual typing required.
+        """
+        self._ceo_or_admin_companion(actor)
+        self._sync_local_secrets()
+        from .model_provider import PROVIDER_PRESETS, credential_is_configured
+
+        active_keys = self.active_api_keys()
+        active_key_names = {k["name"] for k in active_keys}
+        if not active_key_names:
+            return {
+                "ok": False,
+                "active_keys": [],
+                "created_profiles": [],
+                "enabled_profiles": [],
+                "primary_profile_id": None,
+                "fast_profile_id": None,
+                "assigned": [],
+                "skipped": [],
+                "detail": "No active provider API keys detected in API Manager vault or host environment. Add an API key in FS-Corporation API Manager first.",
+            }
+
+        # Ensure department catalog exists so department roles are available for assignment
+        dept_count = int(self.db.execute("SELECT COUNT(*) FROM departments").fetchone()[0])
+        if dept_count == 0:
+            dept_file = Path(__file__).resolve().parents[1] / "config" / "departments.json"
+            if dept_file.is_file():
+                self.seed_catalog(dept_file)
+
+        # Map active env vars to matching PROVIDER_PRESETS (including GOOGLE_API_KEY -> Gemini & MODEL_PROVIDER_API_KEY -> OpenAI)
+        key_matches_preset = {
+            "GEMINI_API_KEY": ["google-gemini", "google-gemini-flash", "google-gemini-3-pro", "google-gemini-3-flash"],
+            "GOOGLE_API_KEY": ["google-gemini", "google-gemini-flash", "google-gemini-3-pro", "google-gemini-3-flash"],
+            "ANTHROPIC_API_KEY": ["anthropic-claude"],
+            "OPENAI_API_KEY": ["openai-gpt4o"],
+            "MODEL_PROVIDER_API_KEY": ["openai-gpt4o"],
+            "OPENROUTER_API_KEY": ["openrouter-agent"],
+            "DEEPSEEK_API_KEY": ["deepseek-coder"],
+            "GROQ_API_KEY": ["groq-fast"],
+            "MISTRAL_API_KEY": ["mistral-large"],
+            "XAI_API_KEY": ["xai-grok"],
+            "TOGETHER_API_KEY": ["together-open"],
+        }
+        presets_by_id = {p["id"]: p for p in PROVIDER_PRESETS}
+        existing_profiles = {p["id"]: p for p in self.list_model_profiles()}
+
+        created_profiles: list[str] = []
+        enabled_profiles: list[str] = []
+        desired_preset_ids: list[str] = []
+        for kname in active_key_names:
+            for pid in key_matches_preset.get(kname, []):
+                if pid not in desired_preset_ids and pid in presets_by_id:
+                    desired_preset_ids.append(pid)
+
+        for pid in desired_preset_ids:
+            preset = presets_by_id[pid]
+            if pid not in existing_profiles:
+                self.upsert_model_profile(
+                    actor,
+                    pid,
+                    {
+                        "id": pid,
+                        "label": preset["label"],
+                        "provider": preset["provider"],
+                        "model": preset["model"],
+                        "base_url": preset.get("base_url") or "",
+                        "credential_ref": preset.get("credential_ref"),
+                        "thinking_level": preset.get("thinking_level", "medium"),
+                        "capabilities": list(preset.get("capabilities", ["text"])),
+                        "allowed_data": list(preset.get("allowed_data", ["public", "internal"])),
+                        "cents_per_1k_tokens": int(preset.get("cents_per_1k_tokens", 0)),
+                        "enabled": True,
+                    },
+                )
+                created_profiles.append(pid)
+            elif not existing_profiles[pid].get("enabled"):
+                self.set_model_profile_enabled(actor, pid, True)
+                enabled_profiles.append(pid)
+
+        # Refresh profiles and collect all live, enabled, key-ready profiles
+        profiles = self.list_model_profiles()
+        profiles_by_id = {p["id"]: p for p in profiles}
+        ready_live = [
+            p for p in profiles
+            if p.get("enabled")
+            and p["body"].get("provider") != "mock"
+            and p.get("credential_configured")
+            and not str(p["body"].get("model") or "").startswith("configure-")
+        ]
+        if not ready_live:
+            # Also enable any existing custom profile whose credential_ref is now configured!
+            for p in profiles:
+                b = p["body"]
+                if (
+                    not p.get("enabled")
+                    and b.get("provider") != "mock"
+                    and not str(b.get("model") or "").startswith("configure-")
+                    and credential_is_configured(b)
+                ):
+                    self.set_model_profile_enabled(actor, p["id"], True)
+                    enabled_profiles.append(p["id"])
+            profiles = self.list_model_profiles()
+            profiles_by_id = {p["id"]: p for p in profiles}
+            ready_live = [
+                p for p in profiles
+                if p.get("enabled")
+                and p["body"].get("provider") != "mock"
+                and p.get("credential_configured")
+                and not str(p["body"].get("model") or "").startswith("configure-")
+            ]
+
+        if not ready_live:
+            return {
+                "ok": False,
+                "active_keys": active_keys,
+                "created_profiles": created_profiles,
+                "enabled_profiles": enabled_profiles,
+                "primary_profile_id": None,
+                "fast_profile_id": None,
+                "assigned": [],
+                "skipped": [],
+                "detail": "Active keys were found, but no matching live model profile could be enabled.",
+            }
+
+        ready_ids = [p["id"] for p in ready_live]
+        primary_priority = [
+            "google-gemini",
+            "google-gemini-3-pro",
+            "anthropic-claude",
+            "openai-gpt4o",
+            "deepseek-coder",
+            "openrouter-agent",
+            "mistral-large",
+            "xai-grok",
+            "together-open",
+            "google-gemini-flash",
+            "google-gemini-3-flash",
+            "groq-fast",
+        ]
+        fast_priority = [
+            "google-gemini-flash",
+            "google-gemini-3-flash",
+            "groq-fast",
+            "openai-gpt4o",
+            "google-gemini",
+            "anthropic-claude",
+            "mistral-large",
+            "together-open",
+        ]
+        primary_id = next((pid for pid in primary_priority if pid in ready_ids), ready_ids[0])
+        fast_id = next((pid for pid in fast_priority if pid in ready_ids), primary_id)
+
+        fast_depts = {"marketing", "sales", "support", "operations", "people", "research", "growth", "customer_support", "hr"}
+
+        current_assignments = self._latest_model_assignments()
+        assigned: list[dict] = []
+        skipped: list[dict] = []
+
+        def _needs_assignment(scope_kind: str, scope_id: str) -> bool:
+            if overwrite_existing:
+                return True
+            cur = current_assignments.get((scope_kind, scope_id))
+            if not cur:
+                return True
+            cur_prof = profiles_by_id.get(cur["profile_id"])
+            if not cur_prof or not cur_prof.get("enabled"):
+                return True
+            # Upgrade offline mock or missing-key pin when user asks to auto-assign from active keys
+            if cur_prof["body"].get("provider") == "mock" or not cur_prof.get("credential_configured"):
+                return True
+            return False
+
+        # 1. Company default
+        if _needs_assignment("company", "default"):
+            self.assign_model(actor, "company", "default", primary_id)
+            assigned.append({"scope_kind": "company", "scope_id": "default", "profile_id": primary_id})
+        else:
+            skipped.append({"scope_kind": "company", "scope_id": "default", "profile_id": current_assignments[("company", "default")]["profile_id"]})
+
+        # 2. All non-retired departments
+        depts = self.db.execute(
+            "SELECT id, name FROM departments WHERE status != 'retired' ORDER BY display_order, id"
+        ).fetchall()
+        for d in depts:
+            did = d["id"]
+            target_pid = fast_id if did.lower() in fast_depts else primary_id
+            if _needs_assignment("department", did):
+                self.assign_model(actor, "department", did, target_pid)
+                assigned.append({"scope_kind": "department", "scope_id": did, "profile_id": target_pid})
+            else:
+                skipped.append({"scope_kind": "department", "scope_id": did, "profile_id": current_assignments[("department", did)]["profile_id"]})
+
+        # 3. Master Consultant advisory role (uses strongest reasoning tier)
+        if _needs_assignment("position", "master-consultant"):
+            self.assign_model(actor, "position", "master-consultant", primary_id)
+            assigned.append({"scope_kind": "position", "scope_id": "master-consultant", "profile_id": primary_id})
+        else:
+            skipped.append({"scope_kind": "position", "scope_id": "master-consultant", "profile_id": current_assignments[("position", "master-consultant")]["profile_id"]})
+
+        with self.tx():
+            self._event(
+                "model.auto_assigned",
+                {
+                    "active_keys": [k["name"] for k in active_keys],
+                    "created_profiles": created_profiles,
+                    "enabled_profiles": enabled_profiles,
+                    "primary_profile_id": primary_id,
+                    "fast_profile_id": fast_id,
+                    "assigned_count": len(assigned),
+                    "overwrite_existing": bool(overwrite_existing),
+                },
+                actor_id=actor,
+            )
+
+        return {
+            "ok": True,
+            "active_keys": active_keys,
+            "created_profiles": created_profiles,
+            "enabled_profiles": enabled_profiles,
+            "primary_profile_id": primary_id,
+            "fast_profile_id": fast_id,
+            "assigned": assigned,
+            "skipped": skipped,
+            "detail": (
+                f"Auto-configured {len(created_profiles)} new profile(s) and assigned {len(assigned)} role(s) "
+                f"(primary: {primary_id}, fast/ops: {fast_id})."
+            ),
+        }
 
     def list_benchmark_results(self, role=None):
         if role:
@@ -2065,18 +3073,45 @@ class Company:
             ids.append(bid)
         return {"count": len(ids), "ids": ids}
 
-    def assign_model(self,actor,scope_kind,scope_id,profile_id):
-        self._ceo(actor)
-        if scope_kind not in {"company","department","position","task"}:raise ValueError("Unknown assignment scope")
+    def assign_model(self, actor, scope_kind, scope_id, profile_id):
+        self._ceo_or_admin_companion(actor)
+        if scope_kind not in {"company", "department", "position", "employee", "task"}:
+            raise ValueError("Unknown assignment scope")
+        sid = str(scope_id or "").strip()
+        pid = str(profile_id or "").strip()
+        if not sid:
+            raise ValueError("scope_id is required")
+        if not pid:
+            raise ValueError("profile_id is required")
+        if not self.db.execute("SELECT 1 FROM model_profiles WHERE id=?", (pid,)).fetchone():
+            raise LookupError(f"Unknown model profile: {pid}")
         with self.tx():
-            version=1+(self.db.execute(
+            version = 1 + (self.db.execute(
                 "SELECT COALESCE(MAX(version),0) FROM model_assignments WHERE scope_kind=? AND scope_id=?",
-                (scope_kind,scope_id)).fetchone()[0])
-            aid=str(uuid.uuid4())
+                (scope_kind, sid)).fetchone()[0])
+            aid = str(uuid.uuid4())
             self.db.execute("INSERT INTO model_assignments VALUES(?,?,?,?,?,?)",
-                            (aid,scope_kind,scope_id,profile_id,version,now().isoformat()))
-            self._event("model.assigned",{"id":aid,"scope_kind":scope_kind,"scope_id":scope_id,"profile_id":profile_id},actor_id=actor)
+                            (aid, scope_kind, sid, pid, version, now().isoformat()))
+            self._event("model.assigned", {"id": aid, "scope_kind": scope_kind, "scope_id": sid, "profile_id": pid}, actor_id=actor)
             return aid
+
+    def unassign_model(self, actor, scope_kind, scope_id):
+        """Clear a direct role pin via a new versioned row so the role inherits parent routing."""
+        self._ceo_or_admin_companion(actor)
+        if scope_kind not in {"company", "department", "position", "employee", "task"}:
+            raise ValueError("Unknown assignment scope")
+        sid = str(scope_id or "").strip()
+        if not sid:
+            raise ValueError("scope_id is required")
+        with self.tx():
+            version = 1 + (self.db.execute(
+                "SELECT COALESCE(MAX(version),0) FROM model_assignments WHERE scope_kind=? AND scope_id=?",
+                (scope_kind, sid)).fetchone()[0])
+            aid = str(uuid.uuid4())
+            self.db.execute("INSERT INTO model_assignments VALUES(?,?,?,?,?,?)",
+                            (aid, scope_kind, sid, "", version, now().isoformat()))
+            self._event("model.unassigned", {"id": aid, "scope_kind": scope_kind, "scope_id": sid}, actor_id=actor)
+            return {"id": aid, "scope_kind": scope_kind, "scope_id": sid, "cleared": True}
 
     def enroll_project(self,actor,project_id,brief,classification="internal"):
         self._ceo_or_admin_companion(actor)
@@ -2291,6 +3326,17 @@ class Company:
     def list_impact_briefs(self):
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM impact_briefs ORDER BY id")]
+
+    def list_signals(self, limit=50):
+        rows = []
+        for r in self.db.execute("SELECT id, fingerprint, body, status FROM signals ORDER BY rowid DESC LIMIT ?", (max(1, min(int(limit), 200)),)):
+            d = dict(r)
+            try:
+                d["body"] = json.loads(d["body"])
+            except Exception:
+                pass
+            rows.append(d)
+        return rows
 
     def correct_signal(self,signal_id,note):
         with self.tx():
@@ -2721,6 +3767,10 @@ class Company:
     def _room_with_org(self, room_id):
         row = self.db.execute(
             """SELECT r.*, d.name AS department_name,
+                      d.status AS department_status,
+                      d.initially_active AS department_initially_active,
+                      d.mission AS department_mission,
+                      d.head_title AS department_head_title,
                       s.id AS seat_id, s.principal_id AS seat_principal_id,
                       s.title AS seat_title, s.status AS seat_status
                FROM floorplan_rooms r
@@ -2743,15 +3793,52 @@ class Company:
         result["workers"] = []
         if result["department_id"]:
             for employee in self.db.execute(
-                    """SELECT id,display_name,position_id FROM employees
+                    """SELECT id,display_name,position_id,headline,attributes,background,strengths
+                       FROM employees
                        WHERE status='active' AND position_id LIKE ? ORDER BY id""",
                     (f"{result['department_id']}:%",)):
+                attrs = {}
+                try:
+                    attrs = json.loads(employee["attributes"] or "{}")
+                except Exception:
+                    attrs = {}
+                traits = attrs.get("personality_traits") if isinstance(attrs.get("personality_traits"), list) else []
+                custom_skills = attrs.get("skills") if isinstance(attrs.get("skills"), list) else []
                 result["workers"].append({
                     "employee_id": employee["id"],
                     "display_name": employee["display_name"],
                     "position_id": employee["position_id"],
+                    "headline": employee["headline"],
+                    "background": employee["background"],
+                    "personality_traits": traits,
+                    "skills": custom_skills,
+                    "work_style": attrs.get("work_style") or "",
                     "sprite": self._worker_sprite(employee["id"]),
                 })
+        open_sessions = []
+        if result["department_id"]:
+            session_rows = self.db.execute(
+                """SELECT id,kind,project_id,department_id,room_id,participants,started_at
+                   FROM activity_sessions
+                   WHERE status='open' AND (room_id=? OR (room_id IS NULL AND department_id=?))
+                   ORDER BY started_at,id""",
+                (room_id, result["department_id"]),
+            ).fetchall()
+        else:
+            session_rows = self.db.execute(
+                """SELECT id,kind,project_id,department_id,room_id,participants,started_at
+                   FROM activity_sessions
+                   WHERE status='open' AND room_id=?
+                   ORDER BY started_at,id""",
+                (room_id,),
+            ).fetchall()
+        for srow in session_rows:
+            sdict = dict(srow)
+            sdict["participants"] = json.loads(sdict["participants"])
+            open_sessions.append(sdict)
+        result["active_sessions"] = open_sessions
+        result["open_activity_count"] = len(open_sessions)
+        result["activity_kinds"] = sorted({s["kind"] for s in open_sessions})
         return result
 
     def get_floorplan(self, floorplan_id):
@@ -2968,6 +4055,11 @@ class Company:
             )
             name = f"{division['name']} headquarters"
         else:
+            dept_count = int(self.db.execute("SELECT COUNT(*) FROM departments WHERE status!='retired'").fetchone()[0])
+            if dept_count == 0:
+                dept_file = Path(__file__).resolve().parents[1] / "config" / "departments.json"
+                if dept_file.is_file():
+                    self.seed_catalog(dept_file)
             departments = [
                 dict(row) for row in self.db.execute(
                     """SELECT id,name,room_type FROM departments
@@ -2976,8 +4068,19 @@ class Company:
             grid_cols = 8
             grid_rows = max(6, (len(departments) + grid_cols - 1) // grid_cols)
             name = "Default headquarters"
-        plan = self.create_floorplan(
-            actor, name, grid_cols, grid_rows, division_id)
+        # Reuse an existing empty Default headquarters floorplan rather than stacking blank grids
+        existing_empty = None
+        if division_id is None:
+            for fp in self.db.execute("SELECT id FROM floorplans WHERE division_id IS NULL ORDER BY created_at DESC, id DESC"):
+                rc = int(self.db.execute("SELECT COUNT(*) FROM floorplan_rooms WHERE floorplan_id=?", (fp["id"],)).fetchone()[0])
+                if rc == 0:
+                    existing_empty = fp["id"]
+                    break
+        if existing_empty is not None:
+            plan = {"id": existing_empty}
+        else:
+            plan = self.create_floorplan(
+                actor, name, grid_cols, grid_rows, division_id)
         for index, department in enumerate(departments):
             self.upsert_floorplan_room(
                 actor, plan["id"],
@@ -3045,12 +4148,16 @@ class Company:
         )
         status = self.floorplan_status(floorplans[-1]["id"]) if floorplans else {
             "floorplan_id": None, "unmet_requirements": [], "compliant": False}
+        open_activity_count = int(self.db.execute(
+            "SELECT COUNT(*) FROM activity_sessions WHERE status='open'").fetchone()[0])
         return {
             "floorplans": floorplans,
+            "active_floorplan_id": floorplans[-1]["id"] if floorplans else None,
             "rooms": rooms,
             "expansions": expansions,
             "departments": departments,
             "room_count": room_count,
+            "open_activity_count": open_activity_count,
             "unmet_requirements": status["unmet_requirements"],
             "occupancy_note": "Room occupancy is not running model count.",
             "source": "persisted_events",
@@ -3063,31 +4170,206 @@ class Company:
             room = self._room_with_org(room_id)
             departments = []
             staff = []
-            if room["department_id"]:
+            tasks = []
+            deliverables = []
+            queue = []
+            models = []
+            decisions = []
+            spent = 0
+            reserved = 0
+            dept_id = room["department_id"]
+            actor_ids = set()
+            project_ids = set()
+            if room.get("source_expansion_id"):
+                exp = self.db.execute(
+                    "SELECT source_project FROM expansions WHERE id=?",
+                    (room["source_expansion_id"],)).fetchone()
+                if exp and exp["source_project"]:
+                    project_ids.add(exp["source_project"])
+            if dept_id:
                 department = self.db.execute(
-                    """SELECT id,name,head_title,mission,room_type,initially_active
+                    """SELECT id,name,head_title,mission,room_type,initially_active,status
                        FROM departments WHERE id=?""",
-                    (room["department_id"],)).fetchone()
+                    (dept_id,)).fetchone()
                 if department:
                     departments.append(dict(department))
-                staff = [
-                    dict(row) for row in self.db.execute(
-                        """SELECT id,position_id,display_name,status FROM employees
+                actor_ids.add(dept_id)
+                if room.get("seat") and room["seat"].get("principal_id"):
+                    actor_ids.add(room["seat"]["principal_id"])
+                for emp_row in self.db.execute(
+                        """SELECT id,position_id,display_name,status,headline,attributes,background
+                           FROM employees
                            WHERE position_id LIKE ? ORDER BY id""",
-                        (f"{room['department_id']}:%",))
+                        (f"{dept_id}:%",)):
+                    emp = dict(emp_row)
+                    attrs = {}
+                    try:
+                        attrs = json.loads(emp.get("attributes") or "{}")
+                    except Exception:
+                        attrs = {}
+                    emp["personality_traits"] = attrs.get("personality_traits") if isinstance(attrs.get("personality_traits"), list) else []
+                    emp["skills"] = attrs.get("skills") if isinstance(attrs.get("skills"), list) else []
+                    emp["work_style"] = attrs.get("work_style") or ""
+                    emp["sprite"] = self._worker_sprite(emp["id"])
+                    staff.append(emp)
+                    actor_ids.add(emp["id"])
+                for pa_row in self.db.execute(
+                        """SELECT principal_id FROM position_assignments
+                           WHERE department_id=? AND status='active'""",
+                        (dept_id,)):
+                    actor_ids.add(pa_row["principal_id"])
+                for disp_row in self.db.execute(
+                        "SELECT DISTINCT project_id FROM project_dispatches WHERE department_id=?",
+                        (dept_id,)):
+                    project_ids.add(disp_row["project_id"])
+                active_models = self._latest_model_assignments()
+                dept_pos_ids = {
+                    p["id"] for p in self.db.execute(
+                        "SELECT id FROM positions WHERE department_id=?", (dept_id,)
+                    )
+                }
+                models = [
+                    rec for (sk, sid), rec in active_models.items()
+                    if (sk == "department" and sid == dept_id)
+                    or (sk == "position" and sid in dept_pos_ids)
                 ]
+            all_tasks = {}
+            if dept_id or actor_ids:
+                for row in self.db.execute("SELECT * FROM tasks ORDER BY rowid"):
+                    actor = row["actor"]
+                    if (
+                        actor in actor_ids
+                        or (dept_id and (actor == dept_id or actor.startswith(f"{dept_id}:")))
+                        or row["project"] in project_ids
+                    ):
+                        all_tasks[row["id"]] = dict(row)
+            tasks = list(all_tasks.values())
+            task_ids = list(all_tasks.keys())
+            if dept_id or actor_ids or project_ids:
+                for row in self.db.execute(
+                        "SELECT id,task_id,actor,project,action,cost,status FROM queue ORDER BY id"):
+                    actor = row["actor"]
+                    if (
+                        actor in actor_ids
+                        or (dept_id and (actor == dept_id or actor.startswith(f"{dept_id}:")))
+                        or row["project"] in project_ids
+                    ):
+                        queue.append(dict(row))
+                for row in self.db.execute("SELECT * FROM artifacts ORDER BY created_at"):
+                    producer = row["producer"]
+                    if (
+                        producer in actor_ids
+                        or (dept_id and (producer == dept_id or producer.startswith(f"{dept_id}:")))
+                        or row["task_id"] in all_tasks
+                        or row["project"] in project_ids
+                    ):
+                        deliverables.append({
+                            "id": row["id"], "hash": row["hash"],
+                            "task_id": row["task_id"], "producer": row["producer"],
+                            "project": row["project"], "created_at": row["created_at"],
+                        })
+            if task_ids:
+                placeholders = ",".join("?" for _ in task_ids)
+                spent = int(self.db.execute(
+                    f"SELECT COALESCE(SUM(cost),0) FROM ledger WHERE task_id IN ({placeholders})",
+                    tuple(task_ids)).fetchone()[0])
+                reserved = int(self.db.execute(
+                    f"""SELECT COALESCE(SUM(amount_cents),0) FROM reservations
+                        WHERE status='reserved' AND task_id IN ({placeholders})""",
+                    tuple(task_ids)).fetchone()[0])
+            for ev in self.db.execute(
+                    """SELECT seq,at,kind,body,project_id FROM events
+                       WHERE kind IN (
+                         'floorplan.room_upserted','floorplan.room_moved',
+                         'project.dispatched','project.accepted',
+                         'cross_department.request_created','cross_department.request_accepted',
+                         'expansion.approved','room.built')
+                       ORDER BY seq DESC LIMIT 80"""):
+                ev_body = json.loads(ev["body"])
+                matched = (
+                    ev_body.get("id") == room_id
+                    or (dept_id and (
+                        ev_body.get("department_id") == dept_id
+                        or ev_body.get("requesting_department_id") == dept_id
+                        or ev_body.get("delivering_department_id") == dept_id
+                    ))
+                    or (ev["project_id"] and ev["project_id"] in project_ids)
+                )
+                if matched:
+                    decisions.append({
+                        "id": ev["seq"], "kind": ev["kind"],
+                        "at": ev["at"], "summary": ev["body"],
+                    })
+            decisions.reverse()
+            for item in self.decisions_inbox()["items"]:
+                if item.get("project_id") in project_ids or (
+                        dept_id and item.get("department_id") == dept_id):
+                    decisions.append(item)
+            meetings = []
+            if dept_id:
+                for xreq in self.db.execute(
+                    """SELECT id, project_id, requesting_department_id, delivering_department_id,
+                              subject, brief, status, created_at
+                       FROM cross_department_requests
+                       WHERE requesting_department_id=? OR delivering_department_id=?
+                       ORDER BY created_at DESC LIMIT 12""",
+                    (dept_id, dept_id),
+                ):
+                    meetings.append({
+                        "id": xreq["id"],
+                        "kind": "cross_department",
+                        "title": xreq["subject"] or xreq["brief"],
+                        "brief": xreq["brief"],
+                        "status": xreq["status"],
+                        "project_id": xreq["project_id"],
+                        "from_department": xreq["requesting_department_id"],
+                        "to_department": xreq["delivering_department_id"],
+                        "at": xreq["created_at"],
+                    })
+            for sess in room.get("active_sessions", []):
+                meetings.append({
+                    "id": sess["id"],
+                    "kind": sess["kind"],
+                    "title": f"{sess['kind'].replace('_', ' ').title()} session"
+                    + (f" ({sess['project_id']})" if sess.get("project_id") else ""),
+                    "status": "open",
+                    "project_id": sess.get("project_id"),
+                    "participants": sess.get("participants") or [],
+                    "at": sess.get("started_at"),
+                })
+            recent_interactions = [
+                dict(r) for r in self.db.execute(
+                    """SELECT ei.id, ei.employee_id, e.display_name AS employee_name,
+                              ei.actor, ei.prompt, ei.response, ei.model, ei.cost_cents, ei.created_at
+                       FROM employee_interactions ei
+                       LEFT JOIN employees e ON e.id = ei.employee_id
+                       WHERE ei.room_id=? OR (ei.department_id IS NOT NULL AND ei.department_id=?)
+                       ORDER BY ei.created_at DESC LIMIT 12""",
+                    (room_id, dept_id or ""),
+                )
+            ]
+            recent_interactions.reverse()
             return {
                 "room": room,
-                "purpose": room["label"],
-                "tasks": [],
-                "deliverables": [],
-                "queue": [],
+                "purpose": (
+                    departments[0]["mission"]
+                    if departments and departments[0].get("mission")
+                    else room["label"]
+                ),
+                "tasks": tasks,
+                "deliverables": deliverables,
+                "queue": queue,
                 "departments": departments,
                 "staff": staff,
-                "models": [],
-                "decisions": [],
-                "costs": {"simulated_spend_cents": 0, "reserved_cents": 0},
+                "meetings": meetings,
+                "recent_interactions": recent_interactions,
+                "models": models,
+                "model_assignments": models,
+                "activity": room.get("active_sessions") or [],
+                "decisions": decisions,
+                "costs": {"simulated_spend_cents": spent, "reserved_cents": reserved},
                 "occupancy_note": "Room occupancy is not running model count.",
+                "source": "persisted_events",
             }
         row = self.db.execute("SELECT * FROM expansions WHERE id=?", (room_id,)).fetchone()
         if not row:
@@ -3131,7 +4413,8 @@ class Company:
                 staff.append(dict(emp))
         models = [dict(r) for r in self.db.execute(
             """SELECT * FROM model_assignments
-               WHERE scope_kind='department' AND scope_id IN (SELECT department_id FROM project_dispatches WHERE project_id=?)
+               WHERE profile_id != '' AND scope_kind='department'
+                 AND scope_id IN (SELECT department_id FROM project_dispatches WHERE project_id=?)
                ORDER BY effective_at""",
             (project_id,))]
         spent = self.db.execute(
@@ -3161,6 +4444,15 @@ class Company:
         for item in self.decisions_inbox()["items"]:
             if item.get("project_id") == project_id:
                 decisions.append(item)
+        open_activity = []
+        for srow in self.db.execute(
+                """SELECT id,kind,project_id,department_id,room_id,participants,started_at
+                   FROM activity_sessions WHERE status='open' AND project_id=?
+                   ORDER BY started_at,id""",
+                (project_id,)):
+            sdict = dict(srow)
+            sdict["participants"] = json.loads(sdict["participants"])
+            open_activity.append(sdict)
         return {
             "room": room,
             "purpose": purpose,
@@ -3170,6 +4462,7 @@ class Company:
             "queue": queue,
             "departments": departments,
             "model_assignments": models,
+            "activity": open_activity,
             "costs": {"simulated_spend_cents": spent, "reserved_cents": reserved},
             "decisions": decisions,
             "occupancy_note": "Room occupancy is not running model count.",
@@ -3231,6 +4524,40 @@ class Company:
     def list_consultant_reviews(self):
         return [dict(r) for r in self.db.execute(
             "SELECT id, trigger_kind, last_run, cooldown_until FROM consultant_reviews ORDER BY trigger_kind")]
+
+    def run_consultant_review(self, actor, *, trigger_kind="manual", root=None, cooldown_hours=24):
+        """Run read-only offline consultant heuristics subject to persisted cooldown."""
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("actor required")
+        trigger = str(trigger_kind or "").strip()
+        if not trigger or len(trigger) > 64:
+            raise ValueError("trigger_kind must be a short nonempty string")
+        try:
+            hours = int(cooldown_hours)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("cooldown_hours must be an integer") from exc
+        if hours < 1 or hours > 720:
+            raise ValueError("cooldown_hours must be between 1 and 720")
+        from company.consultant import review as consultant_review
+        review_root = Path(root) if root else Path(__file__).resolve().parents[1]
+        cooldown_until = self.consultant_cooldown(trigger, hours=hours)
+        result = consultant_review(review_root)
+        with self.tx():
+            self._event(
+                "consultant.review_completed",
+                {
+                    "trigger_kind": trigger,
+                    "findings_count": len(result.get("findings") or []),
+                    "cooldown_until": cooldown_until,
+                },
+                actor_id=actor,
+            )
+        return {
+            "trigger_kind": trigger,
+            "cooldown_hours": hours,
+            "cooldown_until": cooldown_until,
+            "review": result,
+        }
 
     def events_page(self,cursor=0,limit=50,project_id=None):
         limit=min(max(int(limit),1),200)
@@ -3349,8 +4676,17 @@ class Company:
         return {"items": [effective(self, key) for key in changed]}
 
     def secrets_status(self):
+        self._sync_local_secrets()
         from company.settings_runtime import secrets_status
-        return {"secrets": secrets_status()}
+        extra = []
+        for row in self.db.execute("SELECT body FROM model_profiles"):
+            try:
+                ref = json.loads(row["body"]).get("credential_ref")
+                if isinstance(ref, str) and ref.strip():
+                    extra.append(ref.strip())
+            except Exception:
+                continue
+        return {"secrets": secrets_status(extra)}
 
     def effective_setting(self, key):
         from company.settings_runtime import effective
@@ -3454,6 +4790,40 @@ class Company:
             self._event("skill.studied",{"id":assignment_id,"learner":learner,"signal_id":sid},actor_id=learner,project_id=row["project_id"])
         return sid
 
+    def study_skill_from_url(self, learner, assignment_id, url, *, fetcher=None):
+        """Fetch an allowlisted HTTPS doc and record study evidence (task data only)."""
+        row = self.db.execute(
+            "SELECT * FROM learning_assignments WHERE id=?", (assignment_id,)
+        ).fetchone()
+        if not row:
+            raise ValueError("Learning assignment not found")
+        if row["learner"] != learner:
+            raise PermissionError("Only the assigned employee may study this skill")
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError("url required")
+        if fetcher is None:
+            from company.adapters import LearningAdapter
+            doc = LearningAdapter().fetch(url.strip())
+        else:
+            doc = fetcher(url.strip())
+        stamp = doc.get("fetched_at") or now().isoformat()
+        sid = self.study_skill(
+            learner,
+            assignment_id,
+            source=doc["url"],
+            title=doc["title"],
+            published_at=stamp,
+            observed_at=stamp,
+            summary=doc["summary"],
+        )
+        return {
+            "assignment_id": assignment_id,
+            "signal_id": sid,
+            "source": doc["url"],
+            "title": doc["title"],
+            "fetched_at": stamp,
+        }
+
     def certify_skill(self,reviewer,assignment_id):
         row=self.db.execute("SELECT * FROM learning_assignments WHERE id=?",(assignment_id,)).fetchone()
         if not row:raise ValueError("Learning assignment not found")
@@ -3487,7 +4857,22 @@ class Company:
         self._hr_or_ceo(actor)
         assignments=[dict(r) for r in self.db.execute("SELECT * FROM learning_assignments ORDER BY created_at")]
         acquired=[dict(r) for r in self.db.execute("SELECT * FROM acquired_skills")]
-        return {"assignments":assignments,"acquired":acquired}
+        sprites={}
+        for s in self.db.execute("SELECT * FROM worker_sprites"):
+            sd=dict(s)
+            try:
+                sd["accessories"]=json.loads(sd.get("accessories") or "{}")
+            except Exception:
+                sd["accessories"]={}
+            sprites[sd["employee_id"]]=sd
+        employees=[]
+        for e in self.db.execute(
+            "SELECT id, position_id, display_name, background, hired_at, status, headline FROM employees ORDER BY hired_at, id"
+        ):
+            ed=dict(e)
+            ed["sprite"]=sprites.get(ed["id"])
+            employees.append(ed)
+        return {"employees":employees,"assignments":assignments,"acquired":acquired}
 
     def _development_catalog(self, path=None):
         path=Path(path or Path(__file__).resolve().parents[1]/"config"/"employee-development.json")
@@ -4217,6 +5602,17 @@ class Company:
                 )
         return {"sprite_sets": sorted(catalog)}
 
+    def list_sprite_sets(self):
+        if not self.db.execute("SELECT 1 FROM sprite_sets LIMIT 1").fetchone():
+            self.seed_sprite_sets()
+        items = []
+        for row in self.db.execute("SELECT * FROM sprite_sets ORDER BY id"):
+            item = dict(row)
+            for field in ("layers", "allowed_palettes", "body"):
+                item[field] = json.loads(item[field])
+            items.append(item)
+        return {"sprite_sets": items}
+
     def _sprite_set(self, sprite_set):
         row = self.db.execute(
             "SELECT * FROM sprite_sets WHERE id=?", (sprite_set,)).fetchone()
@@ -4300,8 +5696,9 @@ class Company:
     def update_worker_profile(self, actor, employee_id, **fields):
         self._hr_or_ceo(actor)
         allowed = {
-            "headline", "viewpoint", "strengths", "growth_focus",
-            "background", "attributes",
+            "display_name", "headline", "viewpoint", "strengths", "growth_focus",
+            "background", "attributes", "personality_traits", "communication_style",
+            "work_style", "skills",
         }
         unknown = set(fields) - allowed
         if unknown:
@@ -4309,6 +5706,12 @@ class Company:
         if not fields:
             raise ValueError("No fields to update")
         current = self.employee(employee_id)
+        if "display_name" in fields:
+            display_name = str(fields["display_name"] or "").strip()
+            if not display_name:
+                raise ValueError("display_name must be non-empty")
+        else:
+            display_name = current["display_name"]
         if "strengths" in fields:
             strengths = fields["strengths"]
             if (
@@ -4317,13 +5720,28 @@ class Company:
                 raise ValueError("strengths must be a list of strings")
         else:
             strengths = current["strengths"]
-        attributes = fields.get("attributes", current["attributes"])
+        attributes = dict(fields.get("attributes", current["attributes"]) or {})
         if not isinstance(attributes, dict):
             raise ValueError("attributes must be an object")
+        if "personality_traits" in fields:
+            traits = fields["personality_traits"]
+            if not isinstance(traits, list) or any(not isinstance(t, str) for t in traits):
+                raise ValueError("personality_traits must be a list of strings")
+            attributes["personality_traits"] = [t.strip()[:60] for t in traits if t.strip()][:10]
+        if "skills" in fields:
+            sks = fields["skills"]
+            if not isinstance(sks, list) or any(not isinstance(s, str) for s in sks):
+                raise ValueError("skills must be a list of strings")
+            attributes["skills"] = [s.strip()[:60] for s in sks if s.strip()][:16]
+        if "communication_style" in fields:
+            attributes["communication_style"] = str(fields["communication_style"] or "").strip()[:120]
+        if "work_style" in fields:
+            attributes["work_style"] = str(fields["work_style"] or "").strip()[:120]
         background = fields.get("background", current["background"])
         if not isinstance(background, str) or not background.strip():
             raise ValueError("background required")
         values = {
+            "display_name": display_name[:80],
             "headline": fields.get("headline", current.get("headline")),
             "viewpoint": fields.get("viewpoint", current.get("viewpoint")),
             "strengths": canonical(strengths),
@@ -4337,9 +5755,10 @@ class Company:
                 raise ValueError(f"{field} must be text or null")
         with self.tx():
             self.db.execute(
-                """UPDATE employees SET headline=?,viewpoint=?,strengths=?,
+                """UPDATE employees SET display_name=?,headline=?,viewpoint=?,strengths=?,
                      growth_focus=?,background=?,attributes=? WHERE id=?""",
                 (
+                    values["display_name"],
                     values["headline"], values["viewpoint"], values["strengths"],
                     values["growth_focus"], values["background"],
                     values["attributes"], employee_id,
@@ -4379,10 +5798,37 @@ class Company:
                 (employee_id,),
             )
         ]
+        attrs = identity.get("attributes") if isinstance(identity.get("attributes"), dict) else {}
+        personality_traits = attrs.get("personality_traits") if isinstance(attrs.get("personality_traits"), list) else []
+        custom_skills = attrs.get("skills") if isinstance(attrs.get("skills"), list) else []
+        dept_id = (identity.get("position_id") or "").split(":", 1)[0] or None
+        try:
+            assigned_model = self.resolve_role_model(
+                employee_id=employee_id,
+                position_id=identity.get("position_id"),
+                department_id=dept_id,
+            )
+        except (ValueError, LookupError):
+            assigned_model = None
+        recent_interactions = [
+            dict(r) for r in self.db.execute(
+                """SELECT id, employee_id, room_id, department_id, actor, prompt, response,
+                          profile_id, model, cost_cents, usage_tokens, created_at
+                   FROM employee_interactions
+                   WHERE employee_id=?
+                   ORDER BY created_at DESC LIMIT 12""",
+                (employee_id,),
+            )
+        ]
+        recent_interactions.reverse()
         return {
             "identity": identity,
             "strengths": identity["strengths"],
             "viewpoint": identity.get("viewpoint"),
+            "personality_traits": personality_traits,
+            "communication_style": attrs.get("communication_style") or "",
+            "work_style": attrs.get("work_style") or "",
+            "custom_skills": custom_skills,
             "skills": skills,
             "position_assignments": assignments,
             "ladder": self.employee_ladder(employee_id),
@@ -4391,6 +5837,8 @@ class Company:
                 "kind": "neutral",
                 "label": identity["display_name"],
             },
+            "assigned_model": assigned_model,
+            "recent_interactions": recent_interactions,
         }
 
     def schedule_company_training(self,actor):
@@ -4661,11 +6109,16 @@ class Company:
         departments = [r[0] for r in self.db.execute(
             "SELECT department_id FROM project_dispatches WHERE project_id=? ORDER BY created_at",
             (project_id,))]
+        cap = self.db.execute(
+            "SELECT domain, platform FROM project_capabilities WHERE project_id=?",
+            (project_id,)).fetchone()
         return {
             "id": project_id,
             "brief": row["brief"],
             "classification": row["classification"],
             "enrolled_at": row["enrolled_at"],
+            "domain": cap["domain"] if cap else "software",
+            "platform": cap["platform"] if cap else None,
             "completed": completion is not None,
             "open_queue_count": open_queue,
             "blockers": self._project_blockers(project_id),

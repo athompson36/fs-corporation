@@ -25,7 +25,7 @@ class ProviderInvoiceTests(unittest.TestCase):
         self.addCleanup(self.c.close)
 
     def test_head_revision(self):
-        self.assertEqual(HEAD_REVISION, "0030_provider_invoices")
+        self.assertEqual(HEAD_REVISION, "0031_recruiting_and_interactions")
 
     def test_create_list_unique_external(self):
         inv = self.c.create_provider_invoice(

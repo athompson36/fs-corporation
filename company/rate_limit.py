@@ -11,12 +11,13 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 
-EXEMPT_PATHS = frozenset({"/", "/desk", "/welcome", "/api/v1/health"})
+EXEMPT_PATHS = frozenset({"/", "/desk", "/welcome", "/api/v1/health", "/api/v1/auth/mode"})
 # /static/* is unauthenticated CSS; middleware skips rate limits when no bearer identity.
 
 UNAUTH_LIMITED_PATHS = frozenset({
     "/api/v1/github/webhooks",
     "/api/v1/remote-access/redeem",
+    "/api/v1/auth/fstech-login",
 })
 
 
@@ -24,7 +25,7 @@ UNAUTH_LIMITED_PATHS = frozenset({
 class RateLimitPolicy:
     """Sliding-window limits. Values of 0 or less disable that bucket."""
 
-    authenticated_limit: int = 120
+    authenticated_limit: int = 360
     unauthenticated_limit: int = 60
     window_sec: float = 60.0
 
@@ -68,7 +69,7 @@ def coerce_policy(value) -> RateLimitPolicy:
     if isinstance(value, RateLimitPolicy):
         return value
     return RateLimitPolicy(
-        authenticated_limit=int(getattr(value, "authenticated_limit", 120)),
+        authenticated_limit=int(getattr(value, "authenticated_limit", 360)),
         unauthenticated_limit=int(getattr(value, "unauthenticated_limit", 60)),
         window_sec=float(getattr(value, "window_sec", 60.0)),
     )

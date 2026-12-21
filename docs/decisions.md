@@ -75,6 +75,13 @@
 | ADR-071 | 2026-09-14 | Work-order measurement hardening | Co-commit baseline/after with replay writes; `json_extract` list filter; denied-scope GET test; no Alembic; no UI/auth change. |
 | ADR-072 | 2026-09-14 | ChatDev-in-worker depth | Opt-in Dockerfile `uv sync` + `chatdev_deps` label; status `deps_ready`; gateway billed contract test; optional fail-closed smoke; control plane still has no ChatDev install. |
 | ADR-073 | 2026-09-14 | ChatDev worker native build deps | Opt-in image installs `build-essential` + cairo headers for `uv sync` (pycairo); purge toolchain after sync; keep `libcairo2` at runtime. |
+| ADR-074 | 2026-12-18 | Interactive corporate HQ world, layered sprites & Desk wildcard scope fix | Modular `/static/hq/*` world engine (isometric + 2D tactical blueprint + Floorplan Architect + Sprite Studio + SSE) and Companion `HqWorldView` strictly project persisted state; floorplan `room_detail` queries real department tasks/deliverables/models/costs; Desk session gate accepts wildcard `*` and closes floorplan/local-enroll scope gaps. |
+| ADR-075 | 2026-12-18 | Finance refunds, atomic provider CSV import, study URL fetch & consultant review trigger | Add `refund` adjustment kind (bounded by remaining creditable, immutable `billed_costs`), atomic `POST /finance/provider-invoices/import-csv`, allowlisted `POST /learning/{id}/study-url`, and cooldown-gated `POST /consultant/reviews/run`; no Alembic revision required. |
+| ADR-076 | 2026-12-18 | Self-contained macOS (.dmg/.pkg) and Windows x64 (NSIS/Portable) desktop installers | Package `company/desktop_launcher.py` with SHA-256-verified relocatable CPython 3.12 (`python-build-standalone`) and pre-installed binary wheels; per-user writable data directories; strict loopback bind by default; arbitrary-cwd Alembic path fix. |
+| ADR-077 | 2026-12-18 | Full Settings & Config pages + universal Agent API to any-role assignment | Universal provider adapters (OpenAI-compatible, Anthropic, Gemini, Ollama/LM Studio/vLLM local, custom HTTP agent, mock) with env-only `credential_ref` validation (rejects raw API keys and secret headers); full profile CRUD + role routing matrix across company/department/position/employee/task; full Settings & Config + Agent Routing UI on both Desk and Companion. |
+| ADR-078 | 2026-12-18 | Native desktop API Manager app, per-model thinking levels & fail-closed token budgets | Add `company/api_manager_app.py` (standalone native Tkinter/ttk utility packaged into macOS `FS-Corporation API Manager.app` and Windows `Launch-API-Manager.vbs`/Start Menu), first-class `thinking_level` (`off`\|`low`\|`medium`\|`high`\|`max`) wired to OpenAI/Anthropic/Gemini/custom providers, `POST /model-profiles/{id}/thinking`, persisted `GET /model-usage` telemetry, and fail-closed `FS_CORP_TOKEN_BUDGET` + per-profile `token_budget` enforcement. |
+| ADR-079 | 2026-12-19 | Paramount CEO Dashboard overhaul, Interactive 3D Corporate Campus & full feature parity | Add zero-CDN real-time 3D perspective Headquarters engine (`assets/hq/world-3d.js`) with 360° orbit/tilt/pan/zoom, smart room-centroid auto-framing, camera-aware cutaway walls, procedural 3D furniture & articulated sprites, parabolic cross-dept arcs, 3 lighting themes (`cosmic`\|`dusk`\|`blueprint`), and collision-free screen-space labels; eliminate all CEO Desk layout/overlap defects (`assets/hq/desk-ui.css`); surface all remaining documented workflows (`assets/hq/desk-features.js`) plus read-only `GET /governance` and `GET /signals`. |
+| ADR-080 | 2026-12-19 | End-to-end Gemini v1beta API chain hardening, API-gated Auto-Generate Workforce & Full Workflow, and full Playwright/Chromium UX refinement pass | Harden full Gemini chain across `model_provider.py` (Gemini 3 `thinkingLevel` `maxOutputTokens` headroom, `responseMimeType`, `systemInstruction`, `promptFeedback.blockReason`, `GEMINI_BASE_URL` override, `active_providers`), `dispatch_recommend.py` (prefer configured/assigned Gemini over unconfigured placeholders), `worker.py` (gateway-mediated `invoke_model` in isolated workers), `local_secrets.py` (value-tracked vault sync never clobbering host env), `verify_model_provider.py`/`check_owner_config.py`; add fail-closed `company/auto_bootstrap.py` + `GET /company/api-connection` + `POST /company/auto-generate-workforce` + `POST /company/auto-generate-workflow` (Desk Auto-Launch Studio & API Manager); fix real UX defects caught in 20-group full-UX Chromium audit (`#esc-kind` enum, `#wh-url` required HTTPS origin, `/favicon.ico`, live vault focus/sync refresh, accordion grid `align-items: start`, elevated 3D orbit pitch, active-first telemetry sorting, 1280px select fit). |
 
 ### ADR-010 detail
 
@@ -1301,5 +1308,442 @@ on this pin/platform).
 
 **Consequences.** Opt-in ChatDev worker builds are larger during the sync layer and retain
 `libcairo2`. ADR-072 `deps_ready` semantics unchanged.
+
+### ADR-074 detail
+
+**Context.** Prior releases left `DESK_HTML` floorplan rooms showing only 2D markers while
+`room_detail` returned empty `tasks`/`deliverables`/`models`/`costs` lists for floorplan
+rooms, shipped only two sprite sets (`default`, `engineering`), omitted an interactive HQ
+campus in the Companion PWA, and left a root-owner Desk lockout bug where
+`applyFinancePauseFromSession()` checked explicit scope names without checking wildcard `*`
+(plus ungated floorplan and local-repo enroll buttons).
+
+**Decision.**
+- Build a modular interactive corporate HQ world engine served from `assets/hq/`
+  (`sprites.js`, `furniture.js`, `world.css`, `world-engine.js`) and mirrored in Companion
+  (`companion/src/world/roomArt.ts`, `SpriteAvatar.tsx`, `HqWorldView.tsx`).
+- Render persisted floorplan rooms in both depth-sorted **Isometric Campus** (with expansion
+  annex / fallback when no floorplan exists) and high-DPI **2D Tactical Blueprint**, plus
+  keyboard-accessible **List** mode, zoom/pan/fit/expand camera controls, floor switcher,
+  layer toggles, Floorplan Architect mode (Add/Move/Delete), and Worker Sprite Customizer
+  Studio.
+- Expand `config/sprite-sets.json` to six validated sprite sets (`default`, `executive`,
+  `engineering`, `creative`, `quality`, `operations`) exposed at `GET /api/v1/sprite-sets`
+  (`company.read`). Null worker sprites render as an explicit dashed neutral placeholder
+  silhouette; all decorative motion respects `prefers-reduced-motion` and an explicit toggle.
+- Upgrade `Company._room_with_org`, `headquarters()`, and `room_detail()` so floorplan rooms
+  return persisted department `tasks`, `queue`, `deliverables`, `model_assignments` (`models`
+  alias), `activity`, `decisions`, `staff` with `sprite`, and integer-cent `costs`
+  (`simulated_spend_cents`, `reserved_cents`), tagged `source: "persisted_events"`.
+- Stream authenticated live updates over `/api/v1/events/stream` primed at the current event
+  tail cursor with debounced reload to avoid replay storms and HTTP 429 rate-limit loops.
+- Fix Desk `applyFinancePauseFromSession()` to treat wildcard `*` scope as authorized, and
+  fail-close `#default-floorplan-btn`, `#hq-architect-toggle`, and local-repo enroll buttons
+  under `organization.write` / `project.enroll`.
+
+**Alternatives considered.** Bundling a WebGL/Pixi/Phaser engine (rejected — keeps starter
+zero-runtime-dependency, accessible, crisp at any DPI, and inspectable in tests). Hardcoding
+sprites in JS only (rejected — sprite validation must stay server-authoritative in
+`config/sprite-sets.json`). Inventing ambient employee occupancy when idle (rejected —
+violates ADR-006/ADR-029).
+
+**Consequences.** v0.3.92 delivers full Desk + Companion interactive corporate worlds,
+bespoke architectural interiors for all 14+ room types, layered SVG sprites, and live
+architect/sprite customization with zero Alembic schema change and strict event projection.
+Photoreal raster art packs remain optional/deferred.
+
+### ADR-075 detail
+
+**Context.** Several owner-directed follow-ups from v0.3.88–0.3.91 remained unshipped:
+explicit `refund` adjustments distinct from `partial_credit`, bulk CSV import for provider
+invoices, allowlisted HTTPS documentation fetch wired into skill study, and an HTTP trigger
+for cooldown-gated Master Consultant heuristic reviews.
+
+**Decision.**
+- Add `refund` as a first-class `finance_adjustments` kind alongside `void` and
+  `partial_credit` (`finance.refund` audit event, bounded by `remaining_creditable_cents`,
+  keeping `billed_costs.amount_cents` immutable).
+- Add `import_provider_invoices_csv` and `POST /api/v1/finance/provider-invoices/import-csv`
+  (`company.pause` + CEO/admin companion) with strict header validation
+  (`provider,external_id,total_cents,issued_at[,note]`) and full transactional rollback if any
+  row is invalid or duplicates `(provider, external_id)`.
+- Add `Company.study_skill_from_url` and `POST /api/v1/learning/{assignment_id}/study-url`
+  (`intelligence.ingest`) using `LearningAdapter.fetch` with allowlisted HTTPS hosts only
+  (fail-closed on disallowed hosts/schemes; fetched text stays task data, never policy).
+- Add `Company.run_consultant_review` and `POST /api/v1/consultant/reviews/run`
+  (`consultant.propose` or `consultant.decide`) running the heuristic scanner behind the
+  persisted `consultant_cooldown` gate without bypassing proposal approval.
+- Surface `refund`, CSV import, and the Consultant review trigger in Desk `#budget` /
+  `#consultant` and Companion `FinancePanel`.
+
+**Alternatives considered.** Auto-adjusting `billed_costs` on CSV import (rejected —
+violates ADR-070 immutability). Allowing arbitrary URLs for skill study (rejected — violates
+ADR-011 allowlist security). Scheduled background cron inside FastAPI for consultant reviews
+(rejected — explicit cooldown-gated trigger keeps local server predictable and auditable).
+
+**Consequences.** v0.3.92 closes four owner-directed operational gaps with zero Alembic
+migration (existing `finance_adjustments`, `provider_invoices`, `learning_assignments`, and
+`consultant_cooldown` tables support all operations) and preserves fail-closed authority.
+
+### ADR-076 detail
+
+**Context.** Running FS-Corporation locally previously required a developer Python venv and
+CLI setup. End users on macOS and Windows need standalone desktop installers that launch the
+loopback control plane and Interactive HQ World with zero system Python prerequisite while
+keeping mutable state, SQLite databases, and `owner.token` outside read-only application
+install directories.
+
+**Decision.**
+- Add `company/desktop_launcher.py` as the cross-platform GUI/CLI desktop entry point: stores
+  state in `~/Library/Application Support/FS-Corporation` (macOS) or
+  `%LOCALAPPDATA%\FS-Corporation` (Windows), enforces loopback bind by default (refusing
+  non-loopback without `--allow-remote`), boots Uvicorn cleanly, opens `/desk`, and exposes a
+  native Tkinter control window (with clipboard-only "Copy Owner Token", never embedding the
+  token in URLs or logs) plus `--no-gui` / CLI subcommands (`serve`, `demo`, `status`,
+  `doctor`, `version`).
+- Harden `company/migrate.py` to set `script_location` explicitly from `ROOT / "alembic"` and
+  normalize SQLite URIs via POSIX paths so Finder/Start Menu launches from arbitrary working
+  directories migrate cleanly on both macOS and Windows.
+- Add `packaging/` (`build_icons.py`, `build_macos.py`, `build_windows.py`,
+  `build_installers.py`, `windows/installer.nsi`) bundling SHA-256-verified relocatable
+  CPython 3.12 (`python-build-standalone`) and prebuilt wheels into:
+  - `dist/installers/FS-Corporation-<ver>-macOS-arm64.dmg` (drag-and-drop `FS-Corporation.app`)
+  - `dist/installers/FS-Corporation-<ver>-macOS-arm64.pkg` (`/Applications/FS-Corporation.app`
+    + `/usr/local/bin/fs-corporation`)
+  - `dist/installers/FS-Corporation-<ver>-Windows-x64-Setup.exe` (NSIS 3 Modern UI 2, per-user
+    install into `$LOCALAPPDATA\Programs\FS-Corporation`, Start Menu/Desktop shortcuts,
+    optional user `PATH`, clean `Uninstall.exe`)
+  - `dist/installers/FS-Corporation-<ver>-Windows-x64-Portable.zip` + `SHA256SUMS.txt`.
+- Verify zero POSIX `.so`/`.dylib` leakage and presence of Windows `.pyd` extensions in the
+  Windows staging tree before compiling NSIS/ZIP.
+
+**Alternatives considered.** PyInstaller single-file freezing (rejected — cannot cross-compile
+Windows `.exe` cleanly from macOS and complicates Alembic/asset discovery). Electron wrapper
+(rejected — adds >150 MB Chromium binary duplication when the user's browser renders `/desk`).
+Requiring users to pre-install Python 3.12+ (rejected — fragile for non-developer installs).
+
+**Consequences.** One command (`python -m packaging.build_installers`) builds verified macOS
+and Windows x64 installers with SHA-256 checksums. Locally built installers are ad-hoc signed
+on macOS and unsigned on Windows until the owner supplies Apple Developer / Authenticode
+signing certificates; live Windows 10/11 runtime smoke execution still requires a Windows host.
+
+### ADR-077 detail
+
+**Context.** Operators needed complete Settings & Config surfaces on both the CEO Desk and
+Companion PWA, plus the ability to register any LLM or custom agent API (OpenAI, Anthropic,
+Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, local Ollama/LM Studio/vLLM,
+or custom HTTPS/loopback agent endpoints) and assign any agent API to any company default,
+department, position/role, hired employee, or task without storing raw API keys in SQLite.
+
+**Decision.**
+- Extend `company/model_provider.py` with per-profile `base_url` (HTTPS for remote hosts;
+  HTTP allowed only for loopback), per-profile `credential_ref` env-var resolution (strict
+  uppercase env-var validation rejecting accidentally pasted raw keys), non-secret `headers`
+  validation (rejecting `Authorization`/`x-api-key`/etc.), native Gemini & custom HTTP agent
+  protocols, keyless local loopback support, 15 provider presets (`PROVIDER_PRESETS`), and
+  honest `probe_profile()` readiness checks.
+- Add full profile CRUD (`upsert_model_profile`, `set_model_profile_enabled`,
+  `delete_model_profile` fail-closed when assigned, `seed_default_models`), versioned role
+  assignment matrix (`list_model_assignments`, `assign_model` across `company`/`department`/
+  `position`/`employee`/`task`, `unassign_model` with parent inheritance fallback), and live
+  routing resolution (`resolve_role_model`) exposed under `/api/v1/model-profiles*`,
+  `/api/v1/model-assignments*`, and `/api/v1/model-routing/resolve`.
+- Add `"model.assign"` to `COMPANION_SCOPES` so paired Admin companions can configure agent
+  APIs and role assignments alongside the owner; expand `settings_catalog` (`MODEL_PROVIDER_BASE_URL`,
+  `MODEL_PROVIDER_MAX_TOKENS`, `FS_CORP_DEFAULT_MODEL_PROFILE`) and `secrets_status()` to report
+  configured/missing status for built-in and custom profile `credential_ref` env vars without
+  ever returning values.
+- Ship full Settings & Config (`#settings`) and Agent APIs & Role Routing (`#agent-routing`)
+  pages on CEO Desk (`assets/hq/settings-ui.js`) and in Companion (`AgentRoutingPanel.tsx` +
+  sectioned Settings tab).
+
+**Alternatives considered.** Storing encrypted API keys in SQLite (rejected — violates
+`AGENTS.md` rule keeping provider keys out of DB/browser/source; env-var references keep
+secrets strictly host-side). Hardcoding only OpenAI + Anthropic (rejected — operators need
+Gemini, OpenRouter, local Ollama/vLLM, and custom agent APIs).
+
+**Consequences.** Any agent API can be added, probed, enabled/disabled, and pinned to any role
+or inherited hierarchically across both Desk and Companion with zero Alembic schema change
+(`model_profiles` and `model_assignments` tables already support all operations).
+
+### ADR-078 detail
+
+**Context.** Operators switching frequently between models, reasoning/thinking depths, and
+token budgets wanted a lightweight native desktop utility alongside the full web CEO Desk —
+without launching a heavy Chromium wrapper — plus real persisted token-usage telemetry and
+hard fail-closed token caps.
+
+**Decision.**
+- Add first-class `thinking_level` (`off` | `low` | `medium` | `high` | `max`) and optional
+  `token_budget` (integer >= 0, 0 = unlimited) on `model_profiles`, plus global
+  `FS_CORP_TOKEN_BUDGET` in `settings_catalog.py`.
+- Wire `thinking_level` honestly into live provider requests: OpenAI `reasoning_effort`,
+  Anthropic `thinking: {"type": "enabled", "budget_tokens": ...}`, current Google Gemini
+  `v1beta` (`thinkingLevel` `MINIMAL`/`LOW`/`MEDIUM`/`HIGH` for Gemini 3+ models,
+  `thinkingBudget` for Gemini 2.5 with `gemini-2.5-pro` non-zero `128` minimum and
+  `maxOutputTokens` auto-bump, omitting `thinkingConfig` for older non-thinking models,
+  stripping `models/` prefixes, filtering `thought: true` reasoning parts, tracking
+  `thoughtsTokenCount`, and supporting `GOOGLE_API_KEY` fallback + `x-goog-api-key` header),
+  and Custom Agent `thinking_level`. Also expose live provider `/models` discovery
+  (`list_provider_models`) and direct key testing (`test_api_key`).
+- Add owner-local `0600` API key vault (`company/local_secrets.py`, `<data_dir>/secrets.env`)
+  so users can add, mask, test, rotate, and remove provider API keys directly inside the native
+  desktop API Manager with automatic live hot-reload into the local FS-Corporation process
+  while keeping raw secrets strictly out of SQLite, HTTP APIs, browser state, source, and logs.
+- Enforce global and per-profile token budgets fail-closed in `Company.invoke_model()` using
+  persisted `billed_costs.usage_tokens` totals (raising `PermissionError` before provider calls
+  when exhausted).
+- Expose `POST /api/v1/model-profiles/{id}/thinking` (`model.assign`) and
+  `GET /api/v1/model-usage` (`company.read`, real persisted `billed_costs` totals, remaining
+  tokens, utilization %, cost cents, and recent calls — zero invented metrics).
+- Ship `company/api_manager_app.py`: compact native Tkinter/ttk desktop utility using
+  `clam`-themed `ttk.Button`/`ttk.Checkbutton`/`ttk.Combobox` (preventing macOS Aqua white-on-white
+  controls across both `api_manager_app.py` and `desktop_launcher.py`), connecting to the live
+  loopback HTTP API when running or direct SQLite DB when stopped, with 4 tabs (`Models & Switcher`,
+  `API Keys`, `Add / Edit Model` with inline vault key entry + live model fetcher, and
+  `Token Usage & Roles`).
+- Package as standalone **`FS-Corporation API Manager.app`** in macOS `.dmg`/`.pkg` (reusing
+  `FS-Corporation.app`'s bundled CPython without binary duplication) and **`Launch-API-Manager.vbs`**
+  + Start Menu/Desktop shortcuts in Windows `Setup.exe`/`Portable.zip`, plus an **API Manager**
+  button in `desktop_launcher.py` and `fs-corporation api-manager` CLI.
+
+**Alternatives considered.** Separate Electron app (rejected — adds >150 MB binary bloat).
+In-memory-only token counters (rejected — lost on restart; `billed_costs` is already durable).
+
+**Consequences.** Fast native model/thinking switching and hard token-budget protection ship
+across macOS, Windows, Desk, and Companion with zero Alembic schema change.
+
+### ADR-079 detail
+
+**Context.** Live inspection of the CEO Dashboard (`/desk`) exposed severe CSS overlap bugs
+(global `input, textarea { width: 100% }` stretching checkboxes over text labels, `#iso, #floor { max-height: 16rem }`
+crushing the HQ viewport, unstyled native `<select>` boxes, permanent 38% empty right column when
+inspectors were closed, overlapping SVG isometric room nameplates on 14-room grids, and overflowing
+role-routing rows at `1280px`). Additionally, the Headquarters lacked a true interactive 3D
+environment and several documented backend features (Pause/Resume toggle, Governance Policy
+Diffs/Rollback/Delegations, actionable Decisions & Owner Escalation inboxes, Hardware Project
+Skills study/certify + Task/QC/Accept pipeline, Employee Goals/Reviews/Career Ladder, Facilities
+Expansions, Market Intelligence Signals CRUD, Token Budget telemetry, and Remote Worker Hosts
+management) were not surfaced on `/desk`.
+
+**Decision.**
+- Build a zero-CDN, Retina HiDPI, real-time 3D Corporate Headquarters renderer (`assets/hq/world-3d.js`)
+  strictly projecting persisted `headquarters()` floorplans, rooms, staff sprites (or neutral wireframe
+  silhouettes when unset), and SSE activity sessions: 360° orbit (`yaw`), tilt (`pitch`), smooth damped
+  pan/zoom, WASD/Q/E/R keyboard controls, smart occupied-room-centroid auto-framing, click-to-fly-to-room
+  animation, camera-aware cutaway glass walls, procedural 3D furniture across 14+ room types, parabolic
+  cross-department collaboration arcs with animated packets, 3 lighting themes (`cosmic`, `dusk`,
+  `blueprint`), 3 camera presets (`orbit`, `low`, `aerial`), `autoOrbit` (honoring `prefers-reduced-motion`),
+  interactive 3D Architect cell placement, and an AABB collision-free floating label solver.
+- Integrate `FSWorld3D` as the primary `3D Campus` view in `assets/hq/world-engine.js` alongside
+  collision-fixed `Isometric`, clipped `2D Plan`, and accessible `List` views, plus automatic
+  `.desk-grid.has-inspector` full-width layout toggling.
+- Ship `assets/hq/desk-ui.css` and `assets/hq/desk-features.js` powering: sticky CEO Command Bar
+  (live Operations Running/Paused status + fail-closed Pause/Resume, Active API Keys & Token Usage
+  pills, and `All · Home · Work · People · Money · More` domain workspace filter tabs), structured
+  KPI cards for Status/Scorecard/Finance, collapsible accordions for dense admin forms, actionable
+  Decisions & Owner Escalations, Governance (`GET /api/v1/governance` with Policy Diff viewer,
+  Rollback, Propose Policy, Delegations CRUD), actionable Consultant Proposals, full Software &
+  Hardware Project Lifecycle drawer (Skill Readiness, Study URL, Certify, Queue/Dispatch/QC/Accept),
+  Employee Development drawer (Hiring, Training Schedule, Goals, Reviews, Career Ladder, Promotions,
+  SVG sprite portraits via enriched `GET /api/v1/hr/development`), Facilities Expansions, Market
+  Intelligence (`GET /api/v1/signals` + ingest/correct/impact briefs), Token Usage & Benchmarks
+  table, and Remote Worker Hosts CRUD + Idempotency Prune.
+- Add two read-only convenience endpoints (`GET /api/v1/governance` and `GET /api/v1/signals`,
+  both gated by `company.read`) and include `domain`/`platform` on `_project_summary` and
+  `employees` (with parsed `sprite`) on `development_roster()`. Zero Alembic migration required.
+
+**Alternatives considered.** Bundling Three.js / WebGL from a CDN (rejected — violates offline-first
+starter architecture and adds ~600 KB external dependency). Rewriting `/desk` as a separate SPA
+(rejected — would break existing `tests/test_desk_*` static/fail-closed contract suites).
+
+**Consequences.** Verified in headless Chromium at both `1440×900` and `1280×800` with `0`
+horizontal overflow pixels, `0` pairwise DOM overlaps, `0` stretched checkboxes, `0` console/page
+errors, live 3D Campus rendering, and all 647 unit/integration tests passing.
+
+### ADR-080 detail
+
+**Context.** Owners configuring Google Gemini (`GEMINI_API_KEY` / `GOOGLE_API_KEY`) in the native
+desktop API Manager needed two things: (1) every hop of the API chain (`model_provider`,
+`dispatch_recommend`, isolated `worker.py`, `/api/v1/model/status`, `verify_model_provider.py`,
+`check_owner_config.py`, and `local_secrets.py`) cleanly configured for current Gemini `v1beta`
+(including Gemini 3 `thinkingLevel` output headroom and structured JSON dispatch planning), and
+(2) automatic one-click full workforce & end-to-end governed workflow generation gated strictly on
+whether any live API connection is present in the API Manager, backed by an exhaustive Playwright /
+headless Chromium UX verification and refinement pass across every interactive control.
+
+**Decision.**
+- **Full Gemini `v1beta` API Chain Hardening:**
+  - `company/model_provider.py`: add Gemini 3 `thinkingLevel` `maxOutputTokens` headroom
+    (`MINIMAL: 1024`, `LOW: 2048`, `MEDIUM: 4096`, `HIGH: 8192`) so thinking tokens never starve
+    response text; add optional `response_mime_type` (`generationConfig.responseMimeType`) and
+    `system_instruction` (`systemInstruction`); fail explicitly on `promptFeedback.blockReason`;
+    support optional `GEMINI_BASE_URL` override; expose `active_providers` and Gemini `base_url`
+    in `status_summary()`.
+  - `company/dispatch_recommend.py`: prefer ready configured/assigned live profiles (such as
+    `google-gemini`) ahead of unconfigured placeholders, hint `response_mime_type: application/json`
+    for Gemini, and extract JSON objects robustly even if wrapped in prose/fences.
+  - `company/worker.py`: execute `invoke_model` through the parent-mediated gateway inside
+    `run_isolated_work()` when `model_profile_id` and `model_registry` are supplied (workers still
+    never touch credentials or SQLite directly).
+  - `company/local_secrets.py`: track vault-loaded `(key -> value)` pairs so syncing a different
+    `FS_CORP_DATA_DIR` never clobbers an externally set host environment variable.
+  - `company/service.py` (`GET /api/v1/model/status`), `scripts/verify_model_provider.py`, and
+    `scripts/check_owner_config.py`: hot-sync local secrets and recognize Gemini (`GEMINI_API_KEY` /
+    `GOOGLE_API_KEY`) as a first-class live provider.
+- **API-Gated Automatic Workforce & Full Workflow Generator (`company/auto_bootstrap.py`):**
+  - `GET /api/v1/company/api-connection` (`company.read`): reports whether any active API key
+    (API Manager vault or host env) or enabled keyless local model (Ollama / LM Studio / vLLM) is
+    connected, with masked metadata only.
+  - `POST /api/v1/company/auto-generate-workforce` (`organization.write`, fail-closed 403 without
+    an active API connection): idempotently staffs all 14 HQ departments with 16 curated employees,
+    valid 3D layered sprites, appointed department heads, and active-API role assignments; wired
+    into CEO Desk Auto-Launch Studio and native `API Manager` (`company/api_manager_app.py`).
+  - `POST /api/v1/company/auto-generate-workflow` (`project.enroll`, fail-closed 403 without an
+    active API connection): prepares workforce & routing, installs an explicit bounded policy grant,
+    enrolls a software or hardware (`esp32`) project (matching data classification to the model's
+    `allowed_data` without relaxing boundaries), plans via live `recommend_dispatch`, dispatches
+    briefs, opens a cross-department collaboration request, executes scoped department tasks via
+    each department's assigned connected API (recording real `billed_costs` / `usage_tokens`,
+    honestly flagging offline fallbacks, and strictly honoring hardware skill gates without
+    bypassing certification), persists SHA-256 deliverables, and runs independent QC inspection.
+- **Exhaustive Full-UX Chromium Audit & Refinement Pass:**
+  - Fixed real UX bugs caught across 20 full-UX browser test groups: `#esc-kind` enum mismatch
+    (`escalation` / `approval_needed` / `feedback` preventing HTTP 422), `#wh-url` required HTTPS
+    origin validation & label, `/favicon.ico` SVG route eliminating 404/500 console noise, live
+    API-connection refresh from `agent-sync-keys-btn` and browser tab `focus`, parallel
+    `loadFinance()` + `refreshExtraPanels()` startup, `align-items: start` on `.desk-accordion-grid`,
+    active-first sorting in Token Telemetry, unclipped `1280px` workflow domain selector, and
+    elevated 3D Campus default Orbit pitch (`0.68`) for clean 14-room visibility.
+  - Distinct emerald-and-gold **`API Manager`** app bundle & shortcut artwork (`API-Manager.icns`,
+    `API-Manager.ico`) packaged alongside `FS-Corporation.app`.
+
+**Alternatives considered.** Allowing auto-workforce/workflow generation with mock fallback when
+no API key is present (rejected — user explicitly required gating on an active API connection in
+API Manager; fail-closed 403 + disabled buttons honor this cleanly). Bypassing policy grants or
+hardware skill gates during auto-workflow generation (rejected — violates governance & ADR-011).
+
+**Consequences.** Verified end-to-end with 20/20 headless Chromium UX test groups passing (`0`
+console errors, `0` uncaught exceptions, `0` HTTP 4xx/5xx, `0px` horizontal overflow, `0` DOM
+overlaps at `1440×900` and `1280×800`) and full Python unittest suite + rebuilt macOS/Windows
+installers. Zero Alembic migration required.
+
+### ADR-081 — Native `fs-tech.io` SSO Permissions for CEO Desk & Companion (Zero Key Pasting)
+
+**Context.** Hosting FS-Corporation on `fs-dev` alongside `fs-tech.io` previously required operators
+to paste a raw owner token into browser `localStorage` on `/desk` (and pair tickets manually in
+the Companion PWA), creating friction and unnecessary exposure of bearer tokens in browser storage.
+The owner requested delegating CEO Desk admin rights and read-only access directly to `fs-tech.io`
+account permissions with zero manual key pasting.
+
+**Decision.**
+- Add `company/fstech_auth.py` (`FsTechAuthClient`), activated when `FS_CORP_FSTECH_AUTH_URL` is
+  set (default `http://fs-tech-website:4100` in `deploy/fs-dev/docker-compose.api.yml`; disabled
+  by default in offline/local mode).
+- Validate live `fs-tech.io` sessions server-to-server against `POST /api/v1/corp-demo/verify`
+  with an 8-second TTL cache (keyed by SHA-256 of the session token, invalidated immediately on
+  sign-out) and strict fail-closed behavior on `401`, `403`, `none`/unassigned role, suspension,
+  or unreachable auth service:
+  - `effectiveRole == "admin"` (`fs-tech.io` Full Admin or explicitly assigned Admin) maps to full
+    CEO Desk authority (`principal_id = company.ceo`, `kind = "owner"`, `scopes = ["*"]`).
+  - `effectiveRole == "read_only"` (`fs-tech.io` Read-Only Admin or assigned Read-Only) maps to
+    `PAIRING_READ_ONLY_SCOPES` plus an HTTP middleware guard rejecting all non-`GET`/`HEAD`
+    requests (`403`).
+- Expose `GET /api/v1/auth/mode`, `POST /api/v1/auth/fstech-login` (sets `HttpOnly; SameSite=Lax`
+  cookie `fstech_corp_session`, plus `Secure` on HTTPS), and `POST /api/v1/auth/fstech-logout`
+  in `company/service.py`. Existing local owner tokens, API Manager, CLI, and paired companion
+  devices remain 100% supported.
+- Update CEO Desk (`DESK_HTML` + `assets/hq/world-engine.js` SSE) and Companion PWA
+  (`companion/src/api/client.ts`, `companion/src/App.tsx`) to authenticate via `fs-tech.io`
+  `HttpOnly` cookies (hiding the legacy owner-token paste box when `fstech_auth_enabled` is true
+  and presenting a clean **"Sign in with FS-Tech.io"** login when accessing LAN/Tailscale directly,
+  while auto-authenticating with zero login prompt when accessed via `https://fs-tech.io/corp-demo/desk`).
+- Load `/etc/fs-corporation/env` and `/etc/fs-corporation/secrets.env` safely inside
+  `deploy/fs-dev/docker-entrypoint.sh` from the read-only bind mount (keeping provider keys out of
+  `docker inspect Config.Env` and allowing non-root Docker Compose rebuilds on `fs-dev`).
+
+**Alternatives considered.** Issuing long-lived static JWTs or storing owner tokens in browser
+`localStorage` (rejected — stale permissions on revocation and browser token exposure). Replacing
+local owner-token auth completely (rejected — offline local starter mode and CLI/API Manager
+automation must continue working without `fs-tech.io`).
+
+**Consequences.** Verified with `tests/test_fstech_auth.py` (658/658 unit tests passing), Companion
+PWA build, and live verification on `fs-dev` (`http://192.168.4.100/desk`,
+`http://192.168.4.100/`, and `https://fs-tech.io/corp-demo/desk`). Zero Alembic migration required.
+
+### ADR-082 — AI Recruiting Office, Per-Connection `$ USD` Spend Limits, Organized Tabbed CEO Desk & Interactive Full-Screen 3D HQ (v0.3.93)
+
+**Context.** Operators requested five cohesive improvements to make FS-Corporation's CEO Desk and 3D
+headquarters practical as a daily executive workspace:
+1. An **AI Recruiting Office** (gated on an active AI agent API connection) that uses the best
+   available active model to synthesize tailored job candidates with personality traits, skills,
+   background, and validated 3D sprite appearance, allows full customization before hiring, and
+   hires directly into any job opening.
+2. **Simple dollar-based API usage limits (`$ USD`)** per AI agent API connection enforced fail-closed
+   in integer minor currency units (`spend_limit_cents`) across CEO Desk, Companion PWA, and native
+   API Manager.
+3. Replacing long vertical CEO Desk scrolling pages with **clean, type-grouped workspace tabs and
+   sub-tabs** (defaulting cleanly to the primary `HQ 3D Campus` view while preserving existing DOM
+   section IDs and deep-link navigation).
+4. A **resizable / full-screen real-time 3D HQ window** (`Compact` / `Standard` / `Theater` /
+   `Full Screen` + drag-to-resize handle) with enhanced architectural 3D room furniture, articulated
+   3D sprite models, click-to-zoom into rooms showing live confirmed meetings and work, and direct
+   in-window **AI employee interaction** with live 3D speech bubbles above employee heads.
+
+**Decision.**
+- **Schema & Alembic `0031_recruiting_and_interactions`:** Add `recruiting_candidates` and
+  `employee_interactions` tables cleanly via Alembic migration `0031` (`company/schema.py`,
+  `company/migrate.py`).
+- **Dollar Spend Limits (`spend_limit_cents`):** Parse USD limits via `Decimal` into exact integer
+  cents (`0` = unlimited) in `company/core.py` (`upsert_model_profile`, `set_model_profile_spend_limit`,
+  `POST /api/v1/model-profiles/{profile_id}/spend-limit`). Enforce fail-closed inside
+  `Company.invoke_model()` (raising `PermissionError` → HTTP `403` once cumulative `billed_costs`
+  reach `spend_limit_cents`), and surface utilization & `$ USD` controls in `token_usage_summary()`,
+  CEO Desk (`assets/hq/settings-ui.js`), Companion PWA (`companion/src/AgentRoutingPanel.tsx`), and
+  native API Manager (`company/api_manager_app.py`).
+- **AI Recruiting Office (`company/recruiting.py`, `assets/hq/recruiting-ui.js`):**
+  - `select_best_active_model()` fails closed when no active AI connection exists or all profiles are
+    budget/spend-exhausted, ranking flagship live models first (`gemini-3` / `gemini-2.5-pro` /
+    `claude-opus` / `gpt-5` > fast cloud > local keyless).
+  - Endpoints: `GET /api/v1/recruiting/openings`, `GET /api/v1/recruiting/candidates`,
+    `POST /api/v1/recruiting/generate-candidates`, `PATCH /api/v1/recruiting/candidates/{id}`,
+    `POST /api/v1/recruiting/candidates/{id}/hire`, `POST /api/v1/recruiting/candidates/{id}/dismiss`.
+  - Candidate sprites validate strictly against `config/sprite-sets.json` (`body`, `allowed_palettes`,
+    `layers`); hiring atomically creates/assigns the position, persists profile/traits/skills/sprite,
+    optionally appoints a vacant department head, and projects the new hire directly into 3D HQ.
+- **Direct 3D Employee Interaction (`GET/POST /api/v1/employees/{id}/interactions|interact`):**
+  - Routes through the employee's assigned (or best active) AI model using strictly confirmed room
+    tasks, meetings, and employee personality/skills; logs real `billed_costs` and persists
+    transcripts in `employee_interactions`; emits `employee.interaction` events; strictly advisory
+    task data (cannot modify policy or bypass CEO approvals).
+- **Enhanced Resizable / Full-Screen 3D Engine & Tabbed CEO Desk (`assets/hq/world-3d.js`,
+  `assets/hq/world-engine.js`, `assets/hq/world.css`, `assets/hq/desk-features.js`,
+  `assets/hq/desk-ui.css`, `company/service.py`):**
+  - Upgraded 3D rooms (ergonomic chairs, dual monitors, blinking server LEDs, wall Kanban boards,
+    holographic conference tables, lamps, plants, meeting pulse rings) and articulated 3D sprites
+    (animated stride legs, body silhouettes, typing/gesturing arms, eyewear/headwear/badges,
+    floating nameplates, live 3D speech bubbles).
+  - Added `Compact` / `Standard` / `Theater` / `Full Screen` (Fullscreen API + CSS full-viewport) +
+    drag resizer, in-window Room Zoom HUD (`#hq-3d-room-hud` with confirmed meetings, tasks, and
+    clickable staff), in-window Employee Interaction HUD (`#hq-3d-worker-hud` with live chat + inline
+    trait/skill editing), and live SSE Business Feed (`#hq-3d-live-feed`).
+  - Reorganized CEO Desk into 6 clean grouped workspace tabs (`HQ 3D Campus` default, `Recruiting &
+    People`, `Work & Operations`, `Finance & Budgets`, `Agent APIs & Limits`, `Governance & System`,
+    plus optional `All`) with per-group sub-tab bars synced to the sidebar; fixed `[hidden]` CSS
+    specificity so overlays/pills never intercept clicks when hidden; raised default
+    `FS_CORP_RATE_LIMIT_AUTH` to `360`/min for multi-surface CEO sessions while keeping
+    `unauthenticated_limit` at `60`/min.
+
+**Alternatives considered.** Storing dollar caps as floating-point dollars in SQLite (rejected —
+violates integer minor currency units invariant). Allowing recruiting generation to fabricate mock
+candidates offline when disconnected (rejected — violates fail-closed API-gated requirement).
+Removing `data-domain-tab="all"` or renaming legacy DOM section IDs (rejected — preserves deep links
+and backward-compatible unit contracts).
+
+**Consequences.** Version lockstepped at **0.3.93** with Alembic head `0031_recruiting_and_interactions`.
+Verified across full Python unittest suite (`662/662`), Companion PWA build, `check_bundle.py`,
+`company.consultant`, headless Chromium full-UX E2E (6/6 stages, `0` errors, `0px` overflow),
+rebuilt macOS/Windows/Vault release bundles, live `fs-dev` Docker deployment, and updated
+`fs-tech.io` live demo & Downloads Vault links.
 
 For each future decision, add context, alternatives, rationale, consequences and superseded decision if any. Never rewrite history to suggest an untested choice was validated.

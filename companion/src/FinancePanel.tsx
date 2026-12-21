@@ -82,7 +82,8 @@ export function FinancePanel(props: FinancePanelProps) {
   const [providerAllocateBilledCostId, setProviderAllocateBilledCostId] = useState("");
   const [providerAllocatedCents, setProviderAllocatedCents] = useState("");
   const [voidProviderInvoiceId, setVoidProviderInvoiceId] = useState("");
-  const [adjustmentKind, setAdjustmentKind] = useState<"void" | "partial_credit">("partial_credit");
+  const [providerCsvText, setProviderCsvText] = useState("");
+  const [adjustmentKind, setAdjustmentKind] = useState<"void" | "partial_credit" | "refund">("partial_credit");
   const [selectedBilledCostId, setSelectedBilledCostId] = useState("");
   const [adjustmentAmount, setAdjustmentAmount] = useState("");
   const [adjustmentReason, setAdjustmentReason] = useState("");
@@ -298,13 +299,13 @@ export function FinancePanel(props: FinancePanelProps) {
         reason: adjustmentReason.trim(),
       };
       if (!adjustmentReason.trim()) throw new Error("Reason is required.");
-      if (adjustmentKind === "partial_credit") {
+      if (adjustmentKind === "partial_credit" || adjustmentKind === "refund") {
         const amount = Number(adjustmentAmount);
         if (!Number.isFinite(amount) || amount <= 0) {
-          throw new Error("Partial credit must be greater than zero.");
+          throw new Error("Adjustment amount must be greater than zero.");
         }
         if (amount > selectedBilledCost.remaining_creditable_cents) {
-          throw new Error("Partial credit exceeds the remaining creditable amount.");
+          throw new Error("Adjustment amount exceeds the remaining creditable amount.");
         }
         payload.amount_cents = amount;
       }
@@ -592,8 +593,9 @@ export function FinancePanel(props: FinancePanelProps) {
                   </div>
                   <label htmlFor="finance-adjustment-kind">Kind</label>
                   <select id="finance-adjustment-kind" value={adjustmentKind}
-                    onChange={(event) => setAdjustmentKind(event.target.value as "void" | "partial_credit")}>
+                    onChange={(event) => setAdjustmentKind(event.target.value as "void" | "partial_credit" | "refund")}>
                     <option value="partial_credit">partial_credit</option>
+                    <option value="refund">refund</option>
                     <option value="void">void</option>
                   </select>
                   <label htmlFor="finance-billed-cost">Creditable billed cost</label>
@@ -613,7 +615,7 @@ export function FinancePanel(props: FinancePanelProps) {
                     </p>
                   )}
                   {billedCosts.length === 0 && <p className="panel-empty">No creditable lines.</p>}
-                  {adjustmentKind === "partial_credit" && (
+                  {(adjustmentKind === "partial_credit" || adjustmentKind === "refund") && (
                     <>
                       <label htmlFor="finance-adjustment-amount">Amount cents</label>
                       <input id="finance-adjustment-amount" type="number" min={1} step={1}
@@ -730,6 +732,34 @@ export function FinancePanel(props: FinancePanelProps) {
                       </button>
                     </div>
                     {voidProviderInvoiceId && status(`finance-provider-void-${voidProviderInvoiceId}`)}
+                  </form>
+                  <form
+                    className="card"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      await runAction("financeProviderCsv", "Provider invoices imported.", async () => {
+                        if (!providerCsvText.trim()) throw new Error("Paste CSV rows first.");
+                        await api.importProviderInvoicesCsv(providerCsvText);
+                        setProviderCsvText("");
+                        await loadAll();
+                      });
+                    }}
+                  >
+                    <div className="section-head">
+                      <h2>Import provider CSV</h2>
+                    </div>
+                    <label htmlFor="finance-provider-csv">CSV (provider,external_id,total_cents,issued_at,note)</label>
+                    <textarea
+                      id="finance-provider-csv"
+                      value={providerCsvText}
+                      onChange={(event) => setProviderCsvText(event.target.value)}
+                      placeholder={"provider,external_id,total_cents,issued_at,note\nopenai,inv-1,1250,2026-09-14T00:00:00+00:00,Sept"}
+                      required
+                    />
+                    <div className="actions">
+                      <button className="primary" type="submit">Import CSV</button>
+                    </div>
+                    {status("financeProviderCsv")}
                   </form>
                 </>
               ) : scopeNotice("manage provider invoices", "company.pause"),

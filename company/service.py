@@ -2,17 +2,25 @@
 from __future__ import annotations
 import argparse
 import asyncio
+import contextvars
 import json
 import os
 import tempfile
 from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from company import __version__
 from company.core import Company, canonical, digest
 from company.consultant import ConsultantDesk
+from company.fstech_auth import (
+    FSTECH_COOKIE_NAME,
+    FsTechAccessDeniedError,
+    FsTechAuthClient,
+    FsTechAuthUnavailableError,
+    FsTechCredentialsError,
+)
 from company.rate_limit import (
     EXEMPT_PATHS,
     UNAUTH_LIMITED_PATHS,
@@ -33,8 +41,10 @@ DESK_HTML = """<!DOCTYPE html>
 <title>FS-Corporation — CEO desk</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <meta name="theme-color" content="#070b14"/>
+<link rel="icon" type="image/svg+xml" href="/favicon.ico"/>
 <link rel="stylesheet" href="/static/cosmic-glass-tokens.css"/>
 <link rel="stylesheet" href="/static/brand-fonts.css"/>
+<link rel="stylesheet" href="/static/hq/world.css"/>
 <style>
 * { box-sizing: border-box; }
 body { font-family: var(--font-body); background: radial-gradient(1200px 600px at 10% -10%, #12203a 0%, var(--midnight) 55%); color: var(--soft); margin: 0; }
@@ -58,11 +68,13 @@ body { font-family: var(--font-body); background: radial-gradient(1200px 600px a
   .rail-group { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.2rem; margin: 0 0 0.35rem; }
   .rail-group-label { width: 100%; padding-bottom: 0; }
 }
-.workspace { padding: 1.25rem 1.5rem 2rem; }
+.workspace { padding: 1.25rem 1.5rem 2rem; min-width: 0; overflow-x: hidden; }
 .lede { color: var(--muted); margin: 0 0 1rem; }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
 .metric .value { font-size: 1.8rem; font-weight: 700; letter-spacing: 0.04em; }
-.desk-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 0.75rem; }
+.desk-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 0.75rem; align-items: start; }
+.desk-grid > * { min-width: 0; }
+pre { overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
 .glass { background: var(--glass); backdrop-filter: blur(16px); border: 1px solid var(--glass-border); border-radius: var(--radius-glass, 1rem); padding: 1rem; margin: 0 0 0.75rem; box-shadow: 0 0 0 1px rgba(255,255,255,0.03), 0 12px 40px rgba(0,0,0,0.28); }
 h1, h2, h3 { margin: 0 0 0.5rem; }
 h1 { font-family: var(--font-display); font-size: 1.7rem; }
@@ -76,9 +88,9 @@ h2 { font-size: 1.05rem; }
 .tag-proposal { color: #d8c4ff; border: 1px solid rgba(139,92,246,0.45); }
 .tag-warning { color: var(--warning); border: 1px solid rgba(245,185,66,0.4); }
 button.room { background: none; border: 0; color: var(--cosmic); cursor: pointer; padding: 0; font: inherit; text-align: left; }
-input, textarea { width: 100%; color: var(--soft); background: rgba(8,12,22,0.6); border: 1px solid var(--glass-border); border-radius: 0.5rem; padding: 0.45rem; margin: 0.2rem 0 0.6rem; }
+input:not([type="checkbox"]):not([type="radio"]), textarea, select { width: 100%; color: var(--soft); background: rgba(8,12,22,0.6); border: 1px solid var(--glass-border); border-radius: 0.5rem; padding: 0.45rem; margin: 0.2rem 0 0.6rem; }
 form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; padding-top: 0.6rem; }
-#iso, #floor { width: 100%; max-height: 16rem; }
+#iso, #floor { width: 100%; height: 100%; }
 #iso [data-room-id], #floor [data-room-id], #floor [data-worker-id] { cursor: pointer; }
 .iso-rise { transform-box: fill-box; transform-origin: center bottom; animation: iso-rise 0.7s ease-out; }
 .activity-badge { fill: var(--warning); stroke: var(--soft); stroke-width: 0.7; pointer-events: none; }
@@ -95,6 +107,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
   * { animation: none !important; transition: none !important; }
 }
 </style>
+<link rel="stylesheet" href="/static/hq/desk-ui.css"/>
 </head>
 <body data-theme="cosmic-glass">
 <div class="shell">
@@ -108,6 +121,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <a href="#consultant">Consultant</a>
 <a href="#hq">Headquarters</a>
 <a href="#status">Status</a>
+<a href="#governance">Governance</a>
 </div>
 <div class="rail-group" role="group" aria-labelledby="rail-work">
 <span id="rail-work" class="rail-group-label">Work</span>
@@ -119,6 +133,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </div>
 <div class="rail-group" role="group" aria-labelledby="rail-people">
 <span id="rail-people" class="rail-group-label">People</span>
+<a href="#recruiting-office">AI Recruiting Office</a>
 <a href="#departments">Organization</a>
 <a href="#head-inbox">Head inbox</a>
 </div>
@@ -132,6 +147,8 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <a href="#diagnostics">Diagnostics</a>
 <a href="#activity">Activity</a>
 <a href="#pairing">Phone pairing</a>
+<a href="#agent-routing">Agent APIs &amp; roles</a>
+<a href="#settings">Settings &amp; config</a>
 </div>
 </nav>
 <p class="muted desk-version" id="desk-version" aria-live="polite"></p>
@@ -141,52 +158,283 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <h1 id="desk">CEO desk</h1>
 <p class="lede">A clear view of persisted company state. Occupancy is not running-model count.</p>
 </header>
+<div class="ceo-command-bar" id="ceo-command-bar" role="region" aria-label="CEO command bar">
+<div class="ceo-cmd-group">
+<span class="ceo-status-pill"><span class="ceo-status-dot" id="ceo-ops-dot"></span><span id="ceo-ops-label">Operations Active</span></span>
+<button type="button" class="chip chip-warn" id="ceo-pause-toggle-btn" disabled>Pause operations</button>
+<span class="ceo-status-pill" id="ceo-keys-pill">API Keys: checking…</span>
+<span class="ceo-status-pill" id="ceo-token-pill">Tokens: 0</span>
+<span class="ceo-status-pill" id="ceo-auth-pill" hidden>FS-Tech.io</span>
+<button type="button" class="chip" id="ceo-signout-btn" hidden>Sign out</button>
+<span class="muted" id="ceo-command-status" style="font-size:0.78rem"></span>
+</div>
+<div class="ceo-domain-tabs" role="tablist" aria-label="Workspace domain filter">
+<button type="button" class="chip active" data-domain-tab="hq" role="tab" aria-selected="true">HQ 3D Campus</button>
+<button type="button" class="chip" data-domain-tab="people" role="tab" aria-selected="false">Recruiting &amp; People</button>
+<button type="button" class="chip" data-domain-tab="work" role="tab" aria-selected="false">Work &amp; Operations</button>
+<button type="button" class="chip" data-domain-tab="money" role="tab" aria-selected="false">Finance &amp; Budgets</button>
+<button type="button" class="chip" data-domain-tab="apis" role="tab" aria-selected="false">Agent APIs &amp; Limits</button>
+<button type="button" class="chip" data-domain-tab="system" role="tab" aria-selected="false">Governance &amp; System</button>
+<button type="button" class="chip" data-domain-tab="all" role="tab" aria-selected="false">All</button>
+</div>
+</div>
+<div class="desk-subtabs-bar" id="desk-subtabs-bar" role="tablist" aria-label="Section sub-tabs" hidden></div>
 <div class="metrics">
 <section class="glass metric" id="metric-projects-card"><h2>Projects</h2><div class="value" id="metric-projects">00</div></section>
 <section class="glass metric" id="metric-decisions-card"><h2>Pending decisions</h2><div class="value" id="metric-decisions">00</div></section>
 <section class="glass metric" id="metric-departments-card"><h2>Departments</h2><div class="value" id="metric-departments">00</div></section>
 </div>
-<section class="glass" id="decisions"><h2>Decisions inbox</h2><ul id="proposal-list"></ul></section>
-<section class="glass" id="consultant"><h2>Consultant inbox</h2><ul id="consultant-list"></ul><h3>Work-order measures</h3><ul id="consultant-measures-list"></ul></section>
-<div class="desk-grid">
-<section class="glass" id="hq">
-<h2>Headquarters</h2>
-<p class="muted">Persisted department rooms when planned; expansion events remain the fallback.</p>
-<div id="unmet-requirements" class="row" aria-label="Unmet room requirements"></div>
-<div class="row">
-<button type="button" class="chip" id="default-floorplan-btn">Create default floorplan</button>
-<span id="default-floorplan-status" class="muted"></span>
+<section class="glass auto-studio" id="auto-launch-studio" data-domain="home work">
+<div class="section-header-row">
+<div>
+<h2>Auto-Generate Workforce &amp; Full Workflow</h2>
+<p class="muted" id="auto-studio-subtitle" style="margin:0">Automatically staff all 14 HQ departments and run an end-to-end governed workflow whenever any API connection is active in API Manager.</p>
 </div>
-<div class="row" role="group" aria-label="Headquarters view">
-<button type="button" class="chip active" data-hq-view="iso">Isometric</button>
+<span class="desk-badge neutral" id="auto-studio-conn-badge">Checking API Manager…</span>
+</div>
+<div class="auto-workflow-row">
+<input id="auto-workflow-goal" placeholder="Optional project goal (leave blank to auto-generate with zero typing)…"/>
+<select id="auto-workflow-domain" aria-label="Workflow domain">
+<option value="software">Software</option>
+<option value="hardware">Hardware (ESP32)</option>
+</select>
+<button type="button" class="chip chip-success" id="auto-gen-workforce-btn" data-req-scope="organization.write" disabled>Auto-Generate Workforce</button>
+<button type="button" class="chip active" id="auto-gen-workflow-btn" data-req-scope="project.enroll" disabled>Generate Full Workflow</button>
+</div>
+<div id="auto-studio-status" class="muted" style="font-size:0.82rem;margin-top:0.3rem"></div>
+<div id="auto-studio-result" class="desk-drawer" hidden></div>
+</section>
+<section class="glass" id="decisions" data-domain="home">
+<div class="section-header-row"><h2>Decisions inbox</h2></div>
+<ul id="proposal-list"></ul>
+<h3>Owner escalations &amp; feedback</h3>
+<ul id="owner-inbox-list"></ul>
+<details class="desk-accordion">
+<summary>Log owner escalation / feedback request</summary>
+<div class="desk-accordion-body">
+<form id="owner-escalation-form" class="compact">
+<div class="cfg-grid-2">
+<div><label for="esc-dept">Department ID</label><input id="esc-dept" value="engineering" required/></div>
+<div><label for="esc-kind">Kind</label><select id="esc-kind"><option value="escalation">Escalation</option><option value="approval_needed">Approval needed</option><option value="feedback">Feedback</option></select></div>
+<div><label for="esc-subject">Subject</label><input id="esc-subject" placeholder="Need owner decision on scope" required/></div>
+<div><label for="esc-project">Project ID (optional)</label><input id="esc-project" placeholder="e.g. flagship-app"/></div>
+</div>
+<label for="esc-body">Details</label><textarea id="esc-body" placeholder="Context and options for owner review" required></textarea>
+<div class="row"><button type="submit" class="chip active" data-req-scope="owner.escalate" disabled>Submit escalation</button><span id="owner-escalation-status" class="muted"></span></div>
+</form>
+</div>
+</details>
+</section>
+<section class="glass" id="consultant" data-domain="home"><h2>Consultant inbox</h2>
+<div class="row">
+<button type="button" class="chip" id="consultant-run-review-btn">Run heuristic review</button>
+<span id="consultant-review-status" class="muted"></span>
+</div>
+<ul id="consultant-list"></ul><h3>Work-order measures</h3><ul id="consultant-measures-list"></ul></section>
+<div class="desk-grid" id="hq-grid-wrap" data-domain="home">
+<section class="glass" id="hq">
+<div class="hq-toolbar">
+<div>
+<h2>Headquarters</h2>
+<p class="muted" style="margin:0">Interactive 3D cosmic campus from persisted floorplans &amp; events. Occupancy is not running-model count.</p>
+</div>
+<div class="hq-toolbar-group">
+<select id="hq-floor-select" class="hq-select" aria-label="Floorplan selector"></select>
+<button type="button" class="chip" id="default-floorplan-btn" disabled>Create default floorplan</button>
+<button type="button" class="chip" id="hq-architect-toggle" disabled>Architect mode</button>
+</div>
+</div>
+<span id="default-floorplan-status" class="muted"></span>
+<div id="unmet-requirements" class="row" aria-label="Unmet room requirements"></div>
+<div class="hq-toolbar">
+<div class="hq-toolbar-group" role="group" aria-label="Headquarters view">
+<button type="button" class="chip active" data-hq-view="3d">3D Campus</button>
+<button type="button" class="chip" data-hq-view="iso">Isometric</button>
 <button type="button" class="chip" data-hq-view="plan">Plan</button>
 <button type="button" class="chip" data-hq-view="list">List</button>
 </div>
-<svg id="iso" viewBox="0 0 220 140" role="img" aria-label="isometric projection of provisioned rooms"></svg>
-<svg id="floor" viewBox="0 0 200 80" role="img" aria-label="2D floor plan of provisioned rooms" hidden></svg>
+<div class="hq-toolbar-group" role="group" aria-label="World layers">
+<button type="button" class="chip active" data-hq-layer="furniture">Furniture</button>
+<button type="button" class="chip active" data-hq-layer="workers">Staff</button>
+<button type="button" class="chip active" data-hq-layer="activity">Activity</button>
+<button type="button" class="chip active" data-hq-layer="grid">Grid</button>
+<button type="button" class="chip active" data-hq-layer="labels">Labels</button>
+<button type="button" class="chip" data-hq-layer="motion">Reduced motion</button>
+</div>
+</div>
+<div class="hq-3d-controls" id="hq-3d-controls">
+<div class="hq-toolbar-group" role="group" aria-label="3D Camera presets">
+<button type="button" class="chip active" data-hq-3d-preset="orbit">Orbit</button>
+<button type="button" class="chip" data-hq-3d-preset="low">Low angle</button>
+<button type="button" class="chip" data-hq-3d-preset="aerial">Aerial</button>
+<button type="button" class="chip" id="hq-3d-autorotate">Auto-orbit</button>
+</div>
+<div class="hq-toolbar-group" role="group" aria-label="3D Lighting themes">
+<button type="button" class="chip active" data-hq-3d-theme="cosmic">Cosmic</button>
+<button type="button" class="chip" data-hq-3d-theme="dusk">Dusk</button>
+<button type="button" class="chip" data-hq-3d-theme="blueprint">Blueprint</button>
+</div>
+<div class="hq-toolbar-group" role="group" aria-label="3D Viewport size">
+<button type="button" class="chip" data-hq-size="compact">Compact</button>
+<button type="button" class="chip active" data-hq-size="standard">Standard</button>
+<button type="button" class="chip" data-hq-size="theater">Theater</button>
+<button type="button" class="chip active" id="hq-fullscreen-btn">Full Screen</button>
+</div>
+<span class="hq-3d-hint">Drag: orbit · Scroll: zoom · Click room: zoom into meetings · Click employee: talk directly · Esc: exit</span>
+</div>
+<div id="hq-architect-panel" class="hq-architect-bar" hidden>
+<div class="hq-toolbar">
+<strong>Floorplan Architect</strong>
+<div class="hq-toolbar-group" role="group" aria-label="Architect tools">
+<button type="button" class="chip" data-arch-tool="inspect">Inspect</button>
+<button type="button" class="chip active" data-arch-tool="add">Add room</button>
+<button type="button" class="chip" data-arch-tool="move">Move room</button>
+</div>
+</div>
+<form id="hq-architect-form">
+<div class="hq-architect-grid">
+<label>Department<select id="hq-arch-dept"></select></label>
+<label>Room type<select id="hq-arch-type"></select></label>
+<label>Label<input id="hq-arch-label" placeholder="e.g. Engineering Studio"/></label>
+<label>Grid X<input id="hq-arch-x" type="number" min="0" value="0" required/></label>
+<label>Grid Y<input id="hq-arch-y" type="number" min="0" value="0" required/></label>
+<label>Width<input id="hq-arch-w" type="number" min="1" max="4" value="1" required/></label>
+<label>Height<input id="hq-arch-h" type="number" min="1" max="4" value="1" required/></label>
+<label>Capacity<input id="hq-arch-cap" type="number" min="0" value="2" required/></label>
+<label>Status<select id="hq-arch-status"><option value="active">active</option><option value="planned">planned</option><option value="inactive">inactive</option></select></label>
+</div>
+<div class="row" style="margin-top:0.5rem">
+<button type="submit" class="chip active" id="hq-arch-place-btn" disabled>Place room</button>
+<span id="hq-architect-status" class="muted">Click any empty cell to choose coordinates.</span>
+</div>
+</form>
+</div>
+<div class="hq-stage" id="hq-stage" tabindex="0" aria-label="Interactive corporate headquarters world">
+<div class="hq-hud-top">
+<span class="hq-hud-pill"><span class="hq-live-dot is-polling" id="hq-live-dot"></span><span id="hq-live-text">Polling (10s)</span></span>
+<div class="hq-camera-controls" role="group" aria-label="Camera controls">
+<button type="button" class="hq-cam-btn" id="hq-zoom-in" title="Zoom in (+)">+</button>
+<button type="button" class="hq-cam-btn" id="hq-zoom-out" title="Zoom out (-)">−</button>
+<button type="button" class="hq-cam-btn" id="hq-zoom-fit" title="Reset camera (0)">Fit</button>
+<button type="button" class="hq-cam-btn" id="hq-expand-btn" title="Toggle expanded view">Expand</button>
+</div>
+</div>
+<canvas id="hq-3d-canvas" class="hq-3d-canvas" aria-label="Interactive 3D corporate campus"></canvas>
+<svg id="iso" viewBox="0 0 820 460" role="img" aria-label="isometric projection of provisioned rooms" hidden></svg>
+<svg id="floor" viewBox="0 0 820 500" role="img" aria-label="2D floor plan of provisioned rooms" hidden></svg>
 <ul id="room-list" hidden></ul>
+<div class="hq-tooltip" id="hq-tooltip" hidden></div>
+<div class="hq-3d-hud-panel" id="hq-3d-room-hud" hidden aria-label="Zoomed room details"></div>
+<div class="hq-3d-hud-panel" id="hq-3d-worker-hud" hidden aria-label="Direct employee interaction"></div>
+<div class="hq-3d-live-feed" id="hq-3d-live-feed" aria-label="Real-time business events">
+<div class="hq-3d-live-feed-head"><span>Real-Time Business Feed</span><button type="button" class="hq-cam-btn" id="hq-live-feed-toggle">Hide</button></div>
+<ul class="hq-3d-live-feed-list" id="hq-3d-live-feed-list"><li class="muted">Standing by for confirmed events…</li></ul>
+</div>
+<div class="hq-minimap" aria-label="Campus minimap"><svg id="hq-minimap-svg"></svg></div>
+<div class="hq-ticker">
+<span class="hq-ticker-event" id="hq-ticker-event">Awaiting confirmed events…</span>
+<span id="hq-ticker-stats">0 rooms</span>
+</div>
+</div>
+<div class="hq-stage-resizer" id="hq-stage-resizer" title="Drag to resize 3D headquarters height" role="separator" aria-orientation="horizontal"></div>
+<div class="hq-legend" aria-label="World legend">
+<span class="hq-legend-item"><span class="hq-swatch" style="background:#38bdf8"></span>Work</span>
+<span class="hq-legend-item"><span class="hq-swatch" style="background:#34d399"></span>QC Review</span>
+<span class="hq-legend-item"><span class="hq-swatch" style="background:#a78bfa"></span>Meeting / Planned</span>
+<span class="hq-legend-item"><span class="hq-swatch" style="background:#22d3ee"></span>Cross-dept arc</span>
+<span class="hq-legend-item"><span class="hq-swatch" style="background:#f5b942"></span>Needs owner / Warning</span>
+<span class="hq-legend-item"><span class="hq-swatch" style="background:#94a3b8"></span>Neutral sprite placeholder</span>
+</div>
 </section>
 <div>
 <section class="glass" id="room-detail" hidden>
-<h2>Room</h2>
+<div class="hq-inspector-close-row"><h2 id="room-title">Room</h2><button type="button" class="chip" id="room-detail-close" aria-label="Close room inspector">×</button></div>
 <p id="room-purpose" class="muted"></p>
+<div id="room-staff-chips" class="hq-staff-chips"></div>
 <ul id="room-facts"></ul>
+<div id="room-actions" class="row"></div>
 </section>
 <section class="glass" id="worker-card" hidden>
+<div class="hq-inspector-close-row">
+<div class="hq-inspector-header" style="margin:0">
+<div class="hq-portrait-wrap" id="worker-portrait-host"></div>
+<div>
 <h2 id="worker-name">Worker</h2>
 <p id="worker-headline" class="muted"></p>
+</div>
+</div>
+<button type="button" class="chip" id="worker-card-close" aria-label="Close worker card">×</button>
+</div>
 <ul id="worker-facts"></ul>
+<div id="worker-studio-host"></div>
 </section>
 </div>
 </div>
-<section class="glass" id="status"><h2>Status</h2><pre id="status-json">Loading…</pre></section>
-<section class="glass" id="scorecard">
+<section class="glass" id="status" data-domain="home">
+<h2>Status</h2>
+<div id="status-kpis" class="desk-kpi-grid"></div>
+<details class="desk-accordion">
+<summary>Raw company state JSON</summary>
+<div class="desk-accordion-body"><pre id="status-json">Loading…</pre></div>
+</details>
+</section>
+<section class="glass" id="governance" data-domain="home">
+<h2>Governance, policies &amp; delegations</h2>
+<p class="muted">Human owner holds root authority. All policy updates require proposal review; delegations enforce explicit action, project, budget, and expiry bounds.</p>
+<div id="gov-kpis" class="desk-kpi-grid"></div>
+<div id="gov-diff-drawer" class="desk-drawer" hidden>
+<div class="desk-drawer-head"><strong>Policy Proposal Diff</strong><button type="button" class="chip" id="gov-diff-close">Close ×</button></div>
+<pre id="gov-diff-pre"></pre>
+</div>
+<h3>Policy proposals</h3>
+<ul id="gov-proposals-list"></ul>
+<h3>Policy versions &amp; rollback</h3>
+<ul id="gov-versions-list"></ul>
+<h3>Delegations</h3>
+<ul id="gov-delegations-list"></ul>
+<div class="desk-accordion-grid">
+<details class="desk-accordion">
+<summary>Propose policy revision</summary>
+<div class="desk-accordion-body">
+<form id="gov-policy-form" class="compact">
+<label for="gov-policy-reason">Reason</label><input id="gov-policy-reason" placeholder="Update department grant bounds" required/>
+<label for="gov-policy-json">Policy document JSON</label><textarea id="gov-policy-json" rows="6" required></textarea>
+<div class="row"><button type="submit" class="chip active" data-req-scope="policy.propose" disabled>Submit proposal</button><span id="gov-policy-status" class="muted"></span></div>
+</form>
+</div>
+</details>
+<details class="desk-accordion">
+<summary>Grant bounded delegation</summary>
+<div class="desk-accordion-body">
+<form id="gov-delegation-form" class="compact">
+<label for="gov-del-grantee">Grantee principal ID</label><input id="gov-del-grantee" placeholder="e.g. engineering:VP Engineering" required/>
+<label for="gov-del-actions">Allowed actions (comma-separated)</label><input id="gov-del-actions" value="draft,review" required/>
+<label for="gov-del-projects">Allowed projects (comma-separated, explicit IDs)</label><input id="gov-del-projects" placeholder="e.g. flagship-app" required/>
+<div class="cfg-grid-2">
+<div><label for="gov-del-budget">Budget cap (cents)</label><input id="gov-del-budget" type="number" min="0" value="5000" required/></div>
+<div><label for="gov-del-per-action">Per-action cap (cents)</label><input id="gov-del-per-action" type="number" min="0" value="1000" required/></div>
+</div>
+<label for="gov-del-expires">Expires at</label><input id="gov-del-expires" type="datetime-local" required/>
+<div class="row"><button type="submit" class="chip active" data-req-scope="delegation.propose" disabled>Grant delegation</button><span id="gov-delegation-status" class="muted"></span></div>
+</form>
+</div>
+</details>
+</div>
+</section>
+<section class="glass" id="scorecard" data-domain="work">
 <h2>CEO scorecard</h2>
 <p class="muted">Measured from persisted operations — not simulated.</p>
-<pre id="scorecard-metrics">Loading…</pre>
+<div id="scorecard-kpis" class="desk-kpi-grid"></div>
+<details class="desk-accordion">
+<summary>Raw scorecard JSON</summary>
+<div class="desk-accordion-body"><pre id="scorecard-metrics">Loading…</pre></div>
+</details>
 <h3>Objectives</h3>
 <ul id="objective-list"></ul>
 <p class="muted" data-org-write-notice>Mutations require organization.write.</p>
+<details class="desk-accordion">
+<summary>Create objective</summary>
+<div class="desk-accordion-body">
 <form id="objective-create-form" class="compact">
 <h3>Create objective</h3>
 <label for="objective-title">Title</label><input id="objective-title" required/>
@@ -196,8 +444,32 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <textarea id="objective-target" placeholder='{"accepted_artifacts": 5}'></textarea>
 <button type="submit" class="chip" id="desk-org-create-objective-submit" disabled>Create objective</button><span class="muted"></span>
 </form>
+</div>
+</details>
 </section>
-<section class="glass" id="projects"><h2>Projects</h2><ul id="project-list"></ul>
+<section class="glass" id="projects" data-domain="work">
+<h2>Projects</h2>
+<ul id="project-list"></ul>
+<div id="project-detail-drawer" class="desk-drawer" hidden></div>
+<div class="desk-accordion-grid">
+<details class="desk-accordion">
+<summary>Enroll new software or hardware project</summary>
+<div class="desk-accordion-body">
+<form id="project-enroll-form" class="compact">
+<div class="cfg-grid-2">
+<div><label for="enroll-project-id">Project ID</label><input id="enroll-project-id" placeholder="e.g. robotics-controller" required/></div>
+<div><label for="enroll-project-domain">Domain</label><select id="enroll-project-domain"><option value="software">Software</option><option value="hardware">Hardware / Embedded</option></select></div>
+<div id="enroll-project-platform-wrap" hidden><label for="enroll-project-platform">Hardware platform</label><select id="enroll-project-platform"><option value="esp32">ESP32</option><option value="raspberry-pi">Raspberry Pi</option><option value="rockpro64">RockPro64</option><option value="generic-sbc">Generic SBC</option></select></div>
+<div><label for="enroll-project-class">Classification</label><select id="enroll-project-class"><option value="internal">internal</option><option value="public">public</option><option value="restricted">restricted</option></select></div>
+</div>
+<label for="enroll-project-brief">Project brief</label><textarea id="enroll-project-brief" placeholder="Goals, scope, deliverables…" required></textarea>
+<div class="row"><button type="submit" class="chip active" data-req-scope="project.enroll" disabled>Enroll project</button><span id="project-enroll-status" class="muted"></span></div>
+</form>
+</div>
+</details>
+<details class="desk-accordion" id="dispatch-accordion">
+<summary>Dispatch brief to department heads</summary>
+<div class="desk-accordion-body">
 <form id="dispatch-form" class="compact">
 <h3>Dispatch brief to heads</h3>
 <label for="dispatch-project">Project id</label><input id="dispatch-project" required/>
@@ -220,59 +492,178 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </details>
 <p id="dispatch-status" class="muted"></p>
 </form>
+</div>
+</details>
+</div>
 <h3>Local candidates</h3>
 <p class="muted">Folders under local repos/ on the host. Enroll creates a company project (id = folder name).</p>
 <ul id="local-repo-list"></ul>
 </section>
-<section class="glass" id="cross-department">
+<section class="glass" id="cross-department" data-domain="work">
 <h2>Cross-department requests</h2>
 <p class="muted">Governed work between departments. List is scoped to the delivering head or CEO.</p>
 <ul id="cross-dept-list"></ul>
 <p class="muted" data-org-write-notice>Mutations require organization.write.</p>
+<details class="desk-accordion">
+<summary>Create cross-department request</summary>
+<div class="desk-accordion-body">
 <form id="cross-dept-create-form" class="compact">
 <h3>Create request</h3>
-<label for="xd-project">Project id</label><input id="xd-project" required/>
-<label for="xd-requesting">Requesting department</label><input id="xd-requesting" required/>
-<label for="xd-delivering">Delivering department</label><input id="xd-delivering" required/>
-<label for="xd-subject">Subject</label><input id="xd-subject" required/>
+<div class="cfg-grid-2">
+<div><label for="xd-project">Project id</label><input id="xd-project" required/></div>
+<div><label for="xd-requesting">Requesting department</label><input id="xd-requesting" required/></div>
+<div><label for="xd-delivering">Delivering department</label><input id="xd-delivering" required/></div>
+<div><label for="xd-subject">Subject</label><input id="xd-subject" required/></div>
+<div><label for="xd-budget-owner">Budget owner</label><input id="xd-budget-owner" required/></div>
+<div><label for="xd-budget">Budget cents</label><input id="xd-budget" type="number" min="0" required/></div>
+<div><label for="xd-due">Due at</label><input id="xd-due" type="datetime-local" required/></div>
+<div><label for="xd-escalation">Escalation path</label><input id="xd-escalation" value="owner" required/></div>
+</div>
 <label for="xd-brief">Brief</label><textarea id="xd-brief" required></textarea>
 <label for="xd-accept">Acceptance criteria</label><textarea id="xd-accept" required></textarea>
-<label for="xd-budget-owner">Budget owner</label><input id="xd-budget-owner" required/>
-<label for="xd-budget">Budget cents</label><input id="xd-budget" type="number" min="0" required/>
-<label for="xd-due">Due at</label><input id="xd-due" type="datetime-local" required/>
-<label for="xd-escalation">Escalation path</label><input id="xd-escalation" value="owner" required/>
 <button type="submit" class="chip" id="desk-org-create-cross-dept-submit" disabled>Create request</button><span class="muted"></span>
 </form>
+</div>
+</details>
 </section>
-<section class="glass" id="corporate-upgrades">
+<section class="glass" id="corporate-upgrades" data-domain="work">
 <h2>Corporate upgrades</h2>
-<p class="muted">Industry packs are templates. Divisions remain proposals until the CEO activates them.</p>
+<p class="muted">Industry packs are templates. Divisions remain proposals until the CEO activates them. Facilities expansions bind new rooms to accepted project growth.</p>
 <h3>Industry packs</h3><ul id="industry-pack-list"></ul>
 <h3>Divisions</h3><ul id="division-list"></ul>
+<h3>Facilities &amp; room expansions</h3><ul id="facilities-expansions-list"></ul>
 <p class="muted" data-org-write-notice>Mutations require organization.write.</p>
+<details class="desk-accordion">
+<summary>Propose new division from industry pack</summary>
+<div class="desk-accordion-body">
 <form id="division-proposal-form" class="compact">
 <h3>Propose division</h3>
-<label for="division-pack-id">Industry pack id</label><input id="division-pack-id" required/>
-<label for="division-name">Division name</label><input id="division-name" required/>
-<label for="division-mode">Mode</label>
-<select id="division-mode"><option value="minimal">Minimal</option><option value="full">Full</option></select>
+<div class="cfg-grid-2">
+<div><label for="division-pack-id">Industry pack id</label><input id="division-pack-id" required/></div>
+<div><label for="division-name">Division name</label><input id="division-name" required/></div>
+<div><label for="division-mode">Mode</label>
+<select id="division-mode"><option value="minimal">Minimal</option><option value="full">Full</option></select></div>
+</div>
 <button type="submit" class="chip" id="desk-org-propose-division-submit" disabled>Propose</button><span class="muted"></span>
 </form>
+</div>
+</details>
 </section>
-<section class="glass" id="people">
-<h2>People</h2><ul id="people-list"></ul>
+<section class="glass" id="recruiting-office" data-domain="people">
+<div class="section-header-row">
+<div>
+<h2>AI Recruiting Office</h2>
+<p class="muted" style="margin:0">Auto-generate tailored job candidates using the best available active AI model, customize their name, 3D sprite appearance, personality traits, and skills, then hire them directly into any open role.</p>
+</div>
+<span class="desk-badge neutral" id="recruiting-model-badge">Checking AI models…</span>
+</div>
+<p class="muted" id="recruiting-gate-notice" hidden></p>
+<form id="recruiting-generate-form" class="compact">
+<div class="rec-gen-row">
+<div>
+<label for="recruiting-opening-select">Target job opening</label>
+<select id="recruiting-opening-select"><option value="">Loading openings…</option></select>
+</div>
+<div>
+<label for="recruiting-count">Applicants</label>
+<select id="recruiting-count"><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option></select>
+</div>
+<div>
+<label for="recruiting-focus">Desired traits / focus (optional)</label>
+<input id="recruiting-focus" placeholder="e.g. systems thinker, playful designer, Rust expert…"/>
+</div>
+<button type="submit" class="chip active" id="recruiting-generate-btn" data-req-scope="organization.write" disabled>Generate AI Candidates</button>
+</div>
+<div class="row" style="justify-content:space-between;margin:0.35rem 0 0">
+<span id="recruiting-status" class="muted" style="font-size:0.82rem"></span>
+<div class="row" style="margin:0" role="group" aria-label="Candidate filter">
+<button type="button" class="chip active" data-rec-filter="applicant">Applicants</button>
+<button type="button" class="chip" data-rec-filter="hired">Hired</button>
+<button type="button" class="chip" data-rec-filter="all">All</button>
+</div>
+</div>
+</form>
+<div id="recruiting-customizer" class="desk-drawer" hidden>
+<div class="desk-drawer-head">
+<strong>Customize Candidate &amp; Assign Job Opening</strong>
+<button type="button" class="chip" id="rec-cancel-btn">Close ×</button>
+</div>
+<div class="rec-customizer-grid">
+<div>
+<div class="row" style="margin-bottom:0.6rem;align-items:center">
+<div class="rec-cand-portrait" id="rec-preview-portrait"></div>
+<div>
+<strong style="font-size:0.88rem">3D Sprite Appearance</strong>
+<p class="muted" style="margin:0.15rem 0 0;font-size:0.78rem">Customize body, palette &amp; accessories — rendered live in 3D HQ upon hire.</p>
+</div>
+</div>
+<div id="rec-sprite-controls"></div>
+</div>
+<div>
+<div class="cfg-grid-2">
+<div><label for="rec-edit-name">Display name</label><input id="rec-edit-name" required/></div>
+<div><label for="rec-edit-seniority">Seniority</label><select id="rec-edit-seniority"><option value="early-career">early-career</option><option value="mid">mid</option><option value="senior">senior</option><option value="staff">staff</option><option value="executive">executive</option></select></div>
+<div><label for="rec-edit-headline">Headline / Role specialty</label><input id="rec-edit-headline"/></div>
+<div><label for="rec-edit-comm">Communication style</label><input id="rec-edit-comm"/></div>
+</div>
+<label for="rec-edit-bio">Bio &amp; background</label>
+<textarea id="rec-edit-bio" rows="2"></textarea>
+<div class="cfg-grid-2">
+<div><label for="rec-edit-traits">Personality traits (comma-separated)</label><input id="rec-edit-traits" placeholder="analytical, collaborative, pragmatic"/></div>
+<div><label for="rec-edit-skills">Skills (comma-separated)</label><input id="rec-edit-skills" placeholder="Python, Distributed Systems, Testing"/></div>
+</div>
+<label for="rec-edit-work">Work style</label>
+<input id="rec-edit-work"/>
+<label for="rec-edit-opening">Assign to job opening</label>
+<select id="rec-edit-opening"></select>
+<label><input type="checkbox" id="rec-edit-head"/> Appoint as Department Head (if seat is vacant)</label>
+<div class="row" style="margin-top:0.55rem">
+<button type="button" class="chip" id="rec-save-btn">Save Customizations</button>
+<button type="button" class="chip chip-success" id="rec-hire-btn">Hire into Selected Opening</button>
+<span id="rec-edit-status" class="muted" style="font-size:0.82rem"></span>
+</div>
+</div>
+</div>
+</div>
+<div id="recruiting-candidates-grid" class="rec-cand-grid"></div>
+</section>
+<section class="glass" id="people" data-domain="work people">
+<h2>People</h2>
+<ul id="people-list"></ul>
+<div id="people-dev-drawer" class="desk-drawer" hidden></div>
 <p class="muted" data-org-write-notice>Mutations require organization.write.</p>
-<h3>Pending promotions</h3><ul id="promotion-list"></ul>
 <div class="row">
 <button type="button" class="chip" id="staffing-scan-btn" disabled>Scan staffing gaps</button>
 <span id="staffing-scan-status" class="muted"></span>
+<button type="button" class="chip" id="schedule-training-btn" data-req-scope="organization.read" disabled>Schedule overdue training</button>
+<span id="schedule-training-status" class="muted"></span>
 </div>
+<details class="desk-accordion">
+<summary>Hire employee</summary>
+<div class="desk-accordion-body">
+<form id="hire-employee-form" class="compact">
+<div class="cfg-grid-2">
+<div><label for="hire-emp-id">Employee ID</label><input id="hire-emp-id" placeholder="e.g. dev-aria" required/></div>
+<div><label for="hire-emp-name">Display name</label><input id="hire-emp-name" placeholder="e.g. Aria Chen" required/></div>
+<div><label for="hire-emp-pos">Position ID</label><input id="hire-emp-pos" placeholder="e.g. engineering:Developer" required/></div>
+<div><label for="hire-emp-seniority">Seniority</label><select id="hire-emp-seniority"><option value="early-career">early-career</option><option value="mid">mid</option><option value="senior">senior</option><option value="staff">staff</option><option value="executive">executive</option></select></div>
+</div>
+<label for="hire-emp-bg">Background</label><input id="hire-emp-bg" placeholder="Role summary and domain background" required/>
+<div class="row"><button type="submit" class="chip active" data-req-scope="organization.read" disabled>Hire employee</button><span id="hire-employee-status" class="muted"></span></div>
+</form>
+</div>
+</details>
+<h3>Pending promotions</h3><ul id="promotion-list"></ul>
 <h3>Pending staffing proposals</h3><ul id="staffing-proposal-list"></ul>
 </section>
-<section class="glass" id="departments"><h2>Organization</h2>
+<section class="glass" id="departments" data-domain="people"><h2>Organization</h2>
 <p class="muted">Catalog, persisted seat status, and roster. Vacant and dormant seats are not active workers.</p>
 <ul id="org-list"></ul>
 <p id="org-scope-notice" class="muted" data-org-write-notice>Mutations require organization.write.</p>
+<div class="desk-accordion-grid">
+<details class="desk-accordion">
+<summary>Create department &amp; reorder</summary>
+<div class="desk-accordion-body">
 <form id="create-department-form" class="compact">
 <h3>Create department</h3>
 <label for="desk-dept-id">Id</label><input id="desk-dept-id" required/>
@@ -283,6 +674,17 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <label for="desk-dept-active"><input type="checkbox" id="desk-dept-active"/> Initially active</label>
 <button type="submit" class="chip" id="desk-org-create-dept-submit" disabled>Create department</button><span class="muted"></span>
 </form>
+<form id="reorder-departments-form" class="compact">
+<h3>Reorder departments</h3>
+<label for="desk-reorder-items">Items JSON</label>
+<textarea id="desk-reorder-items" placeholder='[{"id":"engineering","display_order":10},{"id":"art","display_order":5}]' required></textarea>
+<button type="submit" class="chip" id="desk-org-reorder-submit" disabled>Reorder</button><span class="muted"></span>
+</form>
+</div>
+</details>
+<details class="desk-accordion">
+<summary>Appoint or vacate department head</summary>
+<div class="desk-accordion-body">
 <form id="appoint-head-form" class="compact">
 <h3>Appoint department head</h3>
 <label for="desk-appoint-department">Department id</label><input id="desk-appoint-department" required/>
@@ -294,6 +696,11 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <label for="desk-vacate-department">Department id</label><input id="desk-vacate-department" required/>
 <button type="submit" class="chip" id="desk-org-vacate-head-submit" disabled>Vacate head</button><span class="muted"></span>
 </form>
+</div>
+</details>
+<details class="desk-accordion">
+<summary>Positions &amp; staff assignments</summary>
+<div class="desk-accordion-body">
 <form id="assign-position-form" class="compact">
 <h3>Assign position</h3>
 <label for="desk-position-id">Position id</label><input id="desk-position-id" placeholder="engineering:Developer" required/>
@@ -313,18 +720,15 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <label for="desk-create-pos-title">Title</label><input id="desk-create-pos-title" required/>
 <button type="submit" class="chip" id="desk-org-create-position-submit" disabled>Create position</button><span class="muted"></span>
 </form>
-<form id="reorder-departments-form" class="compact">
-<h3>Reorder departments</h3>
-<label for="desk-reorder-items">Items JSON</label>
-<textarea id="desk-reorder-items" placeholder='[{"id":"engineering","display_order":10},{"id":"art","display_order":5}]' required></textarea>
-<button type="submit" class="chip" id="desk-org-reorder-submit" disabled>Reorder</button><span class="muted"></span>
-</form>
+</div>
+</details>
+</div>
 </section>
-<section class="glass" id="head-inbox"><h2>Head inbox</h2>
+<section class="glass" id="head-inbox" data-domain="people"><h2>Head inbox</h2>
 <p class="muted">Open dispatches returned for this authenticated principal.</p>
 <ul id="head-inbox-list"></ul>
 </section>
-<section class="glass" id="budget"><h2>Finance</h2>
+<section class="glass" id="budget" data-domain="money"><h2>Finance</h2>
 <p class="muted">Persisted finance totals and lists; create invoice, provider invoice, adjustment, and period below. API amounts are cents; display is USD.</p>
 <p id="finance-load-error" class="muted" hidden></p>
 <p id="finance-scope-notice" class="muted">Mutations require company.pause.</p>
@@ -338,6 +742,10 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <ul id="finance-adjustment-list"></ul>
 <h3>Periods</h3>
 <ul id="finance-period-list"></ul>
+<div class="desk-accordion-grid">
+<details class="desk-accordion">
+<summary>Invoices &amp; budget periods</summary>
+<div class="desk-accordion-body">
 <form id="finance-invoice-form" class="compact">
 <h3>Create invoice</h3>
 <label for="desk-finance-invoice-start">Period start</label>
@@ -350,6 +758,25 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <span class="muted" id="finance-invoice-status"></span>
 </div>
 </form>
+<form id="finance-period-form" class="compact">
+<h3>Set budget period</h3>
+<label for="desk-finance-period-start">Start</label>
+<input id="desk-finance-period-start" type="datetime-local" required/>
+<label for="desk-finance-period-end">End</label>
+<input id="desk-finance-period-end" type="datetime-local" required/>
+<label for="desk-finance-period-limit">Limit cents</label>
+<input id="desk-finance-period-limit" type="number" min="0" step="1" value="500000" required/>
+<div class="row">
+<button type="button" class="chip" id="desk-finance-period-30d" disabled>Next 30 days</button>
+<button type="submit" class="chip" id="desk-finance-period-submit" disabled>Set period</button>
+<span class="muted" id="finance-period-status"></span>
+</div>
+</form>
+</div>
+</details>
+<details class="desk-accordion">
+<summary>Provider invoices, CSV import &amp; allocations</summary>
+<div class="desk-accordion-body">
 <form id="finance-provider-invoice-form" class="compact">
 <h3>Provider invoice</h3>
 <label for="desk-finance-provider-name">Provider</label>
@@ -376,45 +803,102 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <button type="submit" class="chip" id="desk-finance-provider-allocate-submit" disabled>Allocate</button>
 <span class="muted" id="finance-provider-allocate-status"></span>
 </form>
+<form id="finance-provider-csv-form" class="compact">
+<h3>Import provider invoices (CSV)</h3>
+<label for="desk-finance-provider-csv">CSV (provider,external_id,total_cents,issued_at,note)</label>
+<textarea id="desk-finance-provider-csv" placeholder="provider,external_id,total_cents,issued_at,note&#10;openai,inv-2026-09,1250,2026-09-14T00:00:00+00:00,September usage" required></textarea>
+<button type="submit" class="chip" id="desk-finance-provider-csv-submit" disabled>Import CSV</button>
+<span class="muted" id="finance-provider-csv-status"></span>
+</form>
+</div>
+</details>
+<details class="desk-accordion">
+<summary>Post credit, refund or void adjustment</summary>
+<div class="desk-accordion-body">
 <form id="finance-adjustment-form" class="compact">
 <h3>Post adjustment</h3>
 <label for="desk-finance-adjustment-kind">Kind</label>
 <select id="desk-finance-adjustment-kind">
 <option value="partial_credit">partial_credit</option>
+<option value="refund">refund</option>
 <option value="void">void</option>
 </select>
 <label for="desk-finance-billed-cost">Creditable billed cost</label>
 <select id="desk-finance-billed-cost" required></select>
-<label for="desk-finance-adjustment-amount">Amount cents (partial_credit)</label>
+<label for="desk-finance-adjustment-amount">Amount cents (partial_credit / refund)</label>
 <input id="desk-finance-adjustment-amount" type="number" min="1" step="1"/>
 <label for="desk-finance-adjustment-reason">Reason</label>
 <input id="desk-finance-adjustment-reason" required/>
 <button type="submit" class="chip" id="desk-finance-adjustment-submit" disabled>Post adjustment</button>
 <span class="muted" id="finance-adjustment-status"></span>
 </form>
-<form id="finance-period-form" class="compact">
-<h3>Set budget period</h3>
-<label for="desk-finance-period-start">Start</label>
-<input id="desk-finance-period-start" type="datetime-local" required/>
-<label for="desk-finance-period-end">End</label>
-<input id="desk-finance-period-end" type="datetime-local" required/>
-<label for="desk-finance-period-limit">Limit cents</label>
-<input id="desk-finance-period-limit" type="number" min="0" step="1" value="500000" required/>
-<div class="row">
-<button type="button" class="chip" id="desk-finance-period-30d" disabled>Next 30 days</button>
-<button type="submit" class="chip" id="desk-finance-period-submit" disabled>Set period</button>
-<span class="muted" id="finance-period-status"></span>
 </div>
+</details>
+</div>
+</section>
+<section class="glass" id="intelligence" data-domain="more">
+<h2>Intelligence</h2>
+<p class="muted">Impact briefs from sourced HTTPS signals (no auto-publish; external content is task data only).</p>
+<h3>Impact briefs</h3>
+<ul id="intelligence-list"></ul>
+<h3>Sourced signals</h3>
+<ul id="intelligence-signals-list"></ul>
+<div class="desk-accordion-grid">
+<details class="desk-accordion">
+<summary>Ingest sourced HTTPS signal</summary>
+<div class="desk-accordion-body">
+<form id="intelligence-signal-form" class="compact">
+<label for="sig-source">HTTPS source URL</label><input id="sig-source" type="url" placeholder="https://example.org/release-notes" required/>
+<label for="sig-title">Title</label><input id="sig-title" placeholder="Major SDK release note" required/>
+<label for="sig-published">Published at</label><input id="sig-published" type="datetime-local" required/>
+<label for="sig-summary">Summary</label><textarea id="sig-summary" placeholder="Factual summary of observed change" required></textarea>
+<div class="row"><button type="submit" class="chip active" data-req-scope="intelligence.ingest" disabled>Ingest signal</button><span id="intelligence-signal-status" class="muted"></span></div>
 </form>
+</div>
+</details>
+<details class="desk-accordion">
+<summary>Create impact brief from signal</summary>
+<div class="desk-accordion-body">
+<form id="intelligence-brief-form" class="compact">
+<div class="cfg-grid-2">
+<div><label for="brief-signal-id">Signal ID</label><input id="brief-signal-id" required/></div>
+<div><label for="brief-project-id">Project ID</label><input id="brief-project-id" required/></div>
+<div><label for="brief-cost">Estimated cost (cents)</label><input id="brief-cost" type="number" min="0" value="0"/></div>
+<div><label for="brief-authority">Authority</label><input id="brief-authority" value="ceo" required/></div>
+</div>
+<label for="brief-summary">Affected summary</label><textarea id="brief-summary" required></textarea>
+<label for="brief-action">Recommended action</label><textarea id="brief-action" required></textarea>
+<div class="row"><button type="submit" class="chip active" data-req-scope="intelligence.ingest" disabled>Create impact brief</button><span id="intelligence-brief-status" class="muted"></span></div>
+</form>
+</div>
+</details>
+</div>
 </section>
-<section class="glass" id="intelligence"><h2>Intelligence</h2><p class="muted">Impact briefs from sourced signals (no auto-publish).</p><ul id="intelligence-list"></ul></section>
-<section class="glass" id="diagnostics"><h2>Diagnostics</h2>
-<p class="muted">Live probes only. Missing endpoints show unavailable — nothing is invented.</p>
+<section class="glass" id="diagnostics" data-domain="more"><h2>Diagnostics</h2>
+<p class="muted">Live probes, remote worker hosts, and maintenance tools. Missing endpoints show unavailable — nothing is invented.</p>
+<div class="row">
 <button type="button" class="chip" id="diag-refresh">Refresh diagnostics</button>
+<button type="button" class="chip" id="ops-prune-idempotency-btn" data-req-scope="company.pause" disabled>Prune stale idempotency keys (30d+)</button>
+<span id="ops-prune-status" class="muted"></span>
+</div>
 <div id="diag-blocks"></div>
+<h3>Remote worker hosts</h3>
+<ul id="worker-hosts-list"></ul>
+<details class="desk-accordion">
+<summary>Register remote worker host</summary>
+<div class="desk-accordion-body">
+<form id="worker-host-form" class="compact">
+<div class="cfg-grid-2">
+<div><label for="wh-label">Host label</label><input id="wh-label" placeholder="e.g. build-node-mac-studio" required/></div>
+<div><label for="wh-url">HTTPS Origin URL</label><input id="wh-url" type="url" placeholder="https://worker.tailnet.ts.net" required/></div>
+</div>
+<div class="row"><button type="submit" class="chip active" data-req-scope="company.pause" disabled>Register host</button><span id="worker-host-status" class="muted"></span></div>
+</form>
+</div>
+</details>
 </section>
-<section class="glass" id="activity"><h2>Activity</h2><ul id="activity-list"></ul></section>
-<section class="glass" id="pairing">
+<section class="glass" id="activity" data-domain="more"><h2>Activity</h2><ul id="activity-list"></ul></section>
+<section class="glass" id="pairing" data-domain="more">
 <h2>Phone pairing</h2>
 <p class="muted">Issues a one-time QR. The companion redeems it for a scoped device token — never the root owner token. Tailscale join material is returned only on redeem when FS_CORP_TAILSCALE_AUTHKEY is set on the host.</p>
 <div class="row" id="owner-token-row">
@@ -434,24 +918,317 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <h3>Paired devices</h3>
 <ul id="pair-devices" class="muted"></ul>
 </section>
+<section class="glass" id="agent-routing" data-domain="apis">
+<h2>Agent APIs, Dollar Usage Limits &amp; Role Routing</h2>
+<p class="muted">Active keys saved in the native <strong>FS-Corporation API Manager</strong> (local <code>0600</code> <code>secrets.env</code>) or host environment are detected automatically — click <strong>Auto-assign roles from active keys</strong> to configure models and wire all departments &amp; roles with zero typing. Raw API keys never enter SQLite or browser state.</p>
+<p id="agent-routing-scope-notice" class="muted">Editing agent APIs and role assignments requires the <code>model.assign</code> scope.</p>
+<div class="row" role="tablist" aria-label="Agent API sub-tabs" style="margin-bottom:0.75rem">
+<button type="button" class="chip active" data-api-subtab="limits">Dollar Limits &amp; Usage</button>
+<button type="button" class="chip" data-api-subtab="profiles">Model Profiles &amp; Presets</button>
+<button type="button" class="chip" data-api-subtab="routing">Role Routing Matrix</button>
+</div>
+<div data-api-pane="limits">
+<div class="cfg-card" id="agent-active-keys-banner" style="margin-bottom:0.75rem">
+<div class="cfg-card-head">
+<div>
+<strong>Active API keys detected</strong>
+<div id="agent-active-keys-list" class="row" style="margin-top:0.35rem;gap:0.4rem;flex-wrap:wrap"></div>
+</div>
+<div class="row" style="gap:0.4rem;flex-wrap:wrap">
+<button type="button" class="chip active" id="agent-auto-assign-btn" data-model-assign="1" disabled>Auto-assign roles from active keys</button>
+<button type="button" class="chip" id="agent-auto-assign-overwrite-btn" data-model-assign="1" disabled>Re-assign all (overwrite)</button>
+<button type="button" class="chip" id="agent-sync-keys-btn">Refresh keys</button>
+</div>
+</div>
+<div id="agent-auto-assign-status" class="muted" style="font-size:0.84rem;margin-top:0.35rem"></div>
+</div>
+<h3>Simple Dollar Usage Limits ($ USD) per AI Agent API Connection</h3>
+<p class="muted" style="margin:0 0 0.5rem">Set a hard USD spending cap on any AI connection (<code>$0</code> = unlimited). Calls fail closed once a connection reaches its dollar cap.</p>
+<div id="agent-spend-limits-grid" class="spend-limit-grid"></div>
+<h3>Token budget, usage telemetry &amp; benchmarks</h3>
+<div id="agent-usage-benchmarks"></div>
+</div>
+<div data-api-pane="profiles" hidden>
+<h3>Quick provider presets</h3>
+<div id="agent-presets-bar" class="row" style="margin-bottom:0.65rem"></div>
+<details class="desk-accordion" id="agent-profile-accordion">
+<summary>Add or edit agent API profile (advanced)</summary>
+<div class="desk-accordion-body">
+<form id="agent-profile-form" class="compact">
+<h3>Add / edit agent API profile</h3>
+<div class="cfg-grid-2">
+<div><label for="agent-profile-id">Profile ID</label><input id="agent-profile-id" placeholder="e.g. claude-architect or ollama-coder" required/></div>
+<div><label for="agent-profile-label">Display label (optional)</label><input id="agent-profile-label" placeholder="e.g. Claude Sonnet 4 — Systems Architect"/></div>
+<div><label for="agent-profile-provider">Provider protocol</label><select id="agent-profile-provider"></select></div>
+<div><label for="agent-profile-model">Model ID</label><input id="agent-profile-model" placeholder="e.g. gpt-4o, claude-sonnet-4-20250514, gemini-2.5-pro" required/></div>
+<div><label for="agent-profile-base-url">API Base URL (optional; HTTPS or loopback HTTP)</label><input id="agent-profile-base-url" placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1"/></div>
+<div><label for="agent-profile-cred-ref">Credential env var name (never raw key)</label><input id="agent-profile-cred-ref" placeholder="e.g. OPENAI_API_KEY (blank for keyless local/mock)"/></div>
+<div><label for="agent-profile-cents">Rate (USD cents / 1k tokens, optional)</label><input id="agent-profile-cents" type="number" min="0" placeholder="0 = use global setting"/></div>
+<div><label for="agent-profile-max-tokens">Max output tokens (optional)</label><input id="agent-profile-max-tokens" type="number" min="1" max="131072" placeholder="512"/></div>
+<div><label for="agent-profile-thinking">Thinking level</label><select id="agent-profile-thinking"><option value="off">off</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="max">max</option></select></div>
+<div><label for="agent-profile-spend-limit">Dollar usage limit ($ USD, 0 = unlimited)</label><input id="agent-profile-spend-limit" type="number" min="0" step="0.01" placeholder="0.00"/></div>
+<div><label for="agent-profile-token-budget">Token budget (0 = unlimited)</label><input id="agent-profile-token-budget" type="number" min="0" placeholder="0"/></div>
+</div>
+<label>Capabilities</label>
+<div id="agent-profile-caps" class="cfg-check-row"></div>
+<label>Allowed data classifications</label>
+<div id="agent-profile-data" class="cfg-check-row"></div>
+<div class="cfg-grid-2">
+<div><label for="agent-profile-headers">Extra non-secret headers JSON (optional)</label><input id="agent-profile-headers" placeholder='{"X-Title":"FS-Corporation"}'/></div>
+<div><label for="agent-profile-notes">Notes (optional)</label><input id="agent-profile-notes" placeholder="Role guidance or routing notes"/></div>
+</div>
+<div class="row" style="margin-top:0.5rem">
+<label class="cfg-check-pill"><input id="agent-profile-enabled" type="checkbox" checked/> Enabled</label>
+<button type="submit" class="chip active" id="agent-profile-save-btn" data-model-assign="1" disabled>Save agent API</button>
+<button type="button" class="chip" id="agent-profile-clear-btn">Clear form</button>
+<button type="button" class="chip" id="agent-seed-defaults-btn" data-model-assign="1" disabled>Seed starter profiles</button>
+<span id="agent-profile-form-status" class="muted"></span>
+</div>
+</form>
+</div>
+</details>
+<h3>Configured agent APIs</h3>
+<div id="agent-profiles-list"></div>
+</div>
+<div data-api-pane="routing" hidden>
+<h3>Assign any agent API to any role</h3>
+<div class="row" style="margin-bottom:0.5rem">
+<button type="button" class="chip active" data-role-filter="all">All roles</button>
+<button type="button" class="chip" data-role-filter="company">Company default</button>
+<button type="button" class="chip" data-role-filter="department">Departments</button>
+<button type="button" class="chip" data-role-filter="position">Positions / roles</button>
+<button type="button" class="chip" data-role-filter="employee">Hired staff</button>
+<input id="role-routing-search" placeholder="Filter roles, departments, or profiles…" style="flex:1;min-width:12rem"/>
+</div>
+<div id="role-routing-matrix"></div>
+<div class="desk-accordion-grid">
+<details class="desk-accordion">
+<summary>Pin custom role, employee, or task scope</summary>
+<div class="desk-accordion-body">
+<form id="custom-role-assign-form" class="compact">
+<h3>Pin custom role, employee, or task scope</h3>
+<div class="cfg-grid-2">
+<div><label for="custom-assign-kind">Scope kind</label>
+<select id="custom-assign-kind"><option value="position">position</option><option value="department">department</option><option value="employee">employee</option><option value="task">task</option><option value="company">company</option></select></div>
+<div><label for="custom-assign-scope-id">Scope / Role ID</label><input id="custom-assign-scope-id" placeholder="e.g. engineering-developer or default" required/></div>
+<div><label for="custom-assign-profile">Agent API profile</label><select id="custom-assign-profile" required></select></div>
+</div>
+<div class="row" style="margin-top:0.4rem">
+<button type="submit" class="chip" data-model-assign="1" disabled>Assign to scope</button>
+<span id="custom-assign-status" class="muted"></span>
+</div>
+</form>
+</div>
+</details>
+<details class="desk-accordion">
+<summary>Test effective role routing</summary>
+<div class="desk-accordion-body">
+<form id="routing-sim-form" class="compact">
+<h3>Test effective role routing</h3>
+<div class="cfg-grid-2">
+<div><label for="routing-sim-dept">Department</label><select id="routing-sim-dept"></select></div>
+<div><label for="routing-sim-pos">Position / Role</label><select id="routing-sim-pos"></select></div>
+<div><label for="routing-sim-cap">Capability</label>
+<select id="routing-sim-cap"><option value="text">text</option><option value="code_review">code_review</option><option value="code_generation">code_generation</option><option value="reasoning">reasoning</option><option value="tool_use">tool_use</option><option value="vision">vision</option><option value="planning">planning</option><option value="image_generation">image_generation</option></select></div>
+<div><label for="routing-sim-class">Data classification</label>
+<select id="routing-sim-class"><option value="public">public</option><option value="internal">internal</option><option value="restricted">restricted</option></select></div>
+</div>
+<div class="row" style="margin-top:0.4rem">
+<button type="submit" class="chip">Resolve effective agent API</button>
+<span id="routing-sim-result" class="muted"></span>
+</div>
+</form>
+</div>
+</details>
+</div>
+</div>
+</section>
+<section class="glass" id="settings" data-domain="more">
+<h2>Settings &amp; configuration</h2>
+<p class="muted">Runtime overlays persisted in SQLite (overlay → env → default), provider secret status (values never shown), market feeds, and read-only host config.</p>
+<p id="settings-scope-notice" class="muted">Editing runtime settings requires the <code>company.pause</code> scope.</p>
+<div class="row" role="tablist" aria-label="Settings tabs" style="margin-bottom:0.75rem">
+<button type="button" class="chip active" data-settings-tab="runtime">Runtime &amp; limits</button>
+<button type="button" class="chip" data-settings-tab="secrets">Secrets &amp; API keys</button>
+<button type="button" class="chip" data-settings-tab="feeds">Market feeds</button>
+<button type="button" class="chip" data-settings-tab="host">Host (read-only)</button>
+</div>
+<div data-settings-pane="runtime">
+<form id="settings-runtime-form">
+<div id="settings-runtime-fields"></div>
+<div class="row" style="margin-top:0.65rem">
+<button type="submit" class="chip active" id="settings-runtime-save-btn" data-settings-pause="1" disabled>Save runtime changes</button>
+<button type="button" class="chip" id="settings-reset-all-btn" data-settings-pause="1" disabled>Reset all overlays</button>
+<span id="settings-runtime-status" class="muted"></span>
+</div>
+</form>
+</div>
+<div data-settings-pane="secrets" hidden>
+<p class="muted">Configuration status from <code>GET /api/v1/settings/secrets-status</code>. Secret values are never stored in SQLite or exposed to the browser. Set keys in your host environment or <code>.env</code> before starting the service.</p>
+<div id="settings-secrets-list"></div>
+</div>
+<div data-settings-pane="feeds" hidden>
+<p class="muted">Approved HTTPS market feeds only. Watchlist templates stay non-live.</p>
+<div id="settings-feeds-list"></div>
+<form id="settings-feed-approve-form" class="compact" style="margin-top:0.65rem">
+<h3>Approve / re-approve HTTPS feed</h3>
+<div class="cfg-grid-2">
+<div><label for="settings-feed-id">Source ID</label><input id="settings-feed-id" placeholder="e.g. github-releases" required/></div>
+<div><label for="settings-feed-url">HTTPS URL</label><input id="settings-feed-url" type="url" placeholder="https://example.com/feed.atom" required/></div>
+</div>
+<div class="row" style="margin-top:0.4rem">
+<button type="submit" class="chip" data-feed-enroll="1" disabled>Approve feed</button>
+<span id="settings-feed-status" class="muted"></span>
+</div>
+</form>
+</div>
+<div data-settings-pane="host" hidden>
+<p class="muted">Host-bound network addresses are read-only in Settings and controlled by the host environment.</p>
+<div id="settings-host-list"></div>
+</div>
+</section>
 </main>
 </div>
+<div id="fstech-auth-overlay" hidden class="fstech-auth-overlay">
+<div class="glass" style="max-width:440px;width:100%;padding:1.65rem;border-color:rgba(56,189,248,0.4);box-shadow:0 24px 70px rgba(0,0,0,0.6)">
+<p class="tag tag-proposal" style="margin:0 0 0.75rem">FS-Tech.io Single Sign-On</p>
+<h2 style="font-size:1.35rem;margin:0 0 0.4rem">Sign in to FS-Corporation CEO Desk</h2>
+<p class="muted" style="margin:0 0 1rem;font-size:0.88rem;line-height:1.5">Uses your <strong>fs-tech.io</strong> account permissions (Admin or Read-Only) directly — no keys or owner tokens to paste.</p>
+<form id="fstech-login-form">
+<label for="fstech-login-id">FS-Tech.io Username or Email</label>
+<input id="fstech-login-id" type="text" autocomplete="username" placeholder="andrew or you@fs-tech.io" required/>
+<label for="fstech-login-pw">Password</label>
+<input id="fstech-login-pw" type="password" autocomplete="current-password" placeholder="Your fs-tech.io password" required/>
+<p id="fstech-login-error" class="muted" style="color:#fda4af;min-height:1.1rem;margin:0.2rem 0 0.7rem;font-size:0.84rem"></p>
+<div class="row" style="justify-content:space-between;align-items:center">
+<button type="submit" class="chip active" id="fstech-login-submit" style="padding:0.55rem 1.15rem;font-weight:700">Sign in with FS-Tech.io</button>
+<a id="fstech-portal-link" href="https://fs-tech.io/admin" target="_blank" rel="noreferrer" class="muted" style="font-size:0.8rem">Manage permissions on fs-tech.io</a>
+</div>
+</form>
+</div>
+</div>
+<script src="/static/hq/sprites.js"></script>
+<script src="/static/hq/furniture.js"></script>
+<script src="/static/hq/world-3d.js"></script>
+<script src="/static/hq/world-engine.js"></script>
+<script src="/static/hq/settings-ui.js"></script>
+<script src="/static/hq/recruiting-ui.js"></script>
+<script src="/static/hq/desk-features.js"></script>
 <script>
-let headers = {Authorization: 'Bearer ' + (localStorage.getItem('ownerToken')||'')};
+let headers = (function () {
+  const t = (localStorage.getItem('ownerToken') || '').trim();
+  return t ? {Authorization: 'Bearer ' + t} : {};
+})();
+let fsTechAuthMode = { fstech_auth_enabled: false, authenticated: false };
 function refreshOwnerTokenStatus() {
   const status = document.getElementById('owner-token-status');
+  const row = document.getElementById('owner-token-row');
+  if (fsTechAuthMode.fstech_auth_enabled || window.__FSTECH_CORP_DEMO__) {
+    if (row) row.hidden = true;
+    if (status) status.textContent = 'Authenticated via fs-tech.io permissions — no owner key needed.';
+    return;
+  }
   const has = !!(localStorage.getItem('ownerToken')||'').trim();
-  status.textContent = has ? 'Owner token present in this browser.' : 'No owner token yet — paste from the secure copy, then Save.';
-  document.getElementById('owner-token-input').value = '';
+  if (status) status.textContent = has ? 'Owner token present in this browser.' : 'No owner token yet — paste from the secure copy, then Save.';
+  const inp = document.getElementById('owner-token-input');
+  if (inp) inp.value = '';
+}
+function applyAuthModeUi(mode) {
+  fsTechAuthMode = mode || { fstech_auth_enabled: false, authenticated: false };
+  const overlay = document.getElementById('fstech-auth-overlay');
+  const pill = document.getElementById('ceo-auth-pill');
+  const signOutBtn = document.getElementById('ceo-signout-btn');
+  const portalLink = document.getElementById('fstech-portal-link');
+  if (portalLink && fsTechAuthMode.fstech_public_url) {
+    portalLink.href = fsTechAuthMode.fstech_public_url + '/admin';
+  }
+  const authed = Boolean(fsTechAuthMode.authenticated || window.__FSTECH_CORP_DEMO__);
+  if (authed) {
+    window.__FS_CORP_AUTH_READY__ = true;
+    if (overlay) overlay.hidden = true;
+  } else if (fsTechAuthMode.fstech_auth_enabled) {
+    window.__FS_CORP_AUTH_READY__ = false;
+    if (overlay) overlay.hidden = false;
+  } else {
+    if (overlay) overlay.hidden = true;
+  }
+  if (pill && fsTechAuthMode.user && fsTechAuthMode.auth_provider === 'fs-tech.io') {
+    const roleLabel = fsTechAuthMode.access_level === 'read_only' ? 'Read-Only' : 'Admin';
+    pill.textContent = 'FS-Tech.io · @' + (fsTechAuthMode.user.username || 'user') + ' · ' + roleLabel;
+    pill.hidden = false;
+    if (signOutBtn && !window.__FSTECH_CORP_DEMO__) signOutBtn.hidden = false;
+  } else if (pill) {
+    pill.hidden = true;
+    if (signOutBtn) signOutBtn.hidden = true;
+  }
+  refreshOwnerTokenStatus();
 }
 document.getElementById('owner-token-save').addEventListener('click', () => {
   const value = document.getElementById('owner-token-input').value.trim();
   if (!value) { alert('Paste the owner token first'); return; }
   localStorage.setItem('ownerToken', value);
   headers = {Authorization: 'Bearer ' + value};
+  window.__FS_CORP_AUTH_READY__ = true;
   refreshOwnerTokenStatus();
   loadRemoteAccess();
   load();
+  if (worldEngine && worldEngine.connectEventStream) worldEngine.connectEventStream();
+});
+document.getElementById('fstech-login-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const idEl = document.getElementById('fstech-login-id');
+  const pwEl = document.getElementById('fstech-login-pw');
+  const errEl = document.getElementById('fstech-login-error');
+  const btn = document.getElementById('fstech-login-submit');
+  errEl.textContent = '';
+  btn.disabled = true;
+  btn.textContent = 'Signing in…';
+  try {
+    const res = await fetch('/api/v1/auth/fstech-login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      credentials: 'same-origin',
+      body: JSON.stringify({identifier: idEl.value.trim(), password: pwEl.value}),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      errEl.textContent = body.detail || body.error || ('Sign-in failed (' + res.status + ')');
+      return;
+    }
+    pwEl.value = '';
+    // Drop any stale pasted token so fs-tech.io HttpOnly cookie governs permissions cleanly
+    localStorage.removeItem('ownerToken');
+    headers = {};
+    applyAuthModeUi({
+      fstech_auth_enabled: true,
+      fstech_public_url: fsTechAuthMode.fstech_public_url,
+      authenticated: true,
+      auth_provider: 'fs-tech.io',
+      access_level: body.access_level,
+      user: body.user,
+    });
+    loadRemoteAccess();
+    await load();
+    if (worldEngine && worldEngine.connectEventStream) worldEngine.connectEventStream();
+  } catch (err) {
+    errEl.textContent = String(err.message || err);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Sign in with FS-Tech.io';
+  }
+});
+document.getElementById('ceo-signout-btn').addEventListener('click', async () => {
+  try {
+    await fetch('/api/v1/auth/fstech-logout', {method: 'POST', credentials: 'same-origin'});
+  } catch (e) {}
+  localStorage.removeItem('ownerToken');
+  headers = {};
+  window.__FS_CORP_AUTH_READY__ = false;
+  applyAuthModeUi({
+    fstech_auth_enabled: fsTechAuthMode.fstech_auth_enabled,
+    fstech_public_url: fsTechAuthMode.fstech_public_url,
+    authenticated: false,
+  });
 });
 refreshOwnerTokenStatus();
 function fill(id, items, text) {
@@ -557,6 +1334,7 @@ function setFinanceMutateEnabled(enabled) {
     'desk-finance-period-30d',
     'desk-finance-provider-invoice-submit',
     'desk-finance-provider-allocate-submit',
+    'desk-finance-provider-csv-submit',
   ].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = !enabled;
@@ -567,6 +1345,11 @@ function setFinanceMutateEnabled(enabled) {
 }
 setFinanceMutateEnabled(false);
 let orgWriteEnabled = false;
+let modelAssignEnabled = false;
+let worldEngine = null;
+let settingsUi = null;
+let deskFeatures = null;
+let recruitingUi = null;
 function setOrgMutateEnabled(enabled) {
   orgWriteEnabled = !!enabled;
   document.querySelectorAll('[data-org-write-notice]').forEach(notice => {
@@ -584,6 +1367,7 @@ function setOrgMutateEnabled(enabled) {
     'desk-org-create-cross-dept-submit',
     'desk-org-propose-division-submit',
     'staffing-scan-btn',
+    'default-floorplan-btn',
   ].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = !enabled;
@@ -591,6 +1375,12 @@ function setOrgMutateEnabled(enabled) {
   document.querySelectorAll('[data-org-write]').forEach(btn => {
     btn.disabled = !enabled;
   });
+  if (worldEngine && worldEngine.setOrgWriteEnabled) {
+    worldEngine.setOrgWriteEnabled(orgWriteEnabled);
+  }
+  if (recruitingUi && recruitingUi.setCanWrite) {
+    recruitingUi.setCanWrite(orgWriteEnabled);
+  }
 }
 setOrgMutateEnabled(false);
 function renderFinanceOverview(summary) {
@@ -601,20 +1391,31 @@ function renderFinanceOverview(summary) {
   }
   const open = summary.open_budget_period;
   el.innerHTML = '';
-  const lines = [
-    'Gross billed: ' + formatFinanceUsd(summary.billed_cost_gross_cents),
-    'Adjustments: ' + formatFinanceUsd(summary.billed_adjustment_cents),
-    'Net billed: ' + formatFinanceUsd(summary.billed_cost_cents),
-    'Revenue: ' + formatFinanceUsd(summary.revenue_cents),
+  const grid = document.createElement('div');
+  grid.className = 'desk-kpi-grid';
+  const cards = [
+    {label: 'Gross billed', value: formatFinanceUsd(summary.billed_cost_gross_cents)},
+    {label: 'Adjustments', value: formatFinanceUsd(summary.billed_adjustment_cents)},
+    {label: 'Net billed', value: formatFinanceUsd(summary.billed_cost_cents)},
+    {label: 'Revenue', value: formatFinanceUsd(summary.revenue_cents)},
   ];
   if (summary.provider_invoice_variance_cents != null) {
-    lines.push('Provider invoice variance: ' + formatFinanceUsd(summary.provider_invoice_variance_cents));
+    cards.push({label: 'Provider invoice variance', value: formatFinanceUsd(summary.provider_invoice_variance_cents)});
   }
-  lines.forEach(text => {
-    const div = document.createElement('div');
-    div.textContent = text;
-    el.appendChild(div);
+  cards.forEach(c => {
+    const box = document.createElement('div');
+    box.className = 'desk-kpi';
+    const lbl = document.createElement('div');
+    lbl.className = 'desk-kpi-label';
+    lbl.textContent = c.label;
+    const val = document.createElement('div');
+    val.className = 'desk-kpi-value';
+    val.textContent = c.value;
+    box.appendChild(lbl);
+    box.appendChild(val);
+    grid.appendChild(box);
   });
+  el.appendChild(grid);
   const openLine = document.createElement('p');
   openLine.className = 'muted';
   if (open) {
@@ -936,17 +1737,33 @@ async function applyFinancePauseFromSession() {
       setFinanceMutateEnabled(false);
       setOrgMutateEnabled(false);
       setDispatchEnrollEnabled(false);
+      modelAssignEnabled = false;
+      if (settingsUi) settingsUi.setScopes({pause: false, modelAssign: false, enroll: false});
+      if (deskFeatures) deskFeatures.setSessionScopes([]);
       return;
     }
     const body = await res.json();
     const scopes = Array.isArray(body.scopes) ? body.scopes : [];
-    setFinanceMutateEnabled(scopes.indexOf('company.pause') !== -1);
-    setOrgMutateEnabled(scopes.indexOf('organization.write') !== -1);
-    setDispatchEnrollEnabled(scopes.indexOf('project.enroll') !== -1);
+    const hasWildcard = scopes.indexOf('*') !== -1;
+    setFinanceMutateEnabled(scopes.indexOf('company.pause') !== -1 || hasWildcard);
+    setOrgMutateEnabled(scopes.indexOf('organization.write') !== -1 || hasWildcard);
+    setDispatchEnrollEnabled(scopes.indexOf('project.enroll') !== -1 || hasWildcard);
+    modelAssignEnabled = (scopes.indexOf('model.assign') !== -1 || hasWildcard);
+    if (settingsUi) {
+      settingsUi.setScopes({
+        pause: deskPauseEnabled,
+        modelAssign: modelAssignEnabled,
+        enroll: dispatchEnrollEnabled,
+      });
+    }
+    if (deskFeatures) deskFeatures.setSessionScopes(scopes);
   } catch (e) {
     setFinanceMutateEnabled(false);
     setOrgMutateEnabled(false);
     setDispatchEnrollEnabled(false);
+    modelAssignEnabled = false;
+    if (settingsUi) settingsUi.setScopes({pause: false, modelAssign: false, enroll: false});
+    if (deskFeatures) deskFeatures.setSessionScopes([]);
   }
 }
 async function loadFinance() {
@@ -1046,6 +1863,10 @@ async function openFinanceNextPeriod(period) {
 }
 let headquartersRooms = [];
 function renderActivityBadges(items) {
+  if (worldEngine && worldEngine.setActivity) {
+    worldEngine.setActivity(items || []);
+    return;
+  }
   document.querySelectorAll('.activity-badge').forEach(node => node.remove());
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const byRoom = new Map();
@@ -1073,7 +1894,8 @@ function renderActivityBadges(items) {
   });
 }
 async function loadActivity() {
-  const response = await fetch('/api/v1/activity', {headers});
+  if (fsTechAuthMode.fstech_auth_enabled && !window.__FS_CORP_AUTH_READY__) return;
+  const response = await fetch('/api/v1/activity', {headers, credentials: 'same-origin'});
   if (!response.ok) return;
   const body = await response.json();
   const items = body.items || [];
@@ -1137,6 +1959,9 @@ function setDispatchEnrollEnabled(enabled) {
   if (notice) notice.hidden = !!enabled;
   const recommend = document.getElementById('dispatch-recommend-btn');
   if (recommend) recommend.disabled = !enabled;
+  document.querySelectorAll('[data-local-enroll]').forEach(btn => {
+    btn.disabled = !enabled;
+  });
   updateDispatchSubmitGate();
 }
 setDispatchEnrollEnabled(false);
@@ -1383,14 +2208,43 @@ document.getElementById('reorder-departments-form').addEventListener('submit', a
 });
 document.getElementById('default-floorplan-btn').addEventListener('click', async () => {
   const status = document.getElementById('default-floorplan-status');
+  if (!orgWriteEnabled) {
+    status.textContent = ' organization.write required.';
+    return;
+  }
   const res = await fetch('/api/v1/floorplans/default', {
     method: 'POST',
     headers: {...headers, 'Content-Type': 'application/json', 'Idempotency-Key': 'desk-floor-default-' + Date.now()},
     body: JSON.stringify({payload: {}})
   });
+  if (res.status === 403) setOrgMutateEnabled(false);
   status.textContent = res.ok ? ' Default floorplan created.' : ' ' + await res.text();
   if (res.ok) load();
 });
+const consultantReviewBtn = document.getElementById('consultant-run-review-btn');
+if (consultantReviewBtn) {
+  consultantReviewBtn.addEventListener('click', async () => {
+    const status = document.getElementById('consultant-review-status');
+    status.textContent = ' Running offline heuristic review…';
+    const res = await fetch('/api/v1/consultant/reviews/run', {
+      method: 'POST',
+      headers: {...headers, 'Content-Type': 'application/json', 'Idempotency-Key': 'desk-consultant-review-' + Date.now()},
+      body: JSON.stringify({payload: {trigger_kind: 'manual'}})
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      status.textContent = ' ' + text;
+      return;
+    }
+    try {
+      const body = JSON.parse(text);
+      const count = (((body.result || {}).review || {}).findings || []).length;
+      status.textContent = ' Review complete: ' + count + ' finding(s).';
+    } catch (e) {
+      status.textContent = ' Review complete.';
+    }
+  });
+}
 document.getElementById('staffing-scan-btn').addEventListener('click', async () => {
   const status = document.getElementById('staffing-scan-status');
   if (!orgWriteEnabled) {
@@ -1547,8 +2401,30 @@ document.getElementById('desk-finance-period-30d').addEventListener('click', () 
 });
 document.getElementById('desk-finance-adjustment-kind').addEventListener('change', () => {
   const kind = document.getElementById('desk-finance-adjustment-kind').value;
-  document.getElementById('desk-finance-adjustment-amount').disabled = kind !== 'partial_credit';
+  document.getElementById('desk-finance-adjustment-amount').disabled =
+    (kind !== 'partial_credit' && kind !== 'refund');
 });
+const csvForm = document.getElementById('finance-provider-csv-form');
+if (csvForm) {
+  csvForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const status = document.getElementById('finance-provider-csv-status');
+    try {
+      const csvText = document.getElementById('desk-finance-provider-csv').value;
+      const body = await postFinanceCommand(
+        '/api/v1/finance/provider-invoices/import-csv',
+        {csv_text: csvText},
+        'desk-finance-provider-csv-' + Date.now(),
+      );
+      const count = ((body && body.result) ? body.result.imported_count : 0) || 0;
+      status.textContent = ' Imported ' + count + ' provider invoice(s).';
+      document.getElementById('desk-finance-provider-csv').value = '';
+      await loadFinance();
+    } catch (error) {
+      status.textContent = ' ' + (error instanceof Error ? error.message : String(error));
+    }
+  });
+}
 document.getElementById('finance-provider-invoice-form').addEventListener('submit', async event => {
   event.preventDefault();
   const status = document.getElementById('finance-provider-invoice-status');
@@ -1626,12 +2502,12 @@ document.getElementById('finance-adjustment-form').addEventListener('submit', as
     if (!billedCostId) throw new Error('Select a creditable billed cost.');
     if (!reason) throw new Error('Reason is required.');
     const payload = {kind, billed_cost_id: billedCostId, reason};
-    if (kind === 'partial_credit') {
+    if (kind === 'partial_credit' || kind === 'refund') {
       const amount = Number(document.getElementById('desk-finance-adjustment-amount').value);
       const selected = financeBilledCosts.find(item => item.id === billedCostId);
-      if (!Number.isFinite(amount) || amount <= 0) throw new Error('Partial credit must be greater than zero.');
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error('Amount must be greater than zero.');
       if (selected && amount > selected.remaining_creditable_cents) {
-        throw new Error('Partial credit exceeds the remaining creditable amount.');
+        throw new Error('Amount exceeds the remaining creditable amount.');
       }
       payload.amount_cents = amount;
     }
@@ -1669,11 +2545,23 @@ document.getElementById('finance-period-form').addEventListener('submit', async 
   }
 });
 document.getElementById('desk-finance-adjustment-amount').disabled =
-  document.getElementById('desk-finance-adjustment-kind').value !== 'partial_credit';
+  (document.getElementById('desk-finance-adjustment-kind').value !== 'partial_credit'
+    && document.getElementById('desk-finance-adjustment-kind').value !== 'refund');
 function setHqView(mode) {
-  document.getElementById('iso').hidden = mode !== 'iso';
-  document.getElementById('floor').hidden = mode !== 'plan';
-  document.getElementById('room-list').hidden = mode !== 'list';
+  if (worldEngine && worldEngine.setMode) {
+    worldEngine.setMode(mode);
+    return;
+  }
+  const setSvgVis = (id, show) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.hidden = !show;
+    if (show) el.removeAttribute('hidden'); else el.setAttribute('hidden', '');
+    el.style.display = show ? '' : 'none';
+  };
+  setSvgVis('iso', mode === 'iso');
+  setSvgVis('floor', mode === 'plan');
+  setSvgVis('room-list', mode === 'list');
   document.querySelectorAll('[data-hq-view]').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-hq-view') === mode);
   });
@@ -1753,7 +2641,6 @@ function renderPairedDevices(devices) {
     list.appendChild(li);
   });
 }
-loadRemoteAccess();
 document.getElementById('pair-btn').addEventListener('click', async () => {
   const res = await fetch('/api/v1/remote-access/pairing', {
     method: 'POST',
@@ -1773,37 +2660,93 @@ document.getElementById('pair-btn').addEventListener('click', async () => {
   const level = result.label || pairAccessLevel;
   url.textContent = (result.pair_url || '') + ' · ' + level + ' · expires ' + (result.expires_at || '');
 });
+function renderRoomStaffChips(detail) {
+  const staffHost = document.getElementById('room-staff-chips');
+  if (!staffHost) return;
+  staffHost.innerHTML = '';
+  (detail.staff || []).forEach(member => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'hq-staff-chip';
+    chip.setAttribute('data-worker-id', member.id);
+    if (window.FSWorldSprites) {
+      chip.appendChild(window.FSWorldSprites.renderPortraitSvg({
+        employee_id: member.id, display_name: member.display_name, sprite: member.sprite || null
+      }, {size: 26, reducedMotion: true}));
+    }
+    const span = document.createElement('span');
+    span.textContent = member.display_name + ' · ' + member.position_id;
+    chip.appendChild(span);
+    chip.addEventListener('click', () => openWorkerCard(member.id));
+    staffHost.appendChild(chip);
+  });
+}
+function renderRoomActions(detail, panel) {
+  const actionsHost = document.getElementById('room-actions');
+  if (!actionsHost) return;
+  actionsHost.innerHTML = '';
+  if (!detail.room || !detail.room.floorplan_id) return;
+  const delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'chip';
+  delBtn.setAttribute('data-org-write', '1');
+  delBtn.disabled = !orgWriteEnabled || !!detail.room.source_expansion_id;
+  delBtn.textContent = detail.room.source_expansion_id ? 'Expansion-bound (protected)' : 'Remove room';
+  if (!detail.room.source_expansion_id) {
+    delBtn.addEventListener('click', async () => {
+      if (!worldEngine) return;
+      const out = await worldEngine.removeRoom(detail.room.floorplan_id, detail.room.id);
+      if (out.ok) panel.hidden = true;
+      else alert(out.message);
+    });
+  }
+  actionsHost.appendChild(delBtn);
+}
 async function openRoom(roomId) {
   const panel = document.getElementById('room-detail');
   const facts = document.getElementById('room-facts');
+  const titleEl = document.getElementById('room-title');
   const res = await fetch('/api/v1/headquarters/rooms/' + encodeURIComponent(roomId), {headers});
   const detail = await res.json();
   if (!res.ok) {
     panel.hidden = false;
+    if (titleEl) titleEl.textContent = 'Room';
     document.getElementById('room-purpose').textContent = detail.detail || 'Room not found';
     facts.innerHTML = '';
+    renderRoomStaffChips({staff: []});
+    renderRoomActions({}, panel);
+    if (worldEngine && worldEngine.syncInspectorGrid) worldEngine.syncInspectorGrid();
     return;
   }
   panel.hidden = false;
+  if (titleEl) titleEl.textContent = (detail.room.label || detail.room.room_type || detail.room.id);
   document.getElementById('room-purpose').textContent = detail.purpose;
   const lines = [
     detail.room.id + ' — ' + detail.room.status + ' — '
       + (detail.room.room_type || detail.room.source_project),
-    'Tasks: ' + listed(detail.tasks, t => t.id),
-    'Staff: ' + listed(detail.staff, s => s.display_name + ' (' + s.position_id + ')'),
-    'Deliverables: ' + listed(detail.deliverables, d => d.hash.slice(0,12)),
-    'Decisions: ' + listed(detail.decisions, d => d.kind),
     'Simulated spend: ' + detail.costs.simulated_spend_cents + '¢ reserved '
       + detail.costs.reserved_cents + '¢',
+    'Seat: ' + (detail.room.seat ? (detail.room.seat.status + ' (' + (detail.room.seat.principal_id || 'vacant') + ')') : 'none'),
+    'Active sessions: ' + listed(detail.activity, a => a.kind + ' (' + (a.participants || []).join('/') + ')'),
+    'Tasks: ' + listed(detail.tasks, t => t.id + ' [' + t.status + ']'),
+    'Queue: ' + listed(detail.queue, q => q.task_id + ' (' + q.status + ')'),
+    'Staff: ' + listed(detail.staff, s => s.display_name + ' (' + s.position_id + ')'),
+    'Deliverables: ' + listed(detail.deliverables, d => d.hash.slice(0,12)),
+    'Models: ' + listed(detail.model_assignments || detail.models, m => m.profile_id),
+    'Decisions: ' + listed(detail.decisions, d => d.kind),
     detail.occupancy_note
   ];
   facts.innerHTML = '';
   lines.forEach(line => { const li = document.createElement('li'); li.textContent = line; facts.appendChild(li); });
-  location.hash = 'room-detail';
+  renderRoomStaffChips(detail);
+  renderRoomActions(detail, panel);
+  if (worldEngine && worldEngine.syncInspectorGrid) worldEngine.syncInspectorGrid();
 }
 async function openWorkerCard(employeeId) {
   const panel = document.getElementById('worker-card');
   const facts = document.getElementById('worker-facts');
+  const portraitHost = document.getElementById('worker-portrait-host');
+  const studioHost = document.getElementById('worker-studio-host');
   const [res, ladderRes] = await Promise.all([
     fetch('/api/v1/workers/' + encodeURIComponent(employeeId) + '/card', {headers}),
     fetch('/api/v1/employees/' + encodeURIComponent(employeeId) + '/ladder', {headers})
@@ -1811,7 +2754,10 @@ async function openWorkerCard(employeeId) {
   const card = await res.json();
   const ladder = ladderRes.ok ? await ladderRes.json() : null;
   panel.hidden = false;
+  if (worldEngine && worldEngine.syncInspectorGrid) worldEngine.syncInspectorGrid();
   facts.innerHTML = '';
+  if (portraitHost) portraitHost.innerHTML = '';
+  if (studioHost) studioHost.innerHTML = '';
   if (!res.ok) {
     document.getElementById('worker-name').textContent = 'Worker';
     document.getElementById('worker-headline').textContent =
@@ -1832,14 +2778,24 @@ async function openWorkerCard(employeeId) {
       ladder && ladder.current_level
         ? ladder.current_level.title + ' (L' + ladder.current_level.level_index + ')'
         : 'not assigned'),
-    'Sprite: ' + (card.sprite ? card.sprite.sprite_set : 'neutral placeholder')
+    'Sprite: ' + (card.sprite
+      ? (card.sprite.sprite_set + ' · ' + (card.sprite.body || 'round') + ' · ' + (card.sprite.palette || 'cosmic'))
+      : 'neutral placeholder')
   ];
   lines.forEach(line => {
     const li = document.createElement('li');
     li.textContent = line;
     facts.appendChild(li);
   });
-  location.hash = 'worker-card';
+  if (worldEngine && worldEngine.renderWorkerStudio) {
+    worldEngine.renderWorkerStudio(studioHost, card, {
+      onSaved: () => openWorkerCard(employeeId)
+    });
+  } else if (portraitHost && window.FSWorldSprites) {
+    portraitHost.appendChild(window.FSWorldSprites.renderPortraitSvg({
+      employee_id: card.identity.id, display_name: card.identity.display_name, sprite: card.sprite
+    }, {size: 108}));
+  }
 }
 function renderHeadInbox(items) {
   const list = document.getElementById('head-inbox-list');
@@ -2006,37 +2962,96 @@ function renderObjectives(items) {
   });
 }
 async function load() {
+  if (window.FSDeskFeatures && !deskFeatures) {
+    deskFeatures = window.FSDeskFeatures.create({
+      getHeaders: () => headers,
+      onReloadAll: () => load(),
+      onOpenWorker: id => openWorkerCard(id),
+      onInspectorToggle: () => { if (worldEngine && worldEngine.syncInspectorGrid) worldEngine.syncInspectorGrid(); },
+      onShowHq: () => { if (worldEngine && worldEngine.resize3D) worldEngine.resize3D(); },
+    });
+  }
+  if (window.FSRecruitingUI && !recruitingUi) {
+    recruitingUi = window.FSRecruitingUI.create({
+      getHeaders: () => headers,
+      onReloadAll: () => load(),
+      onJumpToRoom: (deptId, empId) => {
+        if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('hq');
+        const targetRoom = (headquartersRooms || []).find(r => r.department_id === deptId) || (headquartersRooms || [])[0];
+        if (targetRoom && worldEngine && worldEngine.zoomToRoomById) {
+          setTimeout(() => {
+            worldEngine.zoomToRoomById(targetRoom.id);
+            if (empId && worldEngine.open3DWorkerHud) {
+              setTimeout(() => worldEngine.open3DWorkerHud(empId), 350);
+            }
+          }, 120);
+        }
+      },
+    });
+  }
+  await applyFinancePauseFromSession();
   const status = await fetch('/api/v1/company', {headers});
-  document.getElementById('status-json').textContent = await status.text();
+  const statusText = await status.text();
+  document.getElementById('status-json').textContent = statusText;
+  try {
+    const statusObj = JSON.parse(statusText);
+    if (deskFeatures) deskFeatures.renderStatusKpis(statusObj);
+  } catch (e) {}
   const hq = await fetch('/api/v1/headquarters', {headers});
-  const data = await hq.json();
-  headquartersRooms = data.rooms || [];
+  const data = hq.ok ? await hq.json() : null;
+  if (data) {
+    headquartersRooms = data.rooms || [];
+    if (deskFeatures) deskFeatures.renderExpansions(data.expansions || []);
+  }
+  // Render the Interactive HQ World floorplan immediately once /api/v1/headquarters returns
+  // so no downstream panel error or slow fetch can ever leave the floorplan blank.
+  if (window.FSWorldEngine) {
+    if (!worldEngine) {
+      worldEngine = window.FSWorldEngine.create({
+        getHeaders: () => headers,
+        onOpenRoom: id => openRoom(id),
+        onOpenWorker: id => openWorkerCard(id),
+        onReloadAll: () => load(),
+        onOrgWriteRevoked: () => setOrgMutateEnabled(false),
+      });
+      worldEngine.setMode(window.FSWorld3D ? '3d' : 'iso');
+      worldEngine.connectEventStream();
+    }
+    worldEngine.setOrgWriteEnabled(orgWriteEnabled);
+    if (data) worldEngine.setData(data);
+    worldEngine.syncInspectorGrid();
+  }
   const list = document.getElementById('room-list');
-  list.innerHTML = '';
-  const hasFloorplan = (data.rooms || []).some(room => !!room.floorplan_id);
+  if (data) {
+    list.innerHTML = '';
+  }
+  const hasFloorplan = !!data && (data.rooms || []).some(room => !!room.floorplan_id);
   const requirements = document.getElementById('unmet-requirements');
-  requirements.innerHTML = '';
-  (data.unmet_requirements || []).forEach(gap => {
-    const chip = document.createElement('span');
-    chip.className = 'chip tag-warning';
-    chip.textContent = gap.department_id + ': needs ' + gap.required_room_type
-      + ' (' + gap.actual_capacity + '/' + gap.min_capacity + ')';
-    requirements.appendChild(chip);
-  });
-  (data.rooms||[]).forEach(room => {
-    const li = document.createElement('li');
-    const btn = document.createElement('button');
-    btn.className = 'room';
-    btn.type = 'button';
-    btn.textContent = room.id + ' — ' + (room.label || room.status)
-      + ' — ' + (room.room_type || room.source_project);
-    btn.addEventListener('click', () => openRoom(room.id));
-    li.appendChild(btn);
-    list.appendChild(li);
-  });
+  if (data) {
+    requirements.innerHTML = '';
+    (data.unmet_requirements || []).forEach(gap => {
+      const chip = document.createElement('span');
+      chip.className = 'chip tag-warning';
+      chip.textContent = gap.department_id + ': needs ' + gap.required_room_type
+        + ' (' + gap.actual_capacity + '/' + gap.min_capacity + ')';
+      requirements.appendChild(chip);
+    });
+    (data.rooms||[]).forEach(room => {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.className = 'room';
+      btn.type = 'button';
+      btn.textContent = room.id + ' — ' + (room.label || room.status)
+        + ' — ' + (room.room_type || room.source_project);
+      btn.addEventListener('click', () => openRoom(room.id));
+      li.appendChild(btn);
+      list.appendChild(li);
+    });
+  }
   const cons = await fetch('/api/v1/consultant-proposals', {headers});
   const cj = await cons.json();
-  fill('consultant-list', cj.proposals||[], p => ((p.body && p.body.title) ? p.body.title : p.id) + ' — ' + p.status);
+  if (deskFeatures) deskFeatures.renderConsultantProposals(cj.proposals||[]);
+  else fill('consultant-list', cj.proposals||[], p => ((p.body && p.body.title) ? p.body.title : p.id) + ' — ' + p.status);
   try {
     const measuresRes = await fetch('/api/v1/work-orders/measurements', {headers});
     const measuresJ = await measuresRes.json().catch(() => ({}));
@@ -2046,10 +3061,12 @@ async function load() {
   }
   const inbox = await fetch('/api/v1/decisions/inbox', {headers});
   const ij = await inbox.json();
-  fill('proposal-list', ij.items||[], item => item.kind + ' — ' + item.title);
+  if (deskFeatures) deskFeatures.renderDecisionsInbox(ij.items||[]);
+  else fill('proposal-list', ij.items||[], item => item.kind + ' — ' + item.title);
   const projects = await fetch('/api/v1/projects', {headers});
   const pj = await projects.json();
-  fill('project-list', pj.projects||[], p => p.id + ' — ' + (p.brief || p.status || ''));
+  if (deskFeatures) deskFeatures.renderProjects(pj.projects||[]);
+  else fill('project-list', pj.projects||[], p => p.id + ' — ' + (p.brief || p.status || ''));
   const localReposEl = document.getElementById('local-repo-list');
   localReposEl.innerHTML = '';
   try {
@@ -2077,13 +3094,17 @@ async function load() {
           btn.type = 'button';
           btn.className = 'chip';
           btn.textContent = 'Enroll';
+          btn.setAttribute('data-local-enroll', '1');
+          btn.disabled = !dispatchEnrollEnabled;
           btn.style.marginLeft = '0.5rem';
           btn.addEventListener('click', async () => {
+            if (!dispatchEnrollEnabled) { alert('project.enroll required.'); return; }
             const res = await fetch('/api/v1/projects', {
               method: 'POST',
               headers: Object.assign({'Content-Type': 'application/json', 'Idempotency-Key': 'local-enroll-' + c.id}, headers),
               body: JSON.stringify({payload: {id: c.id, brief: c.remote_url || ('Local repo ' + c.path)}}),
             });
+            if (res.status === 403) setDispatchEnrollEnabled(false);
             if (!res.ok) { alert(await res.text()); return; }
             load();
           });
@@ -2120,6 +3141,7 @@ async function load() {
   const scorecardj = await scorecard.json();
   document.getElementById('scorecard-metrics').textContent =
     JSON.stringify(scorecardj.metrics || {}, null, 2);
+  if (deskFeatures) deskFeatures.renderScorecardKpis(scorecardj.metrics || {});
   const objectives = await fetch('/api/v1/objectives', {headers});
   const objectivesj = await objectives.json();
   renderObjectives(objectivesj.items || []);
@@ -2128,7 +3150,9 @@ async function load() {
   renderHeadInbox(hij.items || []);
   const people = await fetch('/api/v1/hr/development', {headers});
   const peoplej = await people.json();
-  fill('people-list', peoplej.employees || peoplej.assignments || [], p => (p.display_name || p.employee_id || p.id) + ' — ' + (p.position_id || p.status || ''));
+  const peopleList = peoplej.employees || peoplej.assignments || [];
+  if (deskFeatures) deskFeatures.renderPeopleCards(peopleList);
+  else fill('people-list', peopleList, p => (p.display_name || p.employee_id || p.id) + ' — ' + (p.position_id || p.status || ''));
   const promotions = await fetch('/api/v1/promotions?status=pending', {headers});
   const promotionsj = await promotions.json();
   renderPromotions(promotionsj.items || []);
@@ -2149,8 +3173,45 @@ async function load() {
   document.getElementById('metric-projects').textContent = pad((pj.projects||[]).length);
   document.getElementById('metric-decisions').textContent = pad((ij.items||[]).length);
   document.getElementById('metric-departments').textContent = pad((oj.departments||[]).length);
-  await applyFinancePauseFromSession();
-  await loadFinance();
+  await Promise.all([
+    loadFinance(),
+    deskFeatures ? deskFeatures.refreshExtraPanels() : Promise.resolve(),
+  ]);
+  if (window.FSSettingsUI) {
+    if (!settingsUi) {
+      settingsUi = window.FSSettingsUI.create({
+        getHeaders: () => headers,
+        onReloadAll: () => load(),
+        onPauseRevoked: () => setFinanceMutateEnabled(false),
+        onModelRevoked: () => {
+          modelAssignEnabled = false;
+          if (settingsUi) settingsUi.setScopes({pause: deskPauseEnabled, modelAssign: false, enroll: dispatchEnrollEnabled});
+        },
+      });
+    }
+    settingsUi.setScopes({pause: deskPauseEnabled, modelAssign: modelAssignEnabled, enroll: dispatchEnrollEnabled});
+    await settingsUi.refresh();
+  }
+  let spriteSetsCatalog = [];
+  try {
+    const ssRes = await fetch('/api/v1/sprite-sets', {headers});
+    if (ssRes.ok) {
+      const ssj = await ssRes.json();
+      spriteSetsCatalog = ssj.sprite_sets || [];
+    }
+  } catch (e) { spriteSetsCatalog = []; }
+  if (recruitingUi) {
+    recruitingUi.setCanWrite(orgWriteEnabled);
+    recruitingUi.setSpriteSets(spriteSetsCatalog);
+    await recruitingUi.refresh();
+  }
+  if (window.FSWorldEngine && worldEngine) {
+    worldEngine.setOrgWriteEnabled(orgWriteEnabled);
+    worldEngine.setSpriteSets(spriteSetsCatalog);
+    if (data) worldEngine.setData(data);
+    await loadActivity();
+    return;
+  }
   const svg = document.getElementById('floor');
   svg.innerHTML = '';
   const iso = document.getElementById('iso');
@@ -2324,7 +3385,21 @@ async function loadDeskVersion() {
   }
 }
 loadDeskVersion();
-load().catch(err => { document.getElementById('status-json').textContent = String(err); });
+async function bootDeskAuth() {
+  try {
+    const res = await fetch('/api/v1/auth/mode', {headers, credentials: 'same-origin'});
+    if (res.ok) {
+      const mode = await res.json();
+      applyAuthModeUi(mode);
+      if (mode.fstech_auth_enabled && !mode.authenticated && !window.__FSTECH_CORP_DEMO__) {
+        return;
+      }
+    }
+  } catch (e) {}
+  loadRemoteAccess();
+  await load();
+}
+bootDeskAuth().catch(err => { document.getElementById('status-json').textContent = String(err); });
 setInterval(loadActivity, 10000);
 async function loadDiagnostics() {
   const host = document.getElementById('diag-blocks');
@@ -2378,6 +3453,7 @@ WELCOME_HTML = """<!DOCTYPE html>
 <title>FS-Corporation</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <meta name="theme-color" content="#070b14"/>
+<link rel="icon" type="image/svg+xml" href="/favicon.ico"/>
 <link rel="stylesheet" href="/static/cosmic-glass-tokens.css"/>
 <link rel="stylesheet" href="/static/brand-fonts.css"/>
 <link rel="preload" href="/static/fonts/syne-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin/>
@@ -2432,13 +3508,28 @@ class Command(BaseModel):
     payload: dict = Field(default_factory=dict)
 
 
+class FsTechLoginBody(BaseModel):
+    identifier: str = ""
+    password: str = ""
+
+
 def _json(data, code=200):
     return JSONResponse(status_code=code, content=data)
 
 
-def create_app(company: Company, *, rate_limit=None) -> FastAPI:
+_current_fstech_ident: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "_current_fstech_ident", default=None
+)
+_current_fstech_denied: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "_current_fstech_denied", default=None
+)
+
+
+def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClient | None = None) -> FastAPI:
     app = FastAPI(title="FS-Corporation", version=__version__)
     app.state.company = company
+    fstech_client = fstech_auth if fstech_auth is not None else FsTechAuthClient()
+    app.state.fstech_auth = fstech_client
     if ASSETS_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(ASSETS_DIR)), name="static")
     if rate_limit is None:
@@ -2471,13 +3562,35 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
         )
     desk = ConsultantDesk(company)
 
+    def _resolve_fstech_for_request(request: Request):
+        """Resolve an fs-tech.io session from cookie or Bearer header when enabled."""
+        if not fstech_client.enabled:
+            return None, None
+        raw_auth = request.headers.get("authorization") or ""
+        bearer = raw_auth.split(" ", 1)[1].strip() if raw_auth.lower().startswith("bearer ") else ""
+        if bearer and company.identity_for_token(bearer):
+            # Local owner/paired token takes precedence with zero external call
+            return None, None
+        cookie_tok = (request.cookies.get(FSTECH_COOKIE_NAME) or "").strip()
+        candidate = (bearer if bearer and bearer != "fstech-sso-session" else "") or cookie_tok
+        if not candidate:
+            return None, None
+        return fstech_client.verify_session(candidate, ceo_actor=company.ceo)
+
     def principal(authorization: str | None = Header(default=None)):
-        if not authorization or not authorization.lower().startswith("bearer "):
-            raise HTTPException(status_code=401, detail="unauthenticated")
-        ident = company.identity_for_token(authorization.split(" ", 1)[1].strip())
-        if not ident:
-            raise HTTPException(status_code=401, detail="unauthenticated")
-        return ident
+        if authorization and authorization.lower().startswith("bearer "):
+            raw_tok = authorization.split(" ", 1)[1].strip()
+            if raw_tok:
+                ident = company.identity_for_token(raw_tok)
+                if ident:
+                    return ident
+        fstech_ident = _current_fstech_ident.get()
+        if fstech_ident:
+            return fstech_ident
+        denied_reason = _current_fstech_denied.get()
+        if denied_reason:
+            raise HTTPException(status_code=403, detail=denied_reason)
+        raise HTTPException(status_code=401, detail="unauthenticated")
 
     def scoped(ident, scope):
         try:
@@ -2562,18 +3675,30 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
     def welcome():
         return WELCOME_HTML
 
+    @app.get("/favicon.ico")
+    def favicon():
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+            '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#34d399"/>'
+            '</linearGradient></defs>'
+            '<rect width="64" height="64" rx="14" fill="#0b1120"/>'
+            '<rect x="6" y="6" width="52" height="52" rx="10" fill="none" stroke="url(#g)" stroke-width="3"/>'
+            '<polygon points="32,14 48,24 48,40 32,50 16,40 16,24" fill="url(#g)" opacity="0.9"/>'
+            '<circle cx="32" cy="32" r="5" fill="#0b1120"/>'
+            '</svg>'
+        )
+        return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
     @app.get("/api/v1/health")
     def health():
         return {"ok": True, "version": app.version, "db": company.db_path}
 
-    @app.get("/api/v1/session")
-    def session(authorization: str | None = Header(default=None)):
-        """Scopes for the presented token, so a client never has to guess them.
+    def _is_secure_request(request: Request) -> bool:
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+        return "https" in proto
 
-        Deliberately requires authentication only: a read-only device must be
-        able to learn that it is read-only.
-        """
-        ident = principal(authorization)
+    def _format_session_dict(ident: dict) -> dict:
         raw = ident.get("scopes")
         if raw is None:
             scopes = []
@@ -2582,15 +3707,101 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
         else:
             scopes = list(raw)
         principal_id = ident["principal_id"]
-        access_level = None
-        if principal_id.startswith("companion-"):
+        access_level = ident.get("access_level")
+        if access_level is None and principal_id.startswith("companion-"):
             access_level = principal_id[len("companion-"):].rsplit("-", 1)[0]
         return {
             "principal_id": principal_id,
             "kind": ident["kind"],
             "access_level": access_level,
             "scopes": scopes,
+            "auth_provider": ident.get("auth_provider") or "local",
+            "fstech_user": ident.get("fstech_user"),
         }
+
+    @app.get("/api/v1/auth/mode")
+    def auth_mode(request: Request, authorization: str | None = Header(default=None)):
+        ident = None
+        if authorization and authorization.lower().startswith("bearer "):
+            raw_tok = authorization.split(" ", 1)[1].strip()
+            if raw_tok:
+                ident = company.identity_for_token(raw_tok)
+        if ident is None:
+            ident = _current_fstech_ident.get()
+        if ident is not None:
+            sess = _format_session_dict(ident)
+            return {
+                "fstech_auth_enabled": fstech_client.enabled,
+                "fstech_public_url": fstech_client.public_url,
+                "authenticated": True,
+                "auth_provider": sess["auth_provider"],
+                "principal_id": sess["principal_id"],
+                "access_level": sess["access_level"],
+                "scopes": sess["scopes"],
+                "user": sess["fstech_user"],
+            }
+        return {
+            "fstech_auth_enabled": fstech_client.enabled,
+            "fstech_public_url": fstech_client.public_url,
+            "authenticated": False,
+            "auth_provider": None,
+            "denied_reason": _current_fstech_denied.get(),
+        }
+
+    @app.post("/api/v1/auth/fstech-login")
+    def fstech_login(request: Request, body: FsTechLoginBody):
+        try:
+            session_token, ident = fstech_client.login(
+                body.identifier, body.password, ceo_actor=company.ceo
+            )
+        except FsTechAuthUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except FsTechCredentialsError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        except FsTechAccessDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        sess = _format_session_dict(ident)
+        resp = JSONResponse(
+            status_code=200,
+            content={
+                "ok": True,
+                "auth_provider": "fs-tech.io",
+                "principal_id": sess["principal_id"],
+                "access_level": sess["access_level"],
+                "scopes": sess["scopes"],
+                "user": sess["fstech_user"],
+            },
+        )
+        resp.set_cookie(
+            key=FSTECH_COOKIE_NAME,
+            value=session_token,
+            max_age=30 * 86400,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=_is_secure_request(request),
+        )
+        return resp
+
+    @app.post("/api/v1/auth/fstech-logout")
+    def fstech_logout(request: Request):
+        cookie_tok = (request.cookies.get(FSTECH_COOKIE_NAME) or "").strip()
+        if cookie_tok:
+            fstech_client.invalidate(cookie_tok)
+        resp = JSONResponse(status_code=200, content={"ok": True})
+        resp.delete_cookie(key=FSTECH_COOKIE_NAME, path="/")
+        return resp
+
+    @app.get("/api/v1/session")
+    def session(authorization: str | None = Header(default=None)):
+        """Scopes for the presented token or fs-tech.io session, so a client never has to guess them.
+
+        Deliberately requires authentication only: a read-only device must be
+        able to learn that it is read-only.
+        """
+        ident = principal(authorization)
+        return _format_session_dict(ident)
 
     @app.get("/api/v1/company")
     def get_company(authorization: str | None = Header(default=None)):
@@ -2678,7 +3889,232 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
     def model_profiles(authorization: str | None = Header(default=None)):
         ident = principal(authorization)
         scoped(ident, "company.read")
-        return {"profiles": company.list_model_profiles()}
+        from company.model_provider import ALL_PROVIDERS, PROVIDER_PRESETS, THINKING_LEVELS
+        return {
+            "profiles": company.list_model_profiles(),
+            "active_keys": company.active_api_keys(),
+            "presets": PROVIDER_PRESETS,
+            "providers": sorted(ALL_PROVIDERS),
+            "thinking_levels": list(THINKING_LEVELS),
+            "capabilities_catalog": [
+                "text", "code_review", "code_generation", "reasoning",
+                "tool_use", "vision", "planning", "image_generation",
+            ],
+            "data_classifications": ["public", "internal", "restricted"],
+        }
+
+    @app.post("/api/v1/model-profiles")
+    def upsert_model_profile_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "model.assign")
+        payload = envelope(ident, body)
+        profile_id = payload.get("id") or payload.get("profile_id")
+        return run(
+            ident,
+            idempotency_key,
+            payload,
+            lambda: ({"profile": company.upsert_model_profile(ident["principal_id"], profile_id, payload)}, 200),
+        )
+
+    @app.put("/api/v1/model-profiles/{profile_id}")
+    def put_model_profile_route(
+            profile_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "model.assign")
+        payload = envelope(ident, body)
+        return run(
+            ident,
+            idempotency_key,
+            {"profile_id": profile_id, **payload},
+            lambda: ({"profile": company.upsert_model_profile(ident["principal_id"], profile_id, payload)}, 200),
+        )
+
+    @app.post("/api/v1/model-profiles/{profile_id}/toggle")
+    def toggle_model_profile_route(
+            profile_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "model.assign")
+        payload = envelope(ident, body)
+        if "enabled" not in payload or not isinstance(payload["enabled"], bool):
+            raise HTTPException(status_code=422, detail="enabled boolean required")
+        return run(
+            ident,
+            idempotency_key,
+            {"profile_id": profile_id, "enabled": payload["enabled"]},
+            lambda: ({"profile": company.set_model_profile_enabled(ident["principal_id"], profile_id, payload["enabled"])}, 200),
+        )
+
+    @app.post("/api/v1/model-profiles/{profile_id}/thinking")
+    def set_model_profile_thinking_route(
+            profile_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "model.assign")
+        payload = envelope(ident, body)
+        if "thinking_level" not in payload:
+            raise HTTPException(status_code=422, detail="thinking_level required")
+        return run(
+            ident,
+            idempotency_key,
+            {"profile_id": profile_id, "thinking_level": payload["thinking_level"]},
+            lambda: ({"profile": company.set_model_profile_thinking(ident["principal_id"], profile_id, payload["thinking_level"])}, 200),
+        )
+
+    @app.post("/api/v1/model-profiles/{profile_id}/spend-limit")
+    def set_model_profile_spend_limit_route(
+            profile_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "model.assign")
+        payload = envelope(ident, body)
+        return run(
+            ident,
+            idempotency_key,
+            {"profile_id": profile_id, **payload},
+            lambda: ({
+                "profile": company.set_model_profile_spend_limit(
+                    ident["principal_id"],
+                    profile_id,
+                    spend_limit_cents=payload.get("spend_limit_cents"),
+                    spend_limit_usd=payload.get("spend_limit_usd"),
+                )
+            }, 200),
+        )
+
+    @app.get("/api/v1/model-usage")
+    def model_usage_route(
+            limit: int = Query(default=25, ge=1, le=200),
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        return company.token_usage_summary(limit=limit)
+
+    @app.delete("/api/v1/model-profiles/{profile_id}")
+    def delete_model_profile_route(
+            profile_id: str,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "model.assign")
+        return run(
+            ident,
+            idempotency_key,
+            {"delete_profile_id": profile_id},
+            lambda: (company.delete_model_profile(ident["principal_id"], profile_id), 200),
+        )
+
+    @app.post("/api/v1/model-profiles/{profile_id}/probe")
+    def probe_model_profile_route(
+            profile_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        payload = envelope(ident, body)
+        try:
+            return company.probe_model_profile(profile_id, live=bool(payload.get("live", False)))
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/model-profiles/seed-defaults")
+    def seed_model_profiles_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "model.assign")
+        payload = envelope(ident, body)
+        return run(
+            ident,
+            idempotency_key,
+            {"seed_defaults": True, **payload},
+            lambda: (company.seed_default_models(ident["principal_id"]), 200),
+        )
+
+    @app.get("/api/v1/model-assignments")
+    def list_model_assignments_route(authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        return company.list_model_assignments()
+
+    @app.delete("/api/v1/model-assignments/{scope_kind}/{scope_id}")
+    def clear_model_assignment_route(
+            scope_kind: str,
+            scope_id: str,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "model.assign")
+        return run(
+            ident,
+            idempotency_key,
+            {"clear": True, "scope_kind": scope_kind, "scope_id": scope_id},
+            lambda: (company.unassign_model(ident["principal_id"], scope_kind, scope_id), 200),
+        )
+
+    @app.get("/api/v1/model-routing/resolve")
+    def resolve_model_routing_route(
+            department_id: str | None = None,
+            position_id: str | None = None,
+            employee_id: str | None = None,
+            task_id: str | None = None,
+            capability: str = "text",
+            classification: str = "public",
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        try:
+            return company.resolve_role_model(
+                department_id=department_id,
+                position_id=position_id,
+                employee_id=employee_id,
+                task_id=task_id,
+                capability=capability,
+                classification=classification,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/model-routing/auto-assign")
+    def auto_assign_model_routing_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "model.assign")
+        payload = envelope(ident, body)
+        unknown = payload.keys() - {"overwrite_existing"}
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"Unknown fields: {sorted(unknown)}")
+        return run(
+            ident,
+            idempotency_key,
+            payload | {"auto_assign": True},
+            lambda: (
+                company.auto_assign_from_active_keys(
+                    ident["principal_id"],
+                    overwrite_existing=bool(payload.get("overwrite_existing", False)),
+                ),
+                200,
+            ),
+        )
 
     @app.get("/api/v1/benchmarks")
     def benchmarks(role: str | None = None, authorization: str | None = Header(default=None)):
@@ -2740,6 +4176,63 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
         scoped(ident, "company.resume")
         payload = envelope(ident, body)
         return run(ident, idempotency_key, payload, lambda: (company.pause(ident["principal_id"], False) or {"paused": False}, 200))
+
+    @app.get("/api/v1/company/api-connection")
+    def company_api_connection(authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        from company.auto_bootstrap import api_connection_status
+        return api_connection_status(company)
+
+    @app.post("/api/v1/company/auto-generate-workforce")
+    def auto_generate_workforce_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.auto_bootstrap import generate_full_workforce
+        return run(
+            ident,
+            idempotency_key,
+            payload,
+            lambda: (
+                generate_full_workforce(
+                    company,
+                    ident["principal_id"],
+                    include_dormant=bool(payload.get("include_dormant", True)),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/company/auto-generate-workflow")
+    def auto_generate_workflow_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.auto_bootstrap import generate_full_workflow
+        return run(
+            ident,
+            idempotency_key,
+            payload,
+            lambda: (
+                generate_full_workflow(
+                    company,
+                    ident["principal_id"],
+                    goal=str(payload.get("goal") or ""),
+                    project_id=str(payload.get("project_id") or ""),
+                    domain=str(payload.get("domain") or "software"),
+                    platform=str(payload.get("platform") or "esp32"),
+                    use_live_model=bool(payload.get("use_live_model", True)),
+                ),
+                200,
+            ),
+        )
 
     @app.post("/api/v1/ops/idempotency/prune")
     def idempotency_prune(
@@ -3095,6 +4588,12 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
         scoped(ident, "policy.approve")
         payload = envelope(ident, body)
         return run(ident, idempotency_key, payload, lambda: ({"version": company.rollback_policy(ident["principal_id"], payload["target_version"], payload.get("reason", "rollback"))}, 200))
+
+    @app.get("/api/v1/governance")
+    def governance_route(authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        return company.governance_summary()
 
     @app.get("/api/v1/dashboard")
     def dashboard(authorization: str | None = Header(default=None)):
@@ -3533,6 +5032,12 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
         payload = envelope(ident, body)
         return run(ident, idempotency_key, payload, lambda: ({"id": company.assign_model(ident["principal_id"], payload["scope_kind"], payload["scope_id"], payload["profile_id"])}, 200))
 
+    @app.get("/api/v1/signals")
+    def list_signals_route(limit: int = 50, authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        return {"signals": company.list_signals(limit=limit)}
+
     @app.post("/api/v1/signals")
     def signals(body: Command, authorization: str | None = Header(default=None), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
         ident = principal(authorization)
@@ -3608,6 +5113,14 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
         return run(ident, idempotency_key, payload | {"id": assignment_id}, lambda: ({"signal_id": company.study_skill(
             ident["principal_id"], assignment_id, payload["source"], payload["title"],
             payload["published_at"], payload["observed_at"], payload.get("summary", ""))}, 200))
+
+    @app.post("/api/v1/learning/{assignment_id}/study-url")
+    def study_url(assignment_id: str, body: Command, authorization: str | None = Header(default=None), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "intelligence.ingest")
+        payload = envelope(ident, body)
+        return run(ident, idempotency_key, payload | {"id": assignment_id}, lambda: (
+            company.study_skill_from_url(ident["principal_id"], assignment_id, payload.get("url", "")), 200))
 
     @app.post("/api/v1/learning/{assignment_id}/certify")
     def certify(assignment_id: str, body: Command, authorization: str | None = Header(default=None), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
@@ -3800,6 +5313,18 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
                 issued_at=payload["issued_at"],
                 note=payload.get("note") or ""), 200))
 
+    @app.post("/api/v1/finance/provider-invoices/import-csv")
+    def finance_import_provider_invoices_csv(body: Command,
+                                             authorization: str | None = Header(default=None),
+                                             idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        payload = envelope(ident, body)
+        return run(ident, idempotency_key, payload, lambda: (
+            company.import_provider_invoices_csv(
+                ident["principal_id"],
+                payload.get("csv_text", "")), 200))
+
     @app.post("/api/v1/finance/provider-invoices/{invoice_id}/allocations")
     def finance_allocate_provider_invoice(invoice_id: str, body: Command,
                                           authorization: str | None = Header(default=None),
@@ -3852,11 +5377,12 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
         return company.ingest_github_webhook(event, delivery_id, payload)
 
     @app.get("/api/v1/model/status")
-    def model_status(authorization: str | None = Header(default=None)):
+    def model_status(probe: bool = False, authorization: str | None = Header(default=None)):
         ident = principal(authorization)
         scoped(ident, "company.read")
+        company._sync_local_secrets()
         from company.model_provider import status_summary
-        return status_summary()
+        return status_summary(probe=bool(probe))
 
     @app.get("/api/v1/feeds")
     def list_feeds(authorization: str | None = Header(default=None)):
@@ -4122,6 +5648,12 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
         scoped(ident, "company.read")
         return company.list_floorplans()
 
+    @app.get("/api/v1/sprite-sets")
+    def sprite_sets(authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        return company.list_sprite_sets()
+
     @app.get("/api/v1/workers/{employee_id}/card")
     def worker_card(
             employee_id: str,
@@ -4162,6 +5694,153 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
             lambda: (
                 company.update_worker_profile(
                     ident["principal_id"], employee_id, **payload), 200))
+
+    @app.get("/api/v1/recruiting/openings")
+    def recruiting_openings_route(authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "organization.read")
+        from company.auto_bootstrap import api_connection_status
+        from company.recruiting import list_openings, select_best_active_model
+        openings = list_openings(company)
+        conn = api_connection_status(company)
+        best_model = None
+        if conn.get("connected"):
+            try:
+                best_prof, _ = select_best_active_model(company)
+                best_model = {
+                    "profile_id": best_prof["id"],
+                    "provider": (best_prof.get("body") or {}).get("provider"),
+                    "model": (best_prof.get("body") or {}).get("model"),
+                }
+            except PermissionError:
+                best_model = None
+        return {**openings, "api_connection": conn, "best_model": best_model}
+
+    @app.get("/api/v1/recruiting/candidates")
+    def recruiting_candidates_route(
+            status: str | None = Query(default=None),
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "organization.read")
+        from company.recruiting import list_candidates
+        return list_candidates(company, status=status)
+
+    @app.post("/api/v1/recruiting/generate-candidates")
+    def recruiting_generate_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.recruiting import generate_candidates
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "recruiting.generate", **payload},
+            lambda: (
+                generate_candidates(
+                    company,
+                    ident["principal_id"],
+                    count=int(payload.get("count") or 3),
+                    department_id=payload.get("department_id") or None,
+                    position_id=payload.get("position_id") or None,
+                    focus_notes=str(payload.get("focus_notes") or ""),
+                    profile_id=payload.get("profile_id") or None,
+                ),
+                200,
+            ),
+        )
+
+    @app.patch("/api/v1/recruiting/candidates/{candidate_id}")
+    def recruiting_update_candidate_route(
+            candidate_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.recruiting import update_candidate
+        return run(
+            ident,
+            idempotency_key,
+            {"candidate_id": candidate_id, **payload},
+            lambda: ({"candidate": update_candidate(company, ident["principal_id"], candidate_id, payload)}, 200),
+        )
+
+    @app.post("/api/v1/recruiting/candidates/{candidate_id}/hire")
+    def recruiting_hire_candidate_route(
+            candidate_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.recruiting import hire_candidate
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "recruiting.hire", "candidate_id": candidate_id, **payload},
+            lambda: (hire_candidate(company, ident["principal_id"], candidate_id, overrides=payload or None), 200),
+        )
+
+    @app.post("/api/v1/recruiting/candidates/{candidate_id}/dismiss")
+    def recruiting_dismiss_candidate_route(
+            candidate_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.recruiting import dismiss_candidate
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "recruiting.dismiss", "candidate_id": candidate_id, **payload},
+            lambda: ({"candidate": dismiss_candidate(company, ident["principal_id"], candidate_id)}, 200),
+        )
+
+    @app.get("/api/v1/employees/{employee_id}/interactions")
+    def employee_interactions_list_route(
+            employee_id: str,
+            limit: int = Query(default=20, ge=1, le=100),
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "organization.read")
+        from company.recruiting import list_employee_interactions
+        try:
+            return list_employee_interactions(company, employee_id, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/employees/{employee_id}/interact")
+    def employee_interact_route(
+            employee_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.recruiting import interact_with_employee
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "employee.interact", "employee_id": employee_id, **payload},
+            lambda: (
+                interact_with_employee(
+                    company,
+                    ident["principal_id"],
+                    employee_id,
+                    str(payload.get("message") or ""),
+                    profile_id=payload.get("profile_id") or None,
+                ),
+                200,
+            ),
+        )
 
     @app.get("/api/v1/floorplans/{floorplan_id}")
     def floorplan_detail(
@@ -4319,6 +5998,20 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
         scoped(ident, "consultant.read")
         return {"reviews": company.list_consultant_reviews()}
 
+    @app.post("/api/v1/consultant/reviews/run")
+    def consultant_reviews_run(body: Command,
+                               authorization: str | None = Header(default=None),
+                               idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped_any(ident, "consultant.propose", "consultant.decide")
+        payload = envelope(ident, body)
+        return run(ident, idempotency_key, payload, lambda: (
+            company.run_consultant_review(
+                ident["principal_id"],
+                trigger_kind=payload.get("trigger_kind") or "manual",
+                cooldown_hours=payload.get("cooldown_hours", 24),
+            ), 200))
+
     @app.get("/api/v1/work-orders/measurements")
     def work_order_measurements_list(authorization: str | None = Header(default=None)):
         ident = principal(authorization)
@@ -4362,32 +6055,62 @@ def create_app(company: Company, *, rate_limit=None) -> FastAPI:
     @app.middleware("http")
     async def enforce_rate_limit(request: Request, call_next):
         path = request.url.path
-        if path in EXEMPT_PATHS:
-            return await call_next(request)
+        fstech_ident, fstech_denied = (None, None)
+        if path.startswith("/api/"):
+            fstech_ident, fstech_denied = _resolve_fstech_for_request(request)
 
-        def too_many(retry_after: int):
-            return JSONResponse(
-                status_code=429,
-                content={"detail": "rate limit exceeded"},
-                headers={"Retry-After": str(retry_after)},
-            )
+        tok_ident = _current_fstech_ident.set(fstech_ident)
+        tok_denied = _current_fstech_denied.set(fstech_denied)
+        try:
+            # Defense-in-depth: strictly reject all mutations for fs-tech.io read-only sessions
+            if (
+                fstech_ident
+                and fstech_ident.get("kind") == "fstech_readonly"
+                and request.method.upper() not in ("GET", "HEAD", "OPTIONS")
+                and path != "/api/v1/auth/fstech-logout"
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": "Read-only FS-Tech.io access — ask an fs-tech.io administrator for Admin access to modify state."
+                    },
+                )
 
-        if path in UNAUTH_LIMITED_PATHS:
-            client_ip = request.client.host if request.client else "unknown"
-            allowed, retry_after = limiter.check_unauthenticated(client_ip)
-            if not allowed:
-                return too_many(retry_after)
-            return await call_next(request)
+            if path in EXEMPT_PATHS:
+                return await call_next(request)
 
-        authorization = request.headers.get("authorization") or ""
-        if authorization.lower().startswith("bearer "):
-            token = authorization.split(" ", 1)[1].strip()
-            ident = company.identity_for_token(token)
-            if ident:
-                allowed, retry_after = limiter.check_authenticated(ident["principal_id"])
+            def too_many(retry_after: int):
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "rate limit exceeded"},
+                    headers={"Retry-After": str(retry_after)},
+                )
+
+            if path in UNAUTH_LIMITED_PATHS:
+                client_ip = request.client.host if request.client else "unknown"
+                allowed, retry_after = limiter.check_unauthenticated(client_ip)
                 if not allowed:
                     return too_many(retry_after)
-        return await call_next(request)
+                return await call_next(request)
+
+            authorization = request.headers.get("authorization") or ""
+            rate_principal = None
+            if authorization.lower().startswith("bearer "):
+                token = authorization.split(" ", 1)[1].strip()
+                ident = company.identity_for_token(token)
+                if ident:
+                    rate_principal = ident["principal_id"]
+            if rate_principal is None and fstech_ident:
+                fuser = fstech_ident.get("fstech_user") or {}
+                rate_principal = f"fstech:{fuser.get('username') or fstech_ident['principal_id']}"
+            if rate_principal:
+                allowed, retry_after = limiter.check_authenticated(rate_principal)
+                if not allowed:
+                    return too_many(retry_after)
+            return await call_next(request)
+        finally:
+            _current_fstech_ident.reset(tok_ident)
+            _current_fstech_denied.reset(tok_denied)
 
     return app
 
@@ -4442,6 +6165,9 @@ def main():
             "Refusing to bind a non-loopback address without --allow-remote. "
             "Use Tailscale and bind to your tailnet IP, or keep 127.0.0.1 for local-only access.")
     data_dir, db_path, token_path = resolve_paths(args)
+    os.environ.setdefault("FS_CORP_DATA_DIR", str(data_dir))
+    from company.local_secrets import load_local_secrets_into_env
+    load_local_secrets_into_env(data_dir)
     bind_mode = "loopback" if args.host in loopback else "remote (--allow-remote)"
     companion_dist = data_dir / "companion" / "dist"
     import sys
@@ -4453,7 +6179,7 @@ def main():
               file=sys.stderr)
     company = Company(str(db_path))
     bootstrap_owner(company, token_path)
-    company.seed_industry_packs()
+    company.bootstrap_starter_workspace("human-ceo")
     import uvicorn
     uvicorn.run(create_app(company), host=args.host, port=args.port, log_level="info")
 

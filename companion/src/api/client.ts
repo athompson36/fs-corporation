@@ -32,8 +32,74 @@ export function saveSettings(s: Settings) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
 }
 
+export const FSTECH_COOKIE_SENTINEL = "__fstech_cookie__";
+
+export type AuthModeInfo = {
+  fstech_auth_enabled: boolean;
+  fstech_public_url?: string;
+  authenticated: boolean;
+  auth_provider?: string | null;
+  principal_id?: string | null;
+  access_level?: string | null;
+  scopes?: string[];
+  user?: {
+    id?: string;
+    username?: string;
+    display_name?: string;
+    role?: string;
+    effective_role?: string;
+    label?: string;
+  } | null;
+  denied_reason?: string | null;
+};
+
+export async function fetchAuthMode(baseUrl: string): Promise<AuthModeInfo | null> {
+  try {
+    const base = (baseUrl || "").replace(/\/$/, "");
+    const r = await fetch(`${base}/api/v1/auth/mode`, { credentials: "same-origin" });
+    if (!r.ok) return null;
+    return (await r.json()) as AuthModeInfo;
+  } catch {
+    return null;
+  }
+}
+
+export async function fsTechLogin(
+  baseUrl: string,
+  identifier: string,
+  password: string,
+): Promise<{ ok: boolean; access_level?: string; scopes?: string[]; user?: AuthModeInfo["user"] }> {
+  const base = (baseUrl || "").replace(/\/$/, "");
+  const r = await fetch(`${base}/api/v1/auth/fstech-login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({ identifier, password }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw new Error(data?.detail || data?.error || `Sign-in failed (${r.status})`);
+  }
+  return data;
+}
+
+export async function fsTechLogout(baseUrl: string): Promise<void> {
+  const base = (baseUrl || "").replace(/\/$/, "");
+  try {
+    await fetch(`${base}/api/v1/auth/fstech-logout`, {
+      method: "POST",
+      credentials: "same-origin",
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
 function headers(token: string, idempotency?: string): HeadersInit {
-  const h: Record<string, string> = { Authorization: `Bearer ${token}` };
+  const h: Record<string, string> = {};
+  if (token && token !== FSTECH_COOKIE_SENTINEL) {
+    h.Authorization = `Bearer ${token}`;
+  }
   if (idempotency) h["Idempotency-Key"] = idempotency;
   return h;
 }
@@ -48,7 +114,10 @@ export class ApiClient {
   }
 
   async get<T>(path: string): Promise<T> {
-    const r = await fetch(this.url(path), { headers: headers(this.settings.token) });
+    const r = await fetch(this.url(path), {
+      headers: headers(this.settings.token),
+      credentials: "same-origin",
+    });
     if (!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
     return r.json();
   }
@@ -57,6 +126,7 @@ export class ApiClient {
     const r = await fetch(this.url(path), {
       method: "POST",
       headers: { ...headers(this.settings.token, idempotency), "Content-Type": "application/json" },
+      credentials: "same-origin",
       body: JSON.stringify({ payload }),
     });
     if (!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
@@ -67,6 +137,7 @@ export class ApiClient {
     const r = await fetch(this.url(path), {
       method: "PATCH",
       headers: { ...headers(this.settings.token, idempotency), "Content-Type": "application/json" },
+      credentials: "same-origin",
       body: JSON.stringify({ payload }),
     });
     if (!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
@@ -77,6 +148,7 @@ export class ApiClient {
     const r = await fetch(this.url(path), {
       method: "DELETE",
       headers: headers(this.settings.token, idempotency),
+      credentials: "same-origin",
     });
     if (!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
     const text = await r.text();
@@ -174,7 +246,120 @@ export class ApiClient {
   }
 
   modelProfiles() {
-    return this.get<{ profiles: Record<string, unknown>[] }>("/api/v1/model-profiles");
+    return this.get<ModelProfilesResponse>("/api/v1/model-profiles");
+  }
+
+  upsertModelProfile(payload: Record<string, unknown>) {
+    const pid = String(payload.id || payload.profile_id || "profile");
+    return this.post<{ result: { profile: ModelProfileItem } }>(
+      "/api/v1/model-profiles",
+      payload,
+      `model-profile-save-${pid}-${Date.now()}`,
+    );
+  }
+
+  toggleModelProfile(profileId: string, enabled: boolean) {
+    return this.post<{ result: { profile: ModelProfileItem } }>(
+      `/api/v1/model-profiles/${encodeURIComponent(profileId)}/toggle`,
+      { enabled },
+      `model-profile-toggle-${profileId}-${Date.now()}`,
+    );
+  }
+
+  setModelThinking(profileId: string, thinkingLevel: string) {
+    return this.post<{ result: { profile: ModelProfileItem } }>(
+      `/api/v1/model-profiles/${encodeURIComponent(profileId)}/thinking`,
+      { thinking_level: thinkingLevel },
+      `model-profile-thinking-${profileId}-${Date.now()}`,
+    );
+  }
+
+  setModelSpendLimit(profileId: string, spendLimitUsd: string | number | null) {
+    return this.post<{ result: { profile: ModelProfileItem } }>(
+      `/api/v1/model-profiles/${encodeURIComponent(profileId)}/spend-limit`,
+      { spend_limit_usd: spendLimitUsd },
+      `model-profile-spend-limit-${profileId}-${Date.now()}`,
+    );
+  }
+
+  modelUsage(limit = 25) {
+    return this.get<ModelUsageSummary>(`/api/v1/model-usage?limit=${limit}`);
+  }
+
+  deleteModelProfile(profileId: string) {
+    return this.delete<{ result: { deleted: string } }>(
+      `/api/v1/model-profiles/${encodeURIComponent(profileId)}`,
+      `model-profile-del-${profileId}-${Date.now()}`,
+    );
+  }
+
+  probeModelProfile(profileId: string, live = true) {
+    return this.post<ModelProbeResult>(
+      `/api/v1/model-profiles/${encodeURIComponent(profileId)}/probe`,
+      { live },
+    );
+  }
+
+  seedModelProfiles() {
+    return this.post<{ result: { created: number; profiles: ModelProfileItem[] } }>(
+      "/api/v1/model-profiles/seed-defaults",
+      {},
+      `model-profiles-seed-${Date.now()}`,
+    );
+  }
+
+  modelAssignments() {
+    return this.get<ModelAssignmentsResponse>("/api/v1/model-assignments");
+  }
+
+  assignModel(scopeKind: string, scopeId: string, profileId: string) {
+    return this.post<{ result: { id: string } }>(
+      "/api/v1/model-assignments",
+      { scope_kind: scopeKind, scope_id: scopeId, profile_id: profileId },
+      `model-assign-${scopeKind}-${scopeId}-${Date.now()}`,
+    );
+  }
+
+  clearModelAssignment(scopeKind: string, scopeId: string) {
+    return this.delete<{ result: { cleared: boolean } }>(
+      `/api/v1/model-assignments/${encodeURIComponent(scopeKind)}/${encodeURIComponent(scopeId)}`,
+      `model-clear-${scopeKind}-${scopeId}-${Date.now()}`,
+    );
+  }
+
+  resolveModelRouting(params: {
+    department_id?: string;
+    position_id?: string;
+    employee_id?: string;
+    task_id?: string;
+    capability?: string;
+    classification?: string;
+  }) {
+    const q = new URLSearchParams();
+    if (params.department_id) q.set("department_id", params.department_id);
+    if (params.position_id) q.set("position_id", params.position_id);
+    if (params.employee_id) q.set("employee_id", params.employee_id);
+    if (params.task_id) q.set("task_id", params.task_id);
+    if (params.capability) q.set("capability", params.capability);
+    if (params.classification) q.set("classification", params.classification);
+    return this.get<ModelResolveResult>(`/api/v1/model-routing/resolve?${q.toString()}`);
+  }
+
+  autoAssignModelRouting(overwriteExisting = false) {
+    return this.post<{
+      result: {
+        ok: boolean;
+        detail: string;
+        primary_profile_id?: string | null;
+        fast_profile_id?: string | null;
+        created_profiles?: string[];
+        assigned?: { scope_kind: string; scope_id: string; profile_id: string }[];
+      };
+    }>(
+      "/api/v1/model-routing/auto-assign",
+      { overwrite_existing: overwriteExisting },
+      `model-auto-assign-${Date.now()}`,
+    );
   }
 
   financeSummary() {
@@ -280,6 +465,32 @@ export class ApiClient {
       `/api/v1/finance/provider-invoices/${encodeURIComponent(id)}/void`,
       {},
       `finance-provider-void-${Date.now()}`,
+    );
+  }
+
+  importProviderInvoicesCsv(csvText: string) {
+    return this.post<{ result?: { imported_count: number } }>(
+      "/api/v1/finance/provider-invoices/import-csv",
+      { csv_text: csvText },
+      `finance-provider-csv-${Date.now()}`,
+    );
+  }
+
+  spriteSets() {
+    return this.get<{ sprite_sets: SpriteSetSpec[] }>("/api/v1/sprite-sets");
+  }
+
+  roomDetail(roomId: string) {
+    return this.get<RoomDetailResponse>(
+      `/api/v1/headquarters/rooms/${encodeURIComponent(roomId)}`,
+    );
+  }
+
+  runConsultantReview(triggerKind = "manual") {
+    return this.post(
+      "/api/v1/consultant/reviews/run",
+      { trigger_kind: triggerKind },
+      `consultant-review-${Date.now()}`,
     );
   }
 
@@ -487,7 +698,7 @@ export class ApiClient {
   }
 
   headquarters() {
-    return this.get<{ rooms: Record<string, unknown>[] }>("/api/v1/headquarters");
+    return this.get<HeadquartersResponse>("/api/v1/headquarters");
   }
 
   createDefaultFloorplan() {
@@ -714,6 +925,145 @@ export type SecretStatus = {
   configured: boolean;
 };
 
+export type ModelProfileBody = {
+  provider: string;
+  model: string;
+  enabled: boolean;
+  thinking_level?: string;
+  token_budget?: number;
+  capabilities: string[];
+  allowed_data: string[];
+  credential_ref?: string | null;
+  base_url?: string;
+  cents_per_1k_tokens?: number | null;
+  max_tokens?: number | null;
+  headers?: Record<string, string>;
+  label?: string;
+  notes?: string;
+};
+
+export type ModelProfileItem = {
+  id: string;
+  enabled: boolean;
+  body: ModelProfileBody;
+  thinking_level?: string;
+  token_budget?: number;
+  spend_limit_cents?: number;
+  spend_limit_usd?: number | null;
+  credential_ref?: string | null;
+  credential_configured?: boolean;
+};
+
+export type ModelUsageSummary = {
+  global_token_budget: number;
+  total_tokens_used: number;
+  total_tokens_remaining: number | null;
+  global_utilization_pct: number | null;
+  global_budget_exhausted: boolean;
+  total_cost_cents: number;
+  total_calls: number;
+  active_default_profile_id: string | null;
+  by_profile: {
+    profile_id: string;
+    provider: string | null;
+    model: string | null;
+    thinking_level: string;
+    enabled: boolean;
+    token_budget: number;
+    tokens_used: number;
+    tokens_remaining: number | null;
+    utilization_pct: number | null;
+    budget_exhausted: boolean;
+    cost_cents: number;
+    cost_usd?: number;
+    spend_limit_cents?: number;
+    spend_limit_usd?: number | null;
+    spend_remaining_cents?: number | null;
+    spend_utilization_pct?: number | null;
+    spend_limit_exceeded?: boolean;
+    call_count: number;
+    last_used_at: string | null;
+  }[];
+  recent_calls: Record<string, unknown>[];
+};
+
+export type ProviderPreset = {
+  id: string;
+  label: string;
+  provider: string;
+  model: string;
+  base_url: string;
+  credential_ref: string | null;
+  thinking_level?: string;
+  capabilities: string[];
+  allowed_data: string[];
+  cents_per_1k_tokens: number;
+};
+
+export type ModelProfilesResponse = {
+  profiles: ModelProfileItem[];
+  active_keys?: {
+    name: string;
+    label: string;
+    provider: string;
+    configured: boolean;
+    source: string;
+    masked: string;
+  }[];
+  presets?: ProviderPreset[];
+  providers?: string[];
+  capabilities_catalog?: string[];
+  data_classifications?: string[];
+};
+
+export type ModelRoleAssignmentRow = {
+  scope_kind: "company" | "department" | "position" | "employee" | "task";
+  scope_id: string;
+  label: string;
+  department_id?: string | null;
+  department_name?: string;
+  direct_profile_id?: string | null;
+  effective_profile_id?: string | null;
+  inherited_from: string;
+  effective_profile?: {
+    id: string;
+    provider?: string;
+    model?: string;
+    enabled?: boolean;
+    base_url?: string;
+    credential_ref?: string | null;
+    credential_configured?: boolean;
+  } | null;
+};
+
+export type ModelAssignmentsResponse = {
+  current: Record<string, unknown>[];
+  roles: ModelRoleAssignmentRow[];
+  history: Record<string, unknown>[];
+};
+
+export type ModelProbeResult = {
+  profile_id: string;
+  provider: string;
+  model: string;
+  base_url?: string;
+  enabled: boolean;
+  credential_ref?: string | null;
+  credential_configured: boolean;
+  ready: boolean;
+  live_checked: boolean;
+  detail?: string;
+};
+
+export type ModelResolveResult = {
+  profile_id: string;
+  provider: string;
+  model: string;
+  benchmark_source?: string;
+  credential_ref?: string | null;
+  credential_configured?: boolean;
+};
+
 export type DispatchTemplate = { id: string; label: string; body: string };
 
 export type DispatchOptions = {
@@ -876,7 +1226,95 @@ export type ActivityItem = {
   id: string;
   kind: string;
   status: string;
+  department_id?: string | null;
   room_id?: string | null;
+  participants?: string[];
+};
+
+export type WorkerSpriteData = {
+  sprite_set: string;
+  body: string | null;
+  palette: string | null;
+  accessories: Record<string, unknown> | unknown[];
+};
+
+export type SpriteSetSpec = {
+  id: string;
+  layers: Record<string, string[]>;
+  allowed_palettes: string[];
+  body: string[];
+};
+
+export type HqRoomWorker = {
+  employee_id: string;
+  display_name: string;
+  position_id: string;
+  headline?: string | null;
+  sprite: WorkerSpriteData | null;
+};
+
+export type HqRoom = {
+  id: string;
+  floorplan_id?: string | null;
+  department_id?: string | null;
+  department_name?: string | null;
+  room_type?: string | null;
+  label?: string | null;
+  source_project?: string | null;
+  grid_x?: number;
+  grid_y?: number;
+  width?: number;
+  height?: number;
+  capacity?: number;
+  status: string;
+  workers?: HqRoomWorker[];
+  open_activity_count?: number;
+};
+
+export type HqFloorplan = {
+  id: string;
+  division_id?: string | null;
+  name: string;
+  grid_cols: number;
+  grid_rows: number;
+  rooms: HqRoom[];
+};
+
+export type HeadquartersResponse = {
+  floorplans: HqFloorplan[];
+  active_floorplan_id?: string | null;
+  rooms: HqRoom[];
+  expansions: Record<string, unknown>[];
+  room_count: number;
+  open_activity_count?: number;
+  unmet_requirements: {
+    department_id: string;
+    required_room_type: string;
+    min_capacity: number;
+    actual_capacity: number;
+  }[];
+  occupancy_note: string;
+  source: string;
+};
+
+export type RoomDetailResponse = {
+  room: HqRoom;
+  purpose: string;
+  tasks: Record<string, unknown>[];
+  deliverables: Record<string, unknown>[];
+  queue: Record<string, unknown>[];
+  staff: {
+    id: string;
+    display_name: string;
+    position_id: string;
+    status: string;
+    sprite?: WorkerSpriteData | null;
+  }[];
+  costs: {
+    simulated_spend_cents: number;
+    reserved_cents: number;
+  };
+  occupancy_note: string;
 };
 
 export type WorkOrderMeasurementPhase = {

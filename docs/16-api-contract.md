@@ -46,12 +46,26 @@ listed scope can still receive 403 from those routes.
 | PATCH /settings | Update editable non-secret settings overlay (`payload.updates` map) | company.pause |
 | POST /settings/reset | Delete overlay row(s) for allowlisted editable keys (`payload.keys` or `payload.all_overlay`) | company.pause |
 | GET /settings/secrets-status | Configured/missing status for host secret env vars (no values returned) | company.read |
-| GET /model-profiles | List seeded model profiles (id, enabled, body) | company.read |
+| GET /model-profiles | List configured agent API / model profiles (`profiles` with `credential_configured`), `active_keys` (masked vault/env status), `presets`, `providers`, `thinking_levels`, `capabilities_catalog`, and `data_classifications` | company.read |
+| POST /model-profiles | Create or update any agent API profile (OpenAI-compatible, Anthropic, Gemini, Ollama/LM Studio/vLLM, custom HTTP agent, mock; env-only `credential_ref`) | model.assign |
+| PUT /model-profiles/{id} | Create or update a named agent API profile | model.assign |
+| POST /model-profiles/{id}/toggle | Enable or disable a model profile (`payload.enabled`) | model.assign |
+| POST /model-profiles/{id}/thinking | Quick-switch thinking/reasoning level (`off`\|`low`\|`medium`\|`high`\|`max`) | model.assign |
+| GET /model-usage | Persisted token usage, per-profile & global token budgets (`FS_CORP_TOKEN_BUDGET`), utilization %, cost cents, and recent invocations from `billed_costs` | company.read |
+| DELETE /model-profiles/{id} | Delete an unassigned model profile (fail closed if assigned to any active role) | model.assign |
+| POST /model-profiles/{id}/probe | Check honest readiness / optional live provider endpoint probe (`payload.live`) | company.read |
+| POST /model-profiles/seed-defaults | Non-destructively seed starter profiles from `config/models.example.json` | model.assign |
+| GET /model-assignments | List active assignments (`current`), full hierarchical role routing matrix (`roles` across company, departments, positions, employees, custom scopes), and `history` | company.read |
+| POST /model-assignments | Assign any configured agent API profile to any role (`scope_kind`: `company`\|`department`\|`position`\|`employee`\|`task`, `scope_id`, `profile_id`) | model.assign |
+| DELETE /model-assignments/{scope_kind}/{scope_id} | Clear direct role pin via a versioned row so the role inherits parent routing | model.assign |
+| GET /model-routing/resolve | Simulate/resolve effective enabled agent API for `department_id`, `position_id`, `employee_id`, `task_id`, `capability`, and `classification` | company.read |
+| POST /model-routing/auto-assign | Auto-create/enable ready preset profiles from active API Manager vault / host env keys and assign `company:default`, all departments, and `master-consultant` (`payload.overwrite_existing`, default false) | model.assign |
 | GET /benchmarks | List recorded benchmark results (optional `role` query) | company.read |
 | GET /events/stream | SSE audit events (cursor query param). Each frame carries `{seq, kind, at}` only; fetch bodies from `GET /events` | audit.read |
 | POST /company/pause | Stop new dispatch | company.pause |
 | POST /company/resume | Resume dispatch | company.resume |
 | GET /departments | Organization and effective head assignments | organization.read |
+| GET /governance | Read-only governance summary: `paused`, active `policy`, recent `versions`, `proposals`, and `delegations` | company.read |
 | POST /delegations | Propose bounded responsibility grant | delegation.propose |
 | POST /delegations/{id}/revoke | Revoke a grant and dependent scopes | delegation.revoke |
 | POST /policy-proposals | Submit versioned diff | policy.propose |
@@ -65,7 +79,7 @@ listed scope can still receive 403 from those routes.
 | POST /tasks/{id}/dispatch-worker | Isolated worker dispatch. Payload: `worker_id`, `scratch_root`, `runtime`, `approval`, optional `worker_host_id`. Without id, if `FS_CORP_PREFER_REMOTE_WORKERS` then first ready remote (else 422 if none); otherwise same-host runtime from `FS_CORP_DEFAULT_WORKER_RUNTIME` | task.dispatch |
 | POST /tasks/{id}/quality-inspect | Quality Control pass/fail on the exact artifact | quality.inspect |
 | POST /tasks/{id}/accept | Accept exact artifact after a passing QC inspection | artifact.accept |
-| GET /hr/development | Learning assignments and acquired skills | organization.read |
+| GET /hr/development | Employee roster (with sprites), learning assignments, and acquired skills | organization.read |
 | POST /employees | Hire with position, attributes and background; assign pertinent training | organization.read |
 | GET /employees/{id} | Employee record | organization.read |
 | GET /employees/{id}/training | Documented training file and due skills | organization.read |
@@ -87,19 +101,25 @@ listed scope can still receive 403 from those routes.
 | POST /divisions/{id}/activate | Atomically activate a proposed division | organization.write + CEO/admin companion |
 | POST /divisions/{id}/deactivate | Deactivate when linked departments have no open work | organization.write + CEO/admin companion |
 | POST /model-assignments | Propose role/provider assignment | model.assign |
+| GET /signals | List ingested market intelligence signals (limit query param, 1–200) | company.read |
 | POST /signals | Record source evidence | intelligence.ingest |
 | GET /impact-briefs | List impact briefs (no auto-publish) | company.read |
 | POST /impact-briefs | Propose a brief from a signal (`signal_id`, `project_id`, `affected_summary`, `recommended_action`, `cost_cents`, `authority`) | intelligence.ingest |
 | POST /signals/{id}/correct | Mark linked briefs corrected (`payload.note`) | intelligence.ingest |
 | POST /learning/{id}/study | Record HTTPS study evidence for a skill assignment | intelligence.ingest |
+| POST /learning/{id}/study-url | Fetch allowlisted HTTPS documentation via `LearningAdapter.fetch` and record study evidence (fail closed on disallowed hosts; task data only) | intelligence.ingest |
 | POST /learning/{id}/certify | Independent certification of study evidence (HR or CEO) | artifact.accept |
 | POST /expansions | Cost facilities work | facilities.propose |
 | POST /expansions/{id}/decision | Approve exact plan | facilities.approve |
 | GET /events | Cursor-paginated audit/activity (`limit`, default 50; optional `project_id`) | audit.read |
 | GET /activity | Open event-projected HQ activity sessions by default (`status=open|closed`) | company.read |
 | GET /events/stream | SSE cursor frames (`seq`, `kind`, `at`, optional projected `room_id`) | audit.read |
-| GET /headquarters | Event-projected rooms and departments | company.read |
-| GET /headquarters/rooms/{id} | Persisted tasks, staff, deliverables, costs and decisions for one expansion room | company.read |
+| GET /headquarters | Event-projected rooms, floorplans (`active_floorplan_id`, `open_activity_count`), departments, and unmet requirements | company.read |
+| GET /headquarters/rooms/{id} | Persisted tasks, queue, staff (with sprites), model assignments (`models`), deliverables, simulated + reserved costs, activity sessions, and decisions for one floorplan or expansion room (`source: "persisted_events"`) | company.read |
+| GET /sprite-sets | List validated worker sprite set catalogs (`default`, `executive`, `engineering`, `creative`, `quality`, `operations`) from `config/sprite-sets.json` | company.read |
+| GET /company/api-connection | Detect whether any active API key (API Manager local `0600` vault or host env) or enabled keyless local model is connected; masked metadata only | company.read |
+| POST /company/auto-generate-workforce | Fail-closed (403 without active API connection); idempotently staffs all 14 HQ departments with 16 curated staff, 3D sprites, appointed heads & active-API role routing | organization.write + CEO/admin companion |
+| POST /company/auto-generate-workflow | Fail-closed (403 without active API connection); installs bounded policy grant, enrolls software/hardware project, runs live connected-API dispatch planning, tasks, SHA-256 deliverables & independent QC (honors hardware skill gates) | project.enroll + CEO/admin companion |
 | POST /projects/{id}/github-enrollment | Enroll upstream/fork repo IDs and branch policy | project.enroll (CEO or admin companion) |
 | POST /projects/{id}/github-assign | Paste upstream github.com address; create/reuse `{repo}-corp`; enroll | project.enroll (CEO or admin companion) |
 | GET /github/status | GitHub App connectivity + `webhook_secret_configured` (no secrets returned) | company.read |
@@ -116,8 +136,8 @@ listed scope can still receive 403 from those routes.
 | GET /finance/invoices | List internal invoices | company.read |
 | GET /finance/invoices/{id} | Invoice detail with lines | company.read |
 | POST /finance/invoices | Create invoice for `[period_start, period_end)` | company.pause (CEO) |
-| GET /finance/adjustments | List void/partial_credit adjustments | company.read |
-| POST /finance/adjustments | Post void or partial_credit (`billed_cost_id`, `reason`, …) | company.pause (CEO) |
+| GET /finance/adjustments | List `void` / `partial_credit` / `refund` adjustments | company.read |
+| POST /finance/adjustments | Post `void`, `partial_credit`, or `refund` (`billed_cost_id`, `reason`, `amount_cents` for partial/refund) bounded by remaining creditable | company.pause (CEO) |
 | GET /finance/budget-periods | List periods with closed flag/snapshot | company.read |
 | POST /finance/budget-periods | Set budget period | company.pause (CEO) |
 | POST /finance/budget-periods/{id}/close | Close period with auditable snapshot | company.pause (CEO) |
@@ -125,6 +145,7 @@ listed scope can still receive 403 from those routes.
 | GET /finance/provider-invoices | List provider invoice headers with allocated/unallocated/variance cents | company.read |
 | GET /finance/provider-invoices/{id} | Provider invoice detail with allocation lines (estimated, allocated, variance per line) | company.read |
 | POST /finance/provider-invoices | Create provider invoice (`provider`, `external_id`, `total_cents`, `issued_at`, optional `note`) | company.pause (CEO) |
+| POST /finance/provider-invoices/import-csv | Atomically import provider invoices from CSV (`provider,external_id,total_cents,issued_at[,note]`); rolls back entire batch on invalid or duplicate rows | company.pause (CEO) |
 | POST /finance/provider-invoices/{id}/allocations | Allocate billed line (`billed_cost_id`, `allocated_cents`); reject over-total, duplicate line, line on another open invoice, void invoice | company.pause (CEO) |
 | POST /finance/provider-invoices/{id}/void | Void provider invoice header (releases lines for re-allocation; does not mutate billed costs) | company.pause (CEO) |
 | GET /remote-access | VPN/pairing status and `pairing_levels` catalog | company.read |
@@ -136,6 +157,7 @@ listed scope can still receive 403 from those routes.
 | POST /consultant-proposals | Submit an evidence-backed proposal | consultant.propose |
 | GET /consultant-proposals | List consultant proposals | consultant.read |
 | GET /consultant/reviews | List consultant review cooldown rows (honesty; no invented efficiency scores) | consultant.read |
+| POST /consultant/reviews/run | Trigger a cooldown-gated Master Consultant heuristic review (`payload.scope` / `cooldown_hours`); proposals still require CEO approval | consultant.propose or consultant.decide |
 | GET /work-orders/measurements | List consultant work orders with baseline/after summary and deltas | consultant.read or company.read |
 | GET /work-orders/{id}/measurements | Baseline/after frozen ops counters and arithmetic deltas | consultant.read or company.read |
 | GET /work-orders/{id}/replays | List append-only work-order replay ledger rows | company.read |
@@ -232,10 +254,10 @@ of them.
 - **`GET /github/status`** — `configured`, `live`, `webhook_secret_configured`, and
   `funnel_webhooks` (`{opt_in, path, public_url, cli}`). When live it adds `app_slug`, `app_id`,
   `installation_id`, and `account`; on failure it adds `error`.
-- **`GET /model/status`** — top-level `configured` and `live` are the OR across providers,
-  alongside separate `openai` and `anthropic` objects, each `{configured, live}` plus optional
-  `error`, `base_url`, `models_available`. A top-level `base_url` appears only when OpenAI is
-  live.
+- **`GET /model/status`** — hot-syncs the local `0600` API Manager key vault and accepts optional
+  `?probe=true`; top-level `configured`, `live`, and `active_providers` summarize across separate
+  `openai`, `anthropic`, and `gemini` objects, each `{configured, live}` plus optional `error`,
+  `base_url`, `models_available`. Top-level `base_url` is set when OpenAI or Gemini is live.
 - **`GET /push/status`** — `{configured: false, live: false}` when VAPID is unset. When
   configured it adds `contact`, `public_key`, and `application_server_key` (URL-safe base64 for
   `PushManager.subscribe`).
@@ -271,3 +293,21 @@ Use optimistic resource versions and transaction-level budget reservation. Long 
 ## Approval binding
 
 The production binding includes authenticated principal, company/project/repository IDs, action, branch or target SHA, artifact/workflow digest, max spend, current effective grant/policy versions and expiry. The reference core binds a smaller mock payload and is not sufficient for real GitHub/deployment operations.
+
+## v0.3.93 Recruiting, Per-Connection `$ USD` Spend Limits & 3D Employee Interaction Endpoints (ADR-082)
+
+All write routes require authentication, scope checks, and `Idempotency-Key` headers and fail closed when read-only, disconnected, or over dollar spend limit (`403`).
+
+| Method & Path | Scope | Purpose |
+| --- | --- | --- |
+| `POST /api/v1/model-profiles/{profile_id}/spend-limit` | `model.assign` | Set or clear a simple USD dollar usage cap (`spend_limit_usd` or integer `spend_limit_cents`; `0` = unlimited) for an AI agent API connection. |
+| `GET /api/v1/recruiting/openings` | `organization.read` | Return vacant head seats, open/filled positions, active departments, `api_connection`, and ranked `best_model`. |
+| `GET /api/v1/recruiting/candidates` | `organization.read` | List persisted recruiting candidates (optional `?status=draft\|hired\|dismissed`). |
+| `POST /api/v1/recruiting/generate-candidates` | `organization.write` | Synthesize 1–5 candidates via the best available active AI model (`count`, optional `department_id`, `position_id`, `focus_notes`, `profile_id`). Fails closed (`403`) if no active API connection is available. |
+| `PATCH /api/v1/recruiting/candidates/{candidate_id}` | `organization.write` | Customize candidate `display_name`, `headline`, `background`, `personality_traits`, `skills`, `communication_style`, `work_style`, `sprite`, `target_department_id`, `target_position_id`, and `assign_as_head`. |
+| `POST /api/v1/recruiting/candidates/{candidate_id}/hire` | `organization.write` | Atomically hire a candidate into their chosen opening, create/assign position, apply sprite & traits, optionally appoint vacant head, emit `recruiting.candidate_hired`, and return `employee_id` + `room_id`. |
+| `POST /api/v1/recruiting/candidates/{candidate_id}/dismiss` | `organization.write` | Mark a draft recruiting candidate as dismissed. |
+| `GET /api/v1/employees/{employee_id}/interactions` | `organization.read` | Fetch persisted CEO ↔ Employee interaction history (`?limit=20`). |
+| `POST /api/v1/employees/{employee_id}/interact` | `organization.write` | Send an interactive message/directive to an employee inside the 3D HQ window using their assigned (or best active) AI model grounded in confirmed room tasks & meetings. Advisory only; records real `billed_costs` and emits `employee.interaction`. |
+| `GET /api/v1/auth/mode` | public | Report whether native `fs-tech.io` SSO (`ADR-081`) is enabled and current session status. |
+| `POST /api/v1/auth/fstech-login` / `fstech-logout` | public | Establish or clear `HttpOnly` `fstech_corp_session` cookie validated against `fs-tech.io`. |

@@ -1,6 +1,8 @@
 """Durable finance: invoices, adjustments, budget-period closures (P3)."""
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import uuid
@@ -160,8 +162,8 @@ def post_adjustment(
     invoice_id: str | None = None,
 ) -> dict:
     company._ceo(actor)
-    if kind not in {"void", "partial_credit"}:
-        raise ValueError("kind must be void or partial_credit")
+    if kind not in {"void", "partial_credit", "refund"}:
+        raise ValueError("kind must be void, partial_credit, or refund")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("reason required")
     if invoice_id:
@@ -176,10 +178,10 @@ def post_adjustment(
         amount = remaining
     else:
         if amount_cents is None:
-            raise ValueError("amount_cents required for partial_credit")
+            raise ValueError(f"amount_cents required for {kind}")
         amount = money(amount_cents)
         if amount <= 0 or amount > remaining:
-            raise ValueError("partial_credit amount must be within remaining creditable")
+            raise ValueError(f"{kind} amount must be within remaining creditable")
     aid = str(uuid.uuid4())
     with company.tx():
         company.db.execute(
@@ -187,7 +189,10 @@ def post_adjustment(
             (aid, now().isoformat(), actor, kind, billed_cost_id, amount,
              reason.strip(), invoice_id),
         )
-        event_kind = "finance.void" if kind == "void" else "finance.partial_credit"
+        event_kind = (
+            "finance.void" if kind == "void"
+            else ("finance.refund" if kind == "refund" else "finance.partial_credit")
+        )
         company._event(
             event_kind,
             {
@@ -434,6 +439,86 @@ def void_provider_invoice(company, actor: str, invoice_id: str) -> dict:
             actor_id=actor,
         )
     return get_provider_invoice(company, invoice_id)
+
+
+CSV_REQUIRED_COLUMNS = {"provider", "external_id", "total_cents", "issued_at"}
+CSV_MAX_ROWS = 500
+
+
+def import_provider_invoices_csv(company, actor: str, csv_text: str) -> dict:
+    """Atomically import provider invoice headers from strict integer-cent CSV."""
+    company._ceo(actor)
+    if not isinstance(csv_text, str) or not csv_text.strip():
+        raise ValueError("csv_text required")
+    reader = csv.DictReader(io.StringIO(csv_text.strip()))
+    if not reader.fieldnames:
+        raise ValueError("CSV header required")
+    headers = {h.strip() for h in reader.fieldnames if h}
+    missing = sorted(CSV_REQUIRED_COLUMNS - headers)
+    if missing:
+        raise ValueError(f"CSV missing required columns: {', '.join(missing)}")
+    parsed_rows = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for index, raw_row in enumerate(reader, start=2):
+        if len(parsed_rows) >= CSV_MAX_ROWS:
+            raise ValueError(f"CSV exceeds maximum of {CSV_MAX_ROWS} rows")
+        row = {(k or "").strip(): (v or "").strip() for k, v in raw_row.items()}
+        if not any(row.values()):
+            continue
+        provider_key = row.get("provider", "")
+        external_key = row.get("external_id", "")
+        if not provider_key or not external_key:
+            raise ValueError(f"Row {index}: provider and external_id required")
+        raw_total = row.get("total_cents", "")
+        if not raw_total or (raw_total.startswith("-") and raw_total[1:].isdigit()):
+            raise ValueError(f"Row {index}: total_cents must be a nonnegative integer")
+        try:
+            total = money(int(raw_total))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Row {index}: total_cents must be an integer") from exc
+        if total < 0:
+            raise ValueError(f"Row {index}: total_cents must be >= 0")
+        try:
+            issued = _parse_iso(row.get("issued_at", ""))
+        except ValueError as exc:
+            raise ValueError(f"Row {index}: invalid issued_at timestamp") from exc
+        pair = (provider_key, external_key)
+        if pair in seen_pairs:
+            raise ValueError(
+                f"Row {index}: duplicate provider/external_id in CSV ({provider_key}/{external_key})"
+            )
+        seen_pairs.add(pair)
+        parsed_rows.append({
+            "provider": provider_key,
+            "external_id": external_key,
+            "total_cents": total,
+            "issued_at": issued,
+            "note": row.get("note", ""),
+        })
+    if not parsed_rows:
+        raise ValueError("CSV contains no invoice rows")
+    created_ids: list[str] = []
+    with company.tx():
+        for item in parsed_rows:
+            inv = create_provider_invoice(
+                company,
+                actor,
+                provider=item["provider"],
+                external_id=item["external_id"],
+                total_cents=item["total_cents"],
+                issued_at=item["issued_at"],
+                note=item["note"],
+            )
+            created_ids.append(inv["id"])
+        company._event(
+            "finance.provider_invoices_imported",
+            {"count": len(created_ids), "ids": created_ids},
+            actor_id=actor,
+        )
+    return {
+        "imported_count": len(created_ids),
+        "provider_invoices": [get_provider_invoice(company, iid) for iid in created_ids],
+    }
 
 
 def finance_summary(company) -> dict:

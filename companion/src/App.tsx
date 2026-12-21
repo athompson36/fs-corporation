@@ -2,12 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   ApiClient,
   ActivityItem,
+  AuthModeInfo,
   CompanySetting,
   CrossDeptRequest,
   DecisionItem,
   DispatchOptions,
   DivisionItem,
+  FSTECH_COOKIE_SENTINEL,
   HeadDispatch,
+  HeadquartersResponse,
   IndustryPack,
   ObjectiveItem,
   OrgDepartment,
@@ -16,9 +19,13 @@ import {
   SecretStatus,
   SessionInfo,
   SettingValue,
+  SpriteSetSpec,
   StaffingProposal,
   WorkOrderMeasurementItem,
   WorkerCard,
+  fetchAuthMode,
+  fsTechLogin,
+  fsTechLogout,
   loadSettings,
   redeemPairing,
   saveSettings,
@@ -26,6 +33,7 @@ import {
 } from "./api/client";
 import { ensureWebPushRegistration } from "./push";
 import { normalizeSettingDraft, settingDraftDiffers } from "./settingsDraft";
+import { AgentRoutingPanel } from "./AgentRoutingPanel";
 import { CorporatePanel } from "./CorporatePanel";
 import { FinancePanel } from "./FinancePanel";
 import { HomePanel } from "./HomePanel";
@@ -34,6 +42,7 @@ import { ProjectsPanel, type LocalCandidate } from "./ProjectsPanel";
 import { WorkersPanel } from "./WorkersPanel";
 import {
   canApprove,
+  canAssignModels,
   canEnroll,
   canEscalate,
   canPause,
@@ -168,12 +177,15 @@ export default function App() {
   const [staffingProposals, setStaffingProposals] = useState<StaffingProposal[]>([]);
   const [crossDept, setCrossDept] = useState<CrossDeptRequest[]>([]);
   const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
+  const [headquarters, setHeadquarters] = useState<HeadquartersResponse | null>(null);
+  const [spriteSets, setSpriteSets] = useState<SpriteSetSpec[]>([]);
   const [hqRoomCount, setHqRoomCount] = useState(0);
   const [workerLookupId, setWorkerLookupId] = useState("");
   const [workerCard, setWorkerCard] = useState<WorkerCard | null>(null);
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [companySettings, setCompanySettings] = useState<CompanySetting[]>([]);
   const [settingsDraft, setSettingsDraft] = useState<Record<string, SettingValue>>({});
+  const [settingsSection, setSettingsSection] = useState<"all" | "agents" | "runtime" | "feeds" | "secrets" | "connection">("all");
   const [secretStatuses, setSecretStatuses] = useState<SecretStatus[]>([]);
   const [companySettingsBusy, setCompanySettingsBusy] = useState(false);
   const [feedSources, setFeedSources] = useState<Record<string, unknown>[]>([]);
@@ -184,6 +196,10 @@ export default function App() {
   const [lastMoreTab, setLastMoreTab] = useState<Tab>("decisions");
   const [formStatus, setFormStatus] = useState<Record<string, FormStatus>>({});
   const [backendVersion, setBackendVersion] = useState<string | null>(null);
+  const [authMode, setAuthMode] = useState<AuthModeInfo | null>(null);
+  const [fstechId, setFstechId] = useState("");
+  const [fstechPw, setFstechPw] = useState("");
+  const [fstechBusy, setFstechBusy] = useState(false);
 
   const scopes = settings.scopes;
   const canManageOrg = canManageOrganization(scopes);
@@ -229,6 +245,66 @@ export default function App() {
       applyPairing(ticket);
     }
   }, [applyPairing]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAuthMode(settingsRef.current.baseUrl).then((mode) => {
+      if (cancelled || !mode) return;
+      setAuthMode(mode);
+      if (mode.authenticated && (!settingsRef.current.token || settingsRef.current.token === FSTECH_COOKIE_SENTINEL)) {
+        const label = mode.user?.username
+          ? `FS-Tech.io · @${mode.user.username} (${mode.access_level === "read_only" ? "Read-Only" : "Admin"})`
+          : mode.access_level === "read_only"
+          ? "Read only"
+          : "Admin";
+        const next: Settings = {
+          ...settingsRef.current,
+          token: FSTECH_COOKIE_SENTINEL,
+          access_level: mode.access_level || undefined,
+          label,
+          scopes: mode.scopes || [],
+        };
+        saveSettings(next);
+        setSettings(next);
+      } else if (!mode.authenticated && settingsRef.current.token === FSTECH_COOKIE_SENTINEL) {
+        const next: Settings = { ...settingsRef.current, token: "", scopes: [], access_level: undefined, label: undefined };
+        saveSettings(next);
+        setSettings(next);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleFsTechSignIn = useCallback(async (ev: FormEvent) => {
+    ev.preventDefault();
+    setFstechBusy(true);
+    setError(null);
+    try {
+      const res = await fsTechLogin(settingsRef.current.baseUrl, fstechId.trim(), fstechPw);
+      setFstechPw("");
+      const label = res.user?.username
+        ? `FS-Tech.io · @${res.user.username} (${res.access_level === "read_only" ? "Read-Only" : "Admin"})`
+        : res.access_level === "read_only"
+        ? "Read only"
+        : "Admin";
+      const next: Settings = {
+        ...settingsRef.current,
+        token: FSTECH_COOKIE_SENTINEL,
+        access_level: res.access_level || "admin",
+        label,
+        scopes: res.scopes || [],
+      };
+      saveSettings(next);
+      setSettings(next);
+      sessionSyncedFor.current = null;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setFstechBusy(false);
+    }
+  }, [fstechId, fstechPw]);
 
   useEffect(() => {
     if (tab === "organization" && !canManageOrg && panelMode === "manage" && manageGroup !== "lookup") {
@@ -311,7 +387,7 @@ export default function App() {
     setError(null);
     setOffline(false);
     try {
-      const [d, p, dec, own, org, heads, local, score, objs, packs, divs, promos, staffing, xd, act, hq, measures] =
+      const [d, p, dec, own, org, heads, local, score, objs, packs, divs, promos, staffing, xd, act, hq, measures, sprites] =
         await Promise.all([
           api.dashboard(),
           api.projects(),
@@ -328,8 +404,9 @@ export default function App() {
           api.staffingProposals("pending").catch(() => ({ items: [] as StaffingProposal[] })),
           api.crossDepartmentRequests().catch(() => ({ items: [] as CrossDeptRequest[] })),
           api.activity().catch(() => ({ items: [] as ActivityItem[] })),
-          api.headquarters().catch(() => ({ rooms: [] as Record<string, unknown>[] })),
+          api.headquarters().catch(() => null),
           api.listWorkOrderMeasurements().catch(() => ({ items: [] as WorkOrderMeasurementItem[] })),
+          api.spriteSets().catch(() => ({ sprite_sets: [] as SpriteSetSpec[] })),
         ]);
       setDashboard(d);
       setProjects(p.projects);
@@ -346,7 +423,9 @@ export default function App() {
       setStaffingProposals(staffing.items);
       setCrossDept(xd.items);
       setActivityItems(act.items);
-      setHqRoomCount((hq.rooms || []).length);
+      setHeadquarters(hq);
+      setSpriteSets(sprites.sprite_sets || []);
+      setHqRoomCount((hq?.rooms || []).length);
       setWorkOrderMeasurements(measures.items);
       if (local) {
         setLocalReposRoot(local.root);
@@ -737,36 +816,93 @@ export default function App() {
     return (
       <div className="app" data-theme="cosmic-glass">
         <h1>FS-Corporation</h1>
-        <section className="card">
-          <p className="lede">Scan the pairing QR from the CEO desk to connect this device.</p>
-          {pairing && <p className="muted">Redeeming pairing ticket…</p>}
-          {error && <p className="error">{error}</p>}
-          <label htmlFor="manual-ticket">Or paste pairing ticket (dev)</label>
-          <input
-            id="manual-ticket"
-            type="text"
-            value={manualTicket}
-            onChange={(e) => setManualTicket(e.target.value)}
-            placeholder="ticket from desk (not shown in QR)"
-          />
-          <label htmlFor="pair-base">API base URL</label>
-          <input
-            id="pair-base"
-            type="text"
-            value={settings.baseUrl}
-            onChange={(e) => save({ ...settings, baseUrl: e.target.value })}
-          />
-          <div className="actions">
-            <button
-              className="primary"
-              type="button"
-              disabled={pairing || !manualTicket.trim()}
-              onClick={() => applyPairing(manualTicket.trim(), settings.baseUrl)}
-            >
-              Pair device
-            </button>
-          </div>
-        </section>
+        {authMode?.fstech_auth_enabled ? (
+          <section className="card">
+            <h2>Sign in with FS-Tech.io</h2>
+            <p className="lede">
+              Uses your <strong>fs-tech.io</strong> permissions (Admin or Read-Only) directly — no keys or tokens to paste.
+            </p>
+            {error && <p className="error">{error}</p>}
+            <form onSubmit={handleFsTechSignIn}>
+              <label htmlFor="fstech-id">FS-Tech.io Username or Email</label>
+              <input
+                id="fstech-id"
+                type="text"
+                autoComplete="username"
+                value={fstechId}
+                onChange={(e) => setFstechId(e.target.value)}
+                placeholder="andrew or you@fs-tech.io"
+                required
+              />
+              <label htmlFor="fstech-pw">Password</label>
+              <input
+                id="fstech-pw"
+                type="password"
+                autoComplete="current-password"
+                value={fstechPw}
+                onChange={(e) => setFstechPw(e.target.value)}
+                placeholder="Your fs-tech.io password"
+                required
+              />
+              <div className="actions">
+                <button className="primary" type="submit" disabled={fstechBusy || !fstechId.trim() || !fstechPw}>
+                  {fstechBusy ? "Signing in…" : "Sign in with FS-Tech.io"}
+                </button>
+              </div>
+            </form>
+            <details style={{ marginTop: "1rem" }}>
+              <summary className="muted">Or pair with a mobile QR ticket</summary>
+              <label htmlFor="manual-ticket">Pairing ticket</label>
+              <input
+                id="manual-ticket"
+                type="text"
+                value={manualTicket}
+                onChange={(e) => setManualTicket(e.target.value)}
+                placeholder="ticket from desk"
+              />
+              <div className="actions">
+                <button
+                  type="button"
+                  disabled={pairing || !manualTicket.trim()}
+                  onClick={() => applyPairing(manualTicket.trim(), settings.baseUrl)}
+                >
+                  Pair device
+                </button>
+              </div>
+            </details>
+          </section>
+        ) : (
+          <section className="card">
+            <p className="lede">Scan the pairing QR from the CEO desk to connect this device.</p>
+            {pairing && <p className="muted">Redeeming pairing ticket…</p>}
+            {error && <p className="error">{error}</p>}
+            <label htmlFor="manual-ticket">Or paste pairing ticket (dev)</label>
+            <input
+              id="manual-ticket"
+              type="text"
+              value={manualTicket}
+              onChange={(e) => setManualTicket(e.target.value)}
+              placeholder="ticket from desk (not shown in QR)"
+            />
+            <label htmlFor="pair-base">API base URL</label>
+            <input
+              id="pair-base"
+              type="text"
+              value={settings.baseUrl}
+              onChange={(e) => save({ ...settings, baseUrl: e.target.value })}
+            />
+            <div className="actions">
+              <button
+                className="primary"
+                type="button"
+                disabled={pairing || !manualTicket.trim()}
+                onClick={() => applyPairing(manualTicket.trim(), settings.baseUrl)}
+              >
+                Pair device
+              </button>
+            </div>
+          </section>
+        )}
       </div>
     );
   }
@@ -929,6 +1065,7 @@ export default function App() {
           setWorkerLookupId={setWorkerLookupId}
           workerCard={workerCard}
           setWorkerCard={setWorkerCard}
+          spriteSets={spriteSets}
           setFormStatus={setFormStatus}
           runAction={runAction}
           status={status}
@@ -951,7 +1088,10 @@ export default function App() {
           staffing={staffingProposals}
           crossDept={crossDept}
           activity={activityItems}
+          headquarters={headquarters}
+          spriteSets={spriteSets}
           hqRoomCount={hqRoomCount}
+          onRefresh={refresh}
           canManage={canManageOrg}
           runAction={runAction}
           setFormStatus={setFormStatus}
@@ -1116,14 +1256,67 @@ export default function App() {
 
       {tab === "settings" && (
         <section>
+          <div className="chip-row" role="tablist" aria-label="Settings sections" style={{ marginBottom: "0.75rem" }}>
+            {([
+              ["all", "All config"],
+              ["agents", "Agent APIs & Roles"],
+              ["runtime", "Runtime"],
+              ["secrets", "Secrets & Host"],
+              ["feeds", "Feeds"],
+              ["connection", "Connection"],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={settingsSection === id}
+                className={`chip ${settingsSection === id ? "primary" : ""}`}
+                onClick={() => setSettingsSection(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {(settingsSection === "all" || settingsSection === "agents") && (
+            <AgentRoutingPanel
+              api={api}
+              canAssign={canAssignModels(scopes)}
+              onMutated={loadCompanySettings}
+            />
+          )}
+
+          {(settingsSection === "all" || settingsSection === "connection") && (
           <div className="card">
             <h2>Connection</h2>
-            <label htmlFor="baseUrl">API base URL</label>
-            <input id="baseUrl" type="text" value={settings.baseUrl}
-              onChange={(e) => save({ ...settings, baseUrl: e.target.value })} />
-            <label htmlFor="token">Bearer token</label>
-            <input id="token" type="password" value={settings.token}
-              onChange={(e) => save({ ...settings, token: e.target.value })} />
+            {settings.token === FSTECH_COOKIE_SENTINEL ? (
+              <>
+                <p className="muted">
+                  Signed in via <strong>FS-Tech.io permissions</strong> ({settings.label || settings.access_level || "Admin"}). No token pasting required.
+                </p>
+                <div className="actions" style={{ marginBottom: "0.75rem" }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await fsTechLogout(settings.baseUrl);
+                      save({ ...settings, token: "", scopes: [], access_level: undefined, label: undefined });
+                      sessionSyncedFor.current = null;
+                    }}
+                  >
+                    Sign out of FS-Tech.io
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <label htmlFor="baseUrl">API base URL</label>
+                <input id="baseUrl" type="text" value={settings.baseUrl}
+                  onChange={(e) => save({ ...settings, baseUrl: e.target.value })} />
+                <label htmlFor="token">Bearer token</label>
+                <input id="token" type="password" value={settings.token}
+                  onChange={(e) => save({ ...settings, token: e.target.value })} />
+              </>
+            )}
             {session ? (
               <p className="muted">
                 Signed in as {session.principal_id}
@@ -1199,7 +1392,9 @@ export default function App() {
               </button>
             </div>
           </div>
+          )}
 
+          {(settingsSection === "all" || settingsSection === "runtime") && (
           <form className="card" onSubmit={saveRuntimeSettings}>
             <h2>Runtime</h2>
             {companySettingsBusy && !companySettings.length && <p className="muted">Loading settings…</p>}
@@ -1267,7 +1462,9 @@ export default function App() {
             {status("settingsReset")}
             {status("settingsLoad")}
           </form>
+          )}
 
+          {(settingsSection === "all" || settingsSection === "feeds") && (
           <div className="card">
             <h2>Feeds</h2>
             <p className="muted">
@@ -1345,12 +1542,14 @@ export default function App() {
             {!canOperateFeeds && feedSources.length > 0
               && scopeNotice("pause, revoke, or poll feeds", "company.pause")}
           </div>
+          )}
 
+          {(settingsSection === "all" || settingsSection === "agents") && (
           <div className="card">
             <h2>Models</h2>
             <p className="muted">
               Global billed rate uses FS_CORP_MODEL_CENTS_PER_1K_TOKENS (edit under Runtime).
-              Profile list is read-only; profile cents override the global rate when set.
+              Use Agent APIs &amp; Role Routing above to add, edit, or assign any profile; profile cents override the global rate when set.
             </p>
             {modelProfiles.length === 0 && !companySettingsBusy && (
               <p className="muted">No model profiles loaded.</p>
@@ -1372,7 +1571,10 @@ export default function App() {
               );
             })}
           </div>
+          )}
 
+          {(settingsSection === "all" || settingsSection === "secrets") && (
+          <>
           <div className="card">
             <h2>Host (read-only)</h2>
             {companySettings.filter((item) => !item.editable).map((item) => (
@@ -1400,6 +1602,8 @@ export default function App() {
               <p className="muted">No secret status returned.</p>
             )}
           </div>
+          </>
+          )}
         </section>
       )}
 

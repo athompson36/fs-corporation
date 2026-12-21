@@ -23,7 +23,7 @@ CATALOG: dict[str, SettingDef] = {
     "FS_CORP_RATE_LIMIT_AUTH": {
         "key": "FS_CORP_RATE_LIMIT_AUTH",
         "type": "int",
-        "default": 120,
+        "default": 360,
         "min": 1,
         "editable": True,
         "restart_required": True,
@@ -148,6 +148,41 @@ CATALOG: dict[str, SettingDef] = {
         "restart_required": False,
         "description": "When true, dispatch-worker without worker_host_id uses the first ready remote host",
     },
+    "MODEL_PROVIDER_BASE_URL": {
+        "key": "MODEL_PROVIDER_BASE_URL",
+        "type": "string",
+        "default": "https://api.openai.com/v1",
+        "editable": True,
+        "restart_required": False,
+        "description": "Default OpenAI-compatible API base URL when a profile omits base_url",
+    },
+    "MODEL_PROVIDER_MAX_TOKENS": {
+        "key": "MODEL_PROVIDER_MAX_TOKENS",
+        "type": "int",
+        "default": 512,
+        "min": 1,
+        "max": 131072,
+        "editable": True,
+        "restart_required": False,
+        "description": "Default max output tokens for live model invocations",
+    },
+    "FS_CORP_DEFAULT_MODEL_PROFILE": {
+        "key": "FS_CORP_DEFAULT_MODEL_PROFILE",
+        "type": "string",
+        "default": "",
+        "editable": True,
+        "restart_required": False,
+        "description": "Fallback company default agent API profile ID when no role or department assignment exists",
+    },
+    "FS_CORP_TOKEN_BUDGET": {
+        "key": "FS_CORP_TOKEN_BUDGET",
+        "type": "int",
+        "default": 0,
+        "min": 0,
+        "editable": True,
+        "restart_required": False,
+        "description": "Global live model token budget across invocations (0 = unlimited)",
+    },
 }
 
 EDITABLE_KEYS = frozenset(k for k, d in CATALOG.items() if d["editable"])
@@ -247,6 +282,9 @@ def validate_value(key: str, raw: Any) -> Any:
                 raise ValueError(
                     "public URL must use https with a host, no userinfo, and no fragment"
                 )
+        if key == "MODEL_PROVIDER_BASE_URL" and raw:
+            from company.model_provider import validate_base_url
+            return validate_base_url(raw)
         return raw
     if kind == "bool":
         return _coerce_bool(raw)
