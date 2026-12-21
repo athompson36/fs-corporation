@@ -966,6 +966,17 @@ def _complete_openai(
     }
 
 
+_ANTHROPIC_ADAPTIVE_RE = re.compile(
+    r"claude-(?:sonnet|opus|haiku)-(?:[5-9](?:-|$)|4-[6-9](?:-|$))",
+    re.IGNORECASE,
+)
+
+
+def _anthropic_uses_adaptive_thinking(model: str) -> bool:
+    """Claude 4.6+ and Claude 5+ reject thinking.type='enabled' and require adaptive thinking."""
+    return bool(_ANTHROPIC_ADAPTIVE_RE.search(model or ""))
+
+
 def _complete_anthropic(
     profile_id: str, profile: dict, prompt: str, *, default_rate: int | None = None
 ) -> dict:
@@ -988,10 +999,17 @@ def _complete_anthropic(
         "messages": [{"role": "user", "content": prompt}],
     }
     if thinking != "off":
-        budget = THINKING_TOKEN_BUDGETS[thinking]
-        body["thinking"] = {"type": "enabled", "budget_tokens": budget}
-        if body["max_tokens"] <= budget:
-            body["max_tokens"] = budget + 1024
+        if _anthropic_uses_adaptive_thinking(model):
+            effort = {"low": "low", "medium": "medium", "high": "high", "max": "high"}.get(thinking, "medium")
+            body["thinking"] = {"type": "adaptive"}
+            body["output_config"] = {"effort": effort}
+            if body["max_tokens"] < 2048:
+                body["max_tokens"] = 2048
+        else:
+            budget = THINKING_TOKEN_BUDGETS[thinking]
+            body["thinking"] = {"type": "enabled", "budget_tokens": budget}
+            if body["max_tokens"] <= budget:
+                body["max_tokens"] = budget + 1024
     with httpx.Client(timeout=120.0) as client:
         response = client.post(
             f"{base_url}/v1/messages",

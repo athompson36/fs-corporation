@@ -60,15 +60,16 @@ def _discover_fallback_model_id(body: dict[str, Any]) -> str | None:
     if not models:
         return None
     if provider == "gemini":
-        preferred = [m for m in models if "gemini-" in m.lower() and "preview" not in m.lower() and "exp" not in m.lower()]
-        pool = preferred or [m for m in models if "gemini-" in m.lower()] or models
-        # Prefer flash/pro latest version alphabetically reversed (e.g. gemini-3.8-flash > gemini-2.5-flash)
-        pool.sort(key=lambda s: ("flash" in s.lower() or "pro" in s.lower(), s), reverse=True)
+        concrete = [m for m in models if "gemini-" in m.lower() and not m.lower().endswith("-latest")]
+        flash_pool = [m for m in concrete if "flash" in m.lower() and "lite" not in m.lower()]
+        pool = flash_pool or concrete or models
+        # Prefer flash models with generous quota (e.g. gemini-3-flash-preview) ahead of -latest aliases
+        pool.sort(key=lambda s: ("preview" in s.lower(), "flash" in s.lower(), s), reverse=True)
         return pool[0]
     if provider == "anthropic":
         preferred = [m for m in models if "claude-sonnet" in m.lower() or "claude-opus" in m.lower()]
         pool = preferred or models
-        pool.sort(reverse=True)
+        pool.sort(key=lambda s: ("sonnet" in s.lower(), s), reverse=True)
         return pool[0]
     preferred = [m for m in models if any(k in m.lower() for k in ("gpt-4o", "gpt-5", "gpt-4.1"))]
     pool = preferred or models
@@ -121,7 +122,7 @@ def _model_quality_rank(profile: dict[str, Any]) -> tuple[int, int, int, str]:
     model = str(body.get("model") or "").lower()
     is_stable = 0 if any(tok in model for tok in ("preview", "-exp", "experimental")) else 1
     tier = 40
-    if any(k in model for k in ("claude-opus", "claude-sonnet-4", "gemini-2.5-pro", "gpt-5", "o3", "gpt-4.1", "gemini-3")):
+    if any(k in model for k in ("claude-opus", "claude-sonnet-5", "claude-sonnet-4", "gemini-2.5-pro", "gpt-5", "o3", "gpt-4.1", "gemini-3")):
         tier = 100
     elif any(k in model for k in ("gemini-2.5-flash", "claude-3-7", "claude-3-5", "gpt-4o", "deepseek-reasoner", "grok-3")):
         tier = 85
@@ -544,7 +545,9 @@ def generate_candidates(
         try_body = candidate_prof.get("body") or {}
         try_provider = str(try_body.get("provider") or "").lower()
         overrides: dict[str, Any] = {
-            "max_tokens": max(int(try_body.get("max_tokens") or 0), 3072),
+            "max_tokens": max(int(try_body.get("max_tokens") or 0), 4096),
+            # Structured JSON candidate profiles do not need heavy reasoning budgets that can truncate JSON
+            "thinking_level": "off",
         }
         if try_provider == "gemini":
             overrides["response_mime_type"] = "application/json"

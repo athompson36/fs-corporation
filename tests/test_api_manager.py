@@ -64,6 +64,19 @@ class ApiManagerAndTokenBudgetTests(AmbientEnvIsolatedTestCase):
         self.assertEqual(sent_anth["thinking"], {"type": "enabled", "budget_tokens": 10240})
         self.assertGreater(sent_anth["max_tokens"], 10240)
 
+        # Anthropic Claude 4.6+ / 5+: uses adaptive thinking + output_config.effort
+        with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-ant-test"}, clear=False):
+            out5 = complete(
+                "cl5",
+                {"provider": "anthropic", "model": "claude-sonnet-5-6", "thinking_level": "medium", "max_tokens": 512},
+                "solve",
+            )
+        self.assertEqual(out5["thinking_level"], "medium")
+        sent_anth5 = post.call_args.kwargs["json"]
+        self.assertEqual(sent_anth5["thinking"], {"type": "adaptive"})
+        self.assertEqual(sent_anth5["output_config"], {"effort": "medium"})
+        self.assertGreaterEqual(sent_anth5["max_tokens"], 2048)
+
         # Gemini: sends generationConfig.thinkingConfig.thinkingBudget
         resp.json.return_value = {
             "candidates": [{"content": {"parts": [{"text": "gem ok"}]}}],
