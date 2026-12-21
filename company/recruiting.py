@@ -24,7 +24,56 @@ from company.model_provider import (
     LIVE_PROVIDERS,
     LOCAL_KEYLESS_PROVIDERS,
     credential_is_configured,
+    list_provider_models,
 )
+
+
+_NON_CHAT_MODEL_TOKENS = (
+    "tts", "transcribe", "whisper", "embedding", "embed", "imagen",
+    "veo", "audio", "realtime", "moderation", "dall-e", "babbage", "davinci",
+    "aqa", "bisect", "robotics", "computer-use", "customtools",
+)
+
+
+def _discover_fallback_model_id(body: dict[str, Any]) -> str | None:
+    """When a configured model id returns 404, query the provider /models catalog for a live text model."""
+    provider = str(body.get("provider") or "").lower()
+    if provider not in ("gemini", "anthropic", "openai", "openai-compatible"):
+        return None
+    try:
+        cat = list_provider_models(
+            provider,
+            base_url=body.get("base_url"),
+            credential_ref=body.get("credential_ref"),
+            headers=body.get("headers"),
+        )
+    except Exception:
+        return None
+    if not cat.get("ok"):
+        return None
+    models = [
+        m for m in (cat.get("models") or [])
+        if isinstance(m, str)
+        and m.strip()
+        and not any(bad in m.lower() for bad in _NON_CHAT_MODEL_TOKENS)
+    ]
+    if not models:
+        return None
+    if provider == "gemini":
+        preferred = [m for m in models if "gemini-" in m.lower() and "preview" not in m.lower() and "exp" not in m.lower()]
+        pool = preferred or [m for m in models if "gemini-" in m.lower()] or models
+        # Prefer flash/pro latest version alphabetically reversed (e.g. gemini-3.8-flash > gemini-2.5-flash)
+        pool.sort(key=lambda s: ("flash" in s.lower() or "pro" in s.lower(), s), reverse=True)
+        return pool[0]
+    if provider == "anthropic":
+        preferred = [m for m in models if "claude-sonnet" in m.lower() or "claude-opus" in m.lower()]
+        pool = preferred or models
+        pool.sort(reverse=True)
+        return pool[0]
+    preferred = [m for m in models if any(k in m.lower() for k in ("gpt-4o", "gpt-5", "gpt-4.1"))]
+    pool = preferred or models
+    pool.sort(reverse=True)
+    return pool[0]
 
 
 class ProviderGenerationError(RuntimeError):
@@ -521,6 +570,32 @@ def generate_candidates(
             # Spend/token cap on this profile: continue if another profile is available
             attempts.append({"profile_id": try_pid, "status": 403, "error": "usage limit reached"})
             continue
+        except LookupError as exc:
+            # Model ID retired/404 on provider: try a live-discovered model on same provider before moving on
+            attempts.append({"profile_id": try_pid, "status": 404, "error": str(exc)[:220]})
+            alt_model = _discover_fallback_model_id(try_body)
+            if alt_model and alt_model != try_body.get("model"):
+                alt_overrides = dict(overrides, model=alt_model)
+                alt_reg = {
+                    "profiles": {
+                        k: (dict(v, **alt_overrides) if k == try_pid else v)
+                        for k, v in registry.get("profiles", {}).items()
+                    }
+                }
+                try:
+                    res = company.invoke_model(try_pid, prompt, alt_reg)
+                    parsed = _extract_json_block(res.get("text") or "")
+                    items = parsed.get("candidates") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else None)
+                    if isinstance(items, list) and items:
+                        best_profile = candidate_prof
+                        best_pid = try_pid
+                        best_body = dict(try_body, model=alt_model)
+                        llm_result = res
+                        raw_items = items
+                        break
+                except Exception as alt_exc:
+                    attempts.append({"profile_id": f"{try_pid}({alt_model})", "status": 502, "error": str(alt_exc)[:220]})
+            continue
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code if exc.response is not None else 502
             attempts.append({"profile_id": try_pid, "status": code, "error": str(exc)[:220]})
@@ -930,6 +1005,24 @@ def interact_with_employee(
             break
         except PermissionError:
             attempts.append({"profile_id": try_pid, "status": 403, "error": "usage limit reached"})
+            continue
+        except LookupError as exc:
+            attempts.append({"profile_id": try_pid, "status": 404, "error": str(exc)[:220]})
+            alt_model = _discover_fallback_model_id(try_body)
+            if alt_model and alt_model != try_body.get("model"):
+                alt_reg = {
+                    "profiles": {
+                        k: (dict(v, model=alt_model) if k == try_pid else v)
+                        for k, v in registry.get("profiles", {}).items()
+                    }
+                }
+                try:
+                    llm_result = company.invoke_model(try_pid, prompt, alt_reg)
+                    chosen_pid = try_pid
+                    chosen_model = alt_model
+                    break
+                except Exception as alt_exc:
+                    attempts.append({"profile_id": f"{try_pid}({alt_model})", "status": 502, "error": str(alt_exc)[:220]})
             continue
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code if exc.response is not None else 502

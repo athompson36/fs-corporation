@@ -452,6 +452,18 @@ class RecruitingAndUsdLimitsTests(unittest.TestCase):
         self.assertEqual(len(res["failover_attempts"]), 1)
         self.assertEqual(res["failover_attempts"][0]["status"], 429)
 
+        # 2b) Simulate HTTP 404 (LookupError retired model) on primary model -> automatic failover succeeds 200!
+        self.mock_gemini.fail_models = {"gemini-2.5-pro": 404}
+        gen404 = self.client.post(
+            "/api/v1/recruiting/generate-candidates",
+            headers=self.hdr,
+            json={"payload": {"count": 1}},
+        )
+        self.assertEqual(gen404.status_code, 200, gen404.text)
+        res404 = gen404.json()["result"]
+        self.assertEqual(res404["profile_id"], "google-gemini-flash")
+        self.assertEqual(res404["failover_attempts"][0]["status"], 404)
+
         # 3) Simulate ALL models returning 429 -> structured HTTP 429 (NEVER HTTP 500)
         self.mock_gemini.fail_models = {
             "gemini-2.5-pro": 429,
