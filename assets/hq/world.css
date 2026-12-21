@@ -53,6 +53,7 @@
   z-index: 90 !important;
   width: 100vw !important;
   height: 100vh !important;
+  height: 100dvh !important;
   min-height: 0 !important;
   border-radius: 0 !important;
   border: 0 !important;
@@ -834,4 +835,59 @@
 }
 @media (max-width: 900px) {
   .cfg-role-row, .cfg-setting-row { grid-template-columns: 1fr; }
+}
+
+/* Mobile Web App 3D HUD bottom-sheet so zoomed room & speaking sprites remain visible */
+@media (max-width: 768px) {
+  .hq-3d-hud-panel {
+    top: auto;
+    left: 0.45rem;
+    right: 0.45rem;
+    bottom: 2.15rem;
+    width: auto;
+    max-height: 58%;
+    border-radius: 0.85rem;
+  }
+  .hq-3d-hud-head {
+    padding: 0.55rem 0.7rem;
+  }
+  .hq-3d-hud-body {
+    padding: 0.55rem 0.7rem;
+  }
+  .hq-chat-log {
+    max-height: 9.5rem;
+  }
+  .hq-3d-live-feed {
+    left: 0.45rem;
+    right: 0.45rem;
+    bottom: 2.35rem;
+    width: auto;
+    max-height: 5.2rem;
+  }
+  .hq-ticker {
+    gap: 0.45rem;
+    padding: 0.28rem 0.55rem;
+    font-size: 0.68rem;
+  }
+  .hq-ticker > * {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .hq-stage.has-hud-open .hq-3d-live-feed,
+  .hq-stage.has-hud-open .hq-minimap {
+    display: none;
+  }
+  .hq-hud-top {
+    top: 0.4rem;
+    left: 0.4rem;
+    right: 0.4rem;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .hq-hud-pill {
+    font-size: 0.7rem;
+    padding: 0.18rem 0.5rem;
+  }
 }

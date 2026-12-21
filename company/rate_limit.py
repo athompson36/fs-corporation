@@ -11,7 +11,15 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 
-EXEMPT_PATHS = frozenset({"/", "/desk", "/welcome", "/api/v1/health", "/api/v1/auth/mode"})
+EXEMPT_PATHS = frozenset({
+    "/",
+    "/desk",
+    "/welcome",
+    "/favicon.ico",
+    "/desk-manifest.webmanifest",
+    "/api/v1/health",
+    "/api/v1/auth/mode",
+})
 # /static/* is unauthenticated CSS; middleware skips rate limits when no bearer identity.
 
 UNAUTH_LIMITED_PATHS = frozenset({

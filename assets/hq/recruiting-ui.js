@@ -26,6 +26,7 @@
       canWrite: false,
       apiConnected: false,
       bestModel: null,
+      availableModels: [],
       openings: [],
       candidates: [],
       spriteSets: [],
@@ -86,6 +87,26 @@
       if (genBtn) {
         genBtn.disabled = !(state.canWrite && ready);
       }
+    }
+
+    function populateModelsSelect() {
+      const sel = document.getElementById('recruiting-model-select');
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = '';
+      const autoOpt = document.createElement('option');
+      autoOpt.value = '';
+      autoOpt.textContent = state.bestModel
+        ? `Auto — ${state.bestModel.profile_id} (with failover)`
+        : 'Auto — Best Available (Failover)';
+      sel.appendChild(autoOpt);
+      (state.availableModels || []).forEach((m) => {
+        const opt = document.createElement('option');
+        opt.value = m.profile_id;
+        opt.textContent = `${m.profile_id} (${m.model || m.provider})`;
+        if (prev && prev === m.profile_id) opt.selected = true;
+        sel.appendChild(opt);
+      });
     }
 
     function populateOpeningsSelect(selectEl, selectedDept, selectedPos, includeAny) {
@@ -476,19 +497,24 @@
           const btn = document.getElementById('recruiting-generate-btn');
           const openVal = document.getElementById('recruiting-opening-select')?.value || '';
           const parsed = parseOpeningValue(openVal);
+          const selectedModel = (document.getElementById('recruiting-model-select')?.value || '').trim();
           const count = parseInt(document.getElementById('recruiting-count')?.value || '3', 10) || 3;
           const focus = (document.getElementById('recruiting-focus')?.value || '').trim();
           if (btn) btn.disabled = true;
-          setStatus(`Generating ${count} AI candidate(s) using ${state.bestModel ? state.bestModel.profile_id : 'best active model'}…`);
+          const modelLabel = selectedModel || (state.bestModel ? state.bestModel.profile_id : 'best active model');
+          setStatus(`Generating ${count} AI candidate(s) using ${modelLabel}…`);
           try {
             const payload = { count };
             if (parsed.department_id) payload.department_id = parsed.department_id;
             if (parsed.position_id) payload.position_id = parsed.position_id;
             if (focus) payload.focus_notes = focus;
+            if (selectedModel) payload.profile_id = selectedModel;
             const wrapped = await apiCmd('POST', '/api/v1/recruiting/generate-candidates', payload, 'rec-gen');
             const out = wrapped.result || wrapped;
             const created = (out.candidates || []).length;
-            setStatus(`Generated ${created} applicant(s) via ${out.profile_id || out.model_profile_id || 'AI'} (${out.usage_tokens || out.tokens_used || 0} tokens). Click "Customize & Hire" on any candidate!`);
+            const failCount = (out.failover_attempts || []).length;
+            const failNote = failCount ? ` (auto-failed over after ${failCount} provider error${failCount > 1 ? 's' : ''})` : '';
+            setStatus(`Generated ${created} applicant(s) via ${out.profile_id || out.model_profile_id || 'AI'} (${out.usage_tokens || out.tokens_used || 0} tokens)${failNote}. Click "Customize & Hire" on any candidate!`);
             await refresh();
           } catch (err) {
             setStatus('Generation failed: ' + (err.message || err));
@@ -570,9 +596,11 @@
           const seen = new Set(vacant.map((o) => o.position_id));
           state.openings = vacant.concat(allPos.filter((p) => !seen.has(p.position_id)));
           state.bestModel = opRes.best_model || null;
+          state.availableModels = opRes.available_models || (state.bestModel ? [state.bestModel] : []);
           const connObj = opRes.api_connection || {};
-          state.apiConnected = Boolean((opRes.api_connected || connObj.connected) && opRes.best_model);
+          state.apiConnected = Boolean((opRes.api_connected || connObj.connected) && state.bestModel);
           populateOpeningsSelect(document.getElementById('recruiting-opening-select'), null, null, true);
+          populateModelsSelect();
         }
         if (candRes) {
           state.candidates = candRes.candidates || [];

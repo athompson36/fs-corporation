@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -39,36 +40,41 @@ DESK_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8"/>
 <title>FS-Corporation — CEO desk</title>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 <meta name="theme-color" content="#070b14"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="FS-Corp Desk"/>
+<link rel="manifest" href="/desk-manifest.webmanifest"/>
 <link rel="icon" type="image/svg+xml" href="/favicon.ico"/>
+<link rel="apple-touch-icon" href="/favicon.ico"/>
 <link rel="stylesheet" href="/static/cosmic-glass-tokens.css"/>
 <link rel="stylesheet" href="/static/brand-fonts.css"/>
 <link rel="stylesheet" href="/static/hq/world.css"/>
 <style>
 * { box-sizing: border-box; }
 body { font-family: var(--font-body); background: radial-gradient(1200px 600px at 10% -10%, #12203a 0%, var(--midnight) 55%); color: var(--soft); margin: 0; }
-.shell { display: grid; grid-template-columns: 13rem 1fr; min-height: 100vh; }
-.rail { background: var(--midnight-elev); border-right: 1px solid var(--glass-border); padding: 1.1rem 0.9rem; position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; }
-.brand { font-family: var(--font-display); font-weight: 700; letter-spacing: 0.04em; margin: 0 0 1rem; color: var(--soft); }
-.rail nav { display: flex; flex-direction: column; gap: var(--space-1, 0.25rem); flex: 1; }
-.desk-version { margin-top: auto; padding-top: var(--space-3, 0.75rem); font-size: 0.75rem; }
-.rail a { color: var(--soft); text-decoration: none; padding: 0.45rem 0.65rem; border-radius: 0.65rem; font-size: 0.92rem; }
+.shell { display: flex; flex-direction: column; min-height: 100dvh; }
+.rail { background: var(--midnight-elev); border-top: 1px solid var(--glass-border); padding: 1.4rem 1.5rem calc(1.5rem + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 1rem; margin-top: auto; }
+.brand { font-family: var(--font-display); font-weight: 700; letter-spacing: 0.04em; margin: 0; color: var(--soft); }
+.rail nav { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.9rem 1.25rem; }
+.desk-version { margin: 0; padding-top: var(--space-3, 0.75rem); font-size: 0.75rem; }
+.rail a { color: var(--soft); text-decoration: none; padding: 0.35rem 0.55rem; border-radius: 0.55rem; font-size: 0.86rem; }
 .rail a:hover, .rail a:focus-visible { background: rgba(59,130,246,0.16); box-shadow: inset 0 0 0 1px var(--cosmic); }
-.rail-group { display: flex; flex-direction: column; gap: 0.15rem; margin: 0 0 0.55rem; }
+.rail-group { display: flex; flex-direction: column; gap: 0.15rem; margin: 0; min-width: 0; }
 .rail-group-label {
   font-size: 0.72rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
-  padding: 0.15rem 0.65rem 0.2rem;
+  padding: 0.15rem 0.55rem 0.25rem;
 }
-.rail-group a { padding-left: 0.9rem; font-size: 0.88rem; }
+.rail-group a { padding-left: 0.55rem; font-size: 0.85rem; }
 @media (max-width: 840px) {
-  .rail-group { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.2rem; margin: 0 0 0.35rem; }
-  .rail-group-label { width: 100%; padding-bottom: 0; }
+  .rail nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.workspace { padding: 1.25rem 1.5rem 2rem; min-width: 0; overflow-x: hidden; }
+.workspace { flex: 1 0 auto; padding: 1.25rem 1.5rem 2rem; width: 100%; min-width: 0; overflow-x: hidden; }
 .lede { color: var(--muted); margin: 0 0 1rem; }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
 .metric .value { font-size: 1.8rem; font-weight: 700; letter-spacing: 0.04em; }
@@ -98,9 +104,6 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 @keyframes iso-rise { from { transform: translateY(8px); opacity: 0.4; } to { transform: none; opacity: 1; } }
 @keyframes activity-pulse { 50% { transform: scale(1.35); opacity: 0.7; } }
 @media (max-width: 840px) {
-  .shell { grid-template-columns: 1fr; }
-  .rail { position: static; height: auto; display: block; }
-  .rail nav { flex-direction: row; flex-wrap: wrap; }
   .metrics, .desk-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -111,50 +114,9 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </head>
 <body data-theme="cosmic-glass">
 <div class="shell">
-<aside class="rail" id="sidebar">
-<p class="brand">FS-Corporation</p>
-<nav aria-label="Primary">
-<div class="rail-group" role="group" aria-labelledby="rail-home">
-<span id="rail-home" class="rail-group-label">Home</span>
-<a href="#desk">CEO desk</a>
-<a href="#decisions">Decisions</a>
-<a href="#consultant">Consultant</a>
-<a href="#hq">Headquarters</a>
-<a href="#status">Status</a>
-<a href="#governance">Governance</a>
-</div>
-<div class="rail-group" role="group" aria-labelledby="rail-work">
-<span id="rail-work" class="rail-group-label">Work</span>
-<a href="#scorecard">Scorecard</a>
-<a href="#projects">Projects</a>
-<a href="#cross-department">Cross-department</a>
-<a href="#corporate-upgrades">Corporate upgrades</a>
-<a href="#people">People &amp; staffing</a>
-</div>
-<div class="rail-group" role="group" aria-labelledby="rail-people">
-<span id="rail-people" class="rail-group-label">People</span>
-<a href="#recruiting-office">AI Recruiting Office</a>
-<a href="#departments">Organization</a>
-<a href="#head-inbox">Head inbox</a>
-</div>
-<div class="rail-group" role="group" aria-labelledby="rail-money">
-<span id="rail-money" class="rail-group-label">Money</span>
-<a href="#budget">Finance</a>
-</div>
-<div class="rail-group" role="group" aria-labelledby="rail-more">
-<span id="rail-more" class="rail-group-label">More</span>
-<a href="#intelligence">Intelligence</a>
-<a href="#diagnostics">Diagnostics</a>
-<a href="#activity">Activity</a>
-<a href="#pairing">Phone pairing</a>
-<a href="#agent-routing">Agent APIs &amp; roles</a>
-<a href="#settings">Settings &amp; config</a>
-</div>
-</nav>
-<p class="muted desk-version" id="desk-version" aria-live="polite"></p>
-</aside>
 <main class="workspace">
-<header>
+<header class="desk-top-header">
+<p class="desk-top-brand">FS-Corporation</p>
 <h1 id="desk">CEO desk</h1>
 <p class="lede">A clear view of persisted company state. Occupancy is not running-model count.</p>
 </header>
@@ -563,6 +525,10 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div>
 <label for="recruiting-opening-select">Target job opening</label>
 <select id="recruiting-opening-select"><option value="">Loading openings…</option></select>
+</div>
+<div>
+<label for="recruiting-model-select">AI Model</label>
+<select id="recruiting-model-select"><option value="">Auto — Best Available (Failover)</option></select>
 </div>
 <div>
 <label for="recruiting-count">Applicants</label>
@@ -1088,6 +1054,52 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </div>
 </section>
 </main>
+<footer class="rail sitemap-footer" id="sidebar" aria-label="CEO Desk Sitemap">
+<div class="sitemap-inner">
+<div class="sitemap-head">
+<p class="brand">FS-Corporation</p>
+<p class="muted desk-version" id="desk-version" aria-live="polite"></p>
+</div>
+<nav aria-label="Sitemap">
+<div class="rail-group" role="group" aria-labelledby="rail-home">
+<span id="rail-home" class="rail-group-label">Home</span>
+<a href="#desk">CEO desk</a>
+<a href="#decisions">Decisions</a>
+<a href="#consultant">Consultant</a>
+<a href="#hq">Headquarters</a>
+<a href="#status">Status</a>
+<a href="#governance">Governance</a>
+</div>
+<div class="rail-group" role="group" aria-labelledby="rail-work">
+<span id="rail-work" class="rail-group-label">Work</span>
+<a href="#scorecard">Scorecard</a>
+<a href="#projects">Projects</a>
+<a href="#cross-department">Cross-department</a>
+<a href="#corporate-upgrades">Corporate upgrades</a>
+<a href="#people">People &amp; staffing</a>
+</div>
+<div class="rail-group" role="group" aria-labelledby="rail-people">
+<span id="rail-people" class="rail-group-label">People</span>
+<a href="#recruiting-office">AI Recruiting Office</a>
+<a href="#departments">Organization</a>
+<a href="#head-inbox">Head inbox</a>
+</div>
+<div class="rail-group" role="group" aria-labelledby="rail-money">
+<span id="rail-money" class="rail-group-label">Money</span>
+<a href="#budget">Finance</a>
+</div>
+<div class="rail-group" role="group" aria-labelledby="rail-more">
+<span id="rail-more" class="rail-group-label">More</span>
+<a href="#intelligence">Intelligence</a>
+<a href="#diagnostics">Diagnostics</a>
+<a href="#activity">Activity</a>
+<a href="#pairing">Phone pairing</a>
+<a href="#agent-routing">Agent APIs &amp; roles</a>
+<a href="#settings">Settings &amp; config</a>
+</div>
+</nav>
+</div>
+</footer>
 </div>
 <div id="fstech-auth-overlay" hidden class="fstech-auth-overlay">
 <div class="glass" style="max-width:440px;width:100%;padding:1.65rem;border-color:rgba(56,189,248,0.4);box-shadow:0 24px 70px rgba(0,0,0,0.6)">
@@ -3451,9 +3463,15 @@ WELCOME_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8"/>
 <title>FS-Corporation</title>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 <meta name="theme-color" content="#070b14"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="FS-Corp Desk"/>
+<link rel="manifest" href="/desk-manifest.webmanifest"/>
 <link rel="icon" type="image/svg+xml" href="/favicon.ico"/>
+<link rel="apple-touch-icon" href="/favicon.ico"/>
 <link rel="stylesheet" href="/static/cosmic-glass-tokens.css"/>
 <link rel="stylesheet" href="/static/brand-fonts.css"/>
 <link rel="preload" href="/static/fonts/syne-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin/>
@@ -3618,6 +3636,7 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         req_hash = digest({"payload": payload})
 
         def execute():
+            from company.recruiting import ProviderGenerationError
             try:
                 result, code = handler()
             except PermissionError as exc:
@@ -3626,6 +3645,14 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
                 raise HTTPException(status_code=501, detail=str(exc)) from exc
             except LookupError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except ProviderGenerationError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            except httpx.HTTPStatusError as exc:
+                code = exc.response.status_code if exc.response is not None else 502
+                status_out = 429 if code == 429 else 502
+                raise HTTPException(status_code=status_out, detail=str(exc)) from exc
+            except httpx.HTTPError as exc:
+                raise HTTPException(status_code=502, detail=f"Upstream AI provider error: {exc}") from exc
             except ValueError as exc:
                 text = str(exc)
                 if "Stale" in text or "stale" in text or "rebase" in text:
@@ -3689,6 +3716,33 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
             '</svg>'
         )
         return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+    @app.get("/desk-manifest.webmanifest")
+    def desk_manifest():
+        manifest = {
+            "name": "FS-Corporation CEO Desk",
+            "short_name": "FS-Corp Desk",
+            "description": "Persistent AI company command center, 3D HQ floorplan, and AI Recruiting Office.",
+            "start_url": "/desk",
+            "scope": "/",
+            "display": "standalone",
+            "orientation": "any",
+            "background_color": "#070b14",
+            "theme_color": "#070b14",
+            "icons": [
+                {
+                    "src": "/favicon.ico",
+                    "sizes": "any",
+                    "type": "image/svg+xml",
+                    "purpose": "any maskable",
+                }
+            ],
+        }
+        return Response(
+            content=json.dumps(manifest),
+            media_type="application/manifest+json",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     @app.get("/api/v1/health")
     def health():
@@ -5700,21 +5754,32 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         ident = principal(authorization)
         scoped(ident, "organization.read")
         from company.auto_bootstrap import api_connection_status
-        from company.recruiting import list_openings, select_best_active_model
+        from company.recruiting import list_openings, select_ranked_active_models
         openings = list_openings(company)
         conn = api_connection_status(company)
         best_model = None
+        available_models = []
         if conn.get("connected"):
             try:
-                best_prof, _ = select_best_active_model(company)
-                best_model = {
-                    "profile_id": best_prof["id"],
-                    "provider": (best_prof.get("body") or {}).get("provider"),
-                    "model": (best_prof.get("body") or {}).get("model"),
-                }
+                ranked, _ = select_ranked_active_models(company)
+                available_models = [
+                    {
+                        "profile_id": p["id"],
+                        "provider": (p.get("body") or {}).get("provider"),
+                        "model": (p.get("body") or {}).get("model"),
+                    }
+                    for p in ranked
+                ]
+                best_model = available_models[0] if available_models else None
             except PermissionError:
                 best_model = None
-        return {**openings, "api_connection": conn, "best_model": best_model}
+                available_models = []
+        return {
+            **openings,
+            "api_connection": conn,
+            "best_model": best_model,
+            "available_models": available_models,
+        }
 
     @app.get("/api/v1/recruiting/candidates")
     def recruiting_candidates_route(

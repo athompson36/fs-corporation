@@ -1335,24 +1335,72 @@
       return null;
     }
 
-    // Mouse / pointer controls
+    // Mouse / pointer + multi-touch pinch-to-zoom controls
+    const activePointers = new Map();
+    let pinchStartDist = 0;
+    let pinchLastCenter = null;
+
+    function getTwoPointers() {
+      const vals = Array.from(activePointers.values());
+      return vals.length >= 2 ? [vals[0], vals[1]] : null;
+    }
+
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      state.autoOrbit = false;
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+
+      const pair = getTwoPointers();
+      if (pair) {
+        // Two-finger pinch-to-zoom & pan on mobile/touchscreens
+        state.dragging = false;
+        state.dragMoved = true;
+        pinchStartDist = Math.hypot(pair[1].x - pair[0].x, pair[1].y - pair[0].y) || 1;
+        pinchLastCenter = { x: (pair[0].x + pair[1].x) * 0.5, y: (pair[0].y + pair[1].y) * 0.5 };
+        canvas.classList.add('is-panning');
+        return;
+      }
+
       state.dragging = true;
       state.dragMoved = false;
       state.dragMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
       state.lastX = e.clientX;
       state.lastY = e.clientY;
-      state.autoOrbit = false;
-      canvas.setPointerCapture(e.pointerId);
       canvas.classList.add('is-panning');
     });
 
     canvas.addEventListener('pointermove', (e) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      const pair = getTwoPointers();
+      if (pair) {
+        const dist = Math.hypot(pair[1].x - pair[0].x, pair[1].y - pair[0].y) || 1;
+        const center = { x: (pair[0].x + pair[1].x) * 0.5, y: (pair[0].y + pair[1].y) * 0.5 };
+        if (pinchStartDist > 0) {
+          const ratio = pinchStartDist / dist;
+          state.target.dist = Math.max(3.6, Math.min(44, state.target.dist * ratio));
+        }
+        if (pinchLastCenter) {
+          const dx = center.x - pinchLastCenter.x;
+          const dy = center.y - pinchLastCenter.y;
+          const scale = state.target.dist * 0.0022;
+          const cy = Math.cos(state.target.yaw);
+          const sy = Math.sin(state.target.yaw);
+          state.target.tx -= (dx * cy + dy * sy) * scale;
+          state.target.tz -= (-dx * sy + dy * cy) * scale;
+        }
+        pinchStartDist = dist;
+        pinchLastCenter = center;
+        state.dragMoved = true;
+        return;
+      }
+
       if (state.dragging) {
         const dx = e.clientX - state.lastX;
         const dy = e.clientY - state.lastY;
-        if (Math.hypot(dx, dy) > 2) state.dragMoved = true;
+        if (Math.hypot(dx, dy) > 4) state.dragMoved = true;
         state.lastX = e.clientX;
         state.lastY = e.clientY;
         if (state.dragMode === 'orbit') {
@@ -1376,12 +1424,25 @@
       onHoverInfo(hit, e);
     });
 
-    canvas.addEventListener('pointerup', (e) => {
+    function endPointer(e, allowTap) {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) {
+        pinchStartDist = 0;
+        pinchLastCenter = null;
+      }
       const wasDrag = state.dragMoved;
-      state.dragging = false;
-      canvas.classList.remove('is-panning');
+      if (activePointers.size === 0) {
+        state.dragging = false;
+        canvas.classList.remove('is-panning');
+      } else if (activePointers.size === 1) {
+        const remaining = Array.from(activePointers.values())[0];
+        state.dragging = true;
+        state.dragMode = 'orbit';
+        state.lastX = remaining.x;
+        state.lastY = remaining.y;
+      }
       try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
-      if (!wasDrag) {
+      if (allowTap && !wasDrag && activePointers.size === 0) {
         const hit = hitTest(e.clientX, e.clientY);
         if (!hit) return;
         if (hit.kind === 'worker') {
@@ -1397,7 +1458,10 @@
           onArchitectCell(hit.gx, hit.gy);
         }
       }
-    });
+    }
+
+    canvas.addEventListener('pointerup', (e) => endPointer(e, true));
+    canvas.addEventListener('pointercancel', (e) => endPointer(e, false));
 
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();

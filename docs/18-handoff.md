@@ -1,9 +1,19 @@
 # Current handoff
 
-Date: 2026-12-21. Version: **0.3.93**. State: **AI Recruiting Office, Simple `$ USD` Per-Connection
-API Usage Limits, Organized Tab-Grouped CEO Desk, Enhanced Resizable / Full-Screen Interactive 3D HQ
-(Room Zoom + Live Meetings + Direct Employee AI Chat), Native `fs-tech.io` SSO, Rebuilt Installers,
-Live `fs-dev` Docker Deployment & Updated `fs-tech.io` Live Demo / Downloads Vault complete.**
+Date: 2026-12-21. Version: **0.3.94**. State: **AI Recruiting Office Multi-Provider Failover & Stable-Model Priority (no HTTP 500 on provider quota errors), Bottom Sitemap Footer (`Home · Work · People · Money · More`), Standalone Mobile Web-App UX (PWA manifest, bottom-sheet 3D HUD, two-finger pinch-to-zoom, 0px mobile overflow), Rebuilt v0.3.94 Installers & Downloads Vault, Live `fs-dev` Deployment, Mobile-Ready `service-department.fs-tech.io`, and Full `fs-tech.io` PC + Mobile Formatting complete.**
+
+## Implemented in 0.3.94 (ADR-083)
+
+- **AI Recruiting Office Multi-Provider Failover & Clean HTTP Mapping (`company/recruiting.py`, `company/service.py`, `assets/hq/recruiting-ui.js`):**
+  - Fixed live HTTP 500 Internal Server Error when preview Gemini models (`gemini-3.1-pro-preview`) hit quota exhaustion (`HTTP 429`): `_model_quality_rank()` now prioritizes stable production models (`claude-sonnet-4`, `claude-opus`, `gemini-2.5-pro`, `gpt-5`, `gpt-4.1`, `gpt-4o`, `gemini-2.5-flash`) ahead of `-preview`/`-exp` tiers.
+  - Added `select_ranked_active_models()` and automatic failover across all credential-ready, non-exhausted AI connections in both `generate_candidates()` (with `max_tokens >= 3072` and Gemini `response_mime_type: application/json`) and `interact_with_employee()`.
+  - Added `ProviderGenerationError` and mapped upstream `httpx.HTTPStatusError`/`httpx.HTTPError` cleanly to HTTP `429` or `502` JSON in `service.py` `run()` (never raw HTTP `500`).
+  - Exposed `available_models` on `GET /api/v1/recruiting/openings` and added an optional `#recruiting-model-select` (`Auto — Best Available (Failover)`) picker in CEO Desk Recruiting Office.
+- **Bottom Sitemap Footer (`company/service.py`, `assets/hq/desk-ui.css`):**
+  - Relocated `#sidebar` (`Home · Work · People · Money · More` + `#desk-version`) from the top/left `<aside>` to a full-width responsive 5-column `<footer class="rail sitemap-footer" id="sidebar">` below `</main>`, giving the CEO Desk full-width workspace clarity while preserving every DOM anchor and five-domain IA test.
+- **Standalone Mobile Web-App Experience (`company/service.py`, `company/rate_limit.py`, `assets/hq/desk-ui.css`, `assets/hq/world.css`, `assets/hq/world-3d.js`):**
+  - Added `GET /desk-manifest.webmanifest` (`display: "standalone"`, rate-limit exempt) and mobile web-app `<meta>` tags (`viewport-fit=cover`, `apple-mobile-web-app-capable`, `mobile-web-app-capable`) to `DESK_HTML` and `WELCOME_HTML`.
+  - Added responsive mobile web-app polish (`390×844` and `360×800`, `0px` horizontal overflow across all tabs): horizontally scrollable tab/toolbar strips, compact 3-up KPI row, mobile bottom-sheet `.hq-3d-hud-panel`, `100dvh` fullscreen stage, and two-finger pinch-to-zoom + pan in `assets/hq/world-3d.js`.
 
 ## Implemented in 0.3.93 (ADR-082)
 

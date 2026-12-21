@@ -82,6 +82,9 @@
 | ADR-078 | 2026-12-18 | Native desktop API Manager app, per-model thinking levels & fail-closed token budgets | Add `company/api_manager_app.py` (standalone native Tkinter/ttk utility packaged into macOS `FS-Corporation API Manager.app` and Windows `Launch-API-Manager.vbs`/Start Menu), first-class `thinking_level` (`off`\|`low`\|`medium`\|`high`\|`max`) wired to OpenAI/Anthropic/Gemini/custom providers, `POST /model-profiles/{id}/thinking`, persisted `GET /model-usage` telemetry, and fail-closed `FS_CORP_TOKEN_BUDGET` + per-profile `token_budget` enforcement. |
 | ADR-079 | 2026-12-19 | Paramount CEO Dashboard overhaul, Interactive 3D Corporate Campus & full feature parity | Add zero-CDN real-time 3D perspective Headquarters engine (`assets/hq/world-3d.js`) with 360° orbit/tilt/pan/zoom, smart room-centroid auto-framing, camera-aware cutaway walls, procedural 3D furniture & articulated sprites, parabolic cross-dept arcs, 3 lighting themes (`cosmic`\|`dusk`\|`blueprint`), and collision-free screen-space labels; eliminate all CEO Desk layout/overlap defects (`assets/hq/desk-ui.css`); surface all remaining documented workflows (`assets/hq/desk-features.js`) plus read-only `GET /governance` and `GET /signals`. |
 | ADR-080 | 2026-12-19 | End-to-end Gemini v1beta API chain hardening, API-gated Auto-Generate Workforce & Full Workflow, and full Playwright/Chromium UX refinement pass | Harden full Gemini chain across `model_provider.py` (Gemini 3 `thinkingLevel` `maxOutputTokens` headroom, `responseMimeType`, `systemInstruction`, `promptFeedback.blockReason`, `GEMINI_BASE_URL` override, `active_providers`), `dispatch_recommend.py` (prefer configured/assigned Gemini over unconfigured placeholders), `worker.py` (gateway-mediated `invoke_model` in isolated workers), `local_secrets.py` (value-tracked vault sync never clobbering host env), `verify_model_provider.py`/`check_owner_config.py`; add fail-closed `company/auto_bootstrap.py` + `GET /company/api-connection` + `POST /company/auto-generate-workforce` + `POST /company/auto-generate-workflow` (Desk Auto-Launch Studio & API Manager); fix real UX defects caught in 20-group full-UX Chromium audit (`#esc-kind` enum, `#wh-url` required HTTPS origin, `/favicon.ico`, live vault focus/sync refresh, accordion grid `align-items: start`, elevated 3D orbit pitch, active-first telemetry sorting, 1280px select fit). |
+| ADR-081 | 2026-12-21 | Native fs-tech.io SSO session verification for CEO Desk admin/read-only authority | Verify fs-tech.io session cookies/tokens against `FS_CORP_FSTECH_API_URL` without pasting owner tokens while preserving loopback owner token precedence and fail-closed read-only scoping. |
+| ADR-082 | 2026-12-21 | AI Recruiting Office, per-connection USD dollar spend limits, tabbed CEO Desk & enhanced interactive 3D HQ | Add Alembic `0031_recruiting_and_interactions`, fail-closed integer-cent `spend_limit_cents` caps, AI candidate generation/customization/hiring, direct 3D employee chat with speech bubbles, resizable/fullscreen 3D HQ with Room Zoom HUD, and 6 grouped Desk tabs. |
+| ADR-083 | 2026-12-21 | AI Recruiting multi-provider failover, bottom sitemap footer & installable mobile web-app UX | Rank stable production models ahead of preview models, automatically fail over across active AI connections on 429/quota/transient errors, map upstream provider failures cleanly to HTTP 429/502 (never raw 500), relocate text sitemap links (`Home · Work · People · Money · More`) to a bottom `<footer>`, add standalone PWA manifest (`/desk-manifest.webmanifest`), mobile bottom-sheet 3D HUD, and two-finger pinch-to-zoom. |
 
 ### ADR-010 detail
 
@@ -1745,5 +1748,47 @@ Verified across full Python unittest suite (`662/662`), Companion PWA build, `ch
 `company.consultant`, headless Chromium full-UX E2E (6/6 stages, `0` errors, `0px` overflow),
 rebuilt macOS/Windows/Vault release bundles, live `fs-dev` Docker deployment, and updated
 `fs-tech.io` live demo & Downloads Vault links.
+
+### ADR-083 detail
+
+**Context.** On live multi-provider hosts (such as `fs-dev` with Gemini + Anthropic + OpenAI keys),
+`google-gemini-3-pro` (`gemini-3.1-pro-preview`) ranked first alphabetically at tier 100 in
+`company/recruiting.py`. When that preview model returned HTTP 429 quota exhaustion, neither
+`generate_candidates()` nor `interact_with_employee()` failed over to healthy sibling models, and
+FastAPI had no `httpx.HTTPError` mapping in `run()`, leaking raw HTTP 500 Internal Server Errors.
+Additionally, the CEO Desk rendered its text-based sitemap rail (`Home · Work · People · Money · More`)
+at the top/left instead of a clean bottom footer, and mobile users needed full standalone web-app
+ergonomics (PWA manifest, safe-area viewport, horizontal-scroll tabs, bottom-sheet 3D HUD, and
+two-finger pinch-to-zoom).
+
+**Decision.**
+- **Multi-provider failover & stable-model priority (`company/recruiting.py`, `company/service.py`):**
+  - Rank stable production flagship models (`claude-sonnet-4`, `claude-opus`, `gemini-2.5-pro`, `gpt-5`,
+    `gpt-4.1`, `gpt-4o`, `gemini-2.5-flash`) strictly ahead of `-preview`/`-exp` tiers via
+    `select_ranked_active_models()`.
+  - Iterate through all ranked credential-ready, non-exhausted models in `generate_candidates()`
+    (with `max_tokens >= 3072` and Gemini `response_mime_type: application/json`) and
+    `interact_with_employee()`, failing over automatically on HTTP 429/5xx, network errors, invalid
+    JSON, or per-profile spend caps while honoring optional user-selected `profile_id` (`#recruiting-model-select`).
+  - Raise `ProviderGenerationError` and map it (plus raw `httpx.HTTPError`) in `service.py` `run()` to
+    structured HTTP `429` or `502` JSON — never raw HTTP `500`.
+- **Bottom Sitemap Footer (`company/service.py`, `assets/hq/desk-ui.css`):**
+  - Move `#sidebar` (`Home · Work · People · Money · More` + `#desk-version`) from a top/left `<aside>`
+    to `<footer class="rail sitemap-footer" id="sidebar">` after `</main>`, preserving every section ID,
+    `rail-group-label`, and anchor link while giving the workspace full width.
+- **Mobile Web App UX (`company/service.py`, `company/rate_limit.py`, `assets/hq/desk-ui.css`, `assets/hq/world.css`, `assets/hq/world-3d.js`):**
+  - Serve `GET /desk-manifest.webmanifest` (exempt from rate limits) with `display: "standalone"` and
+    add mobile web-app `<meta>` tags (`viewport-fit=cover`, `apple-mobile-web-app-capable`,
+    `mobile-web-app-capable`) to `DESK_HTML` and `WELCOME_HTML`.
+  - Add mobile bottom-sheet `.hq-3d-hud-panel`, touch-scrollable tab bars, compact 3-up KPI metrics,
+    `100dvh` fullscreen stage, and multi-touch two-finger pinch-to-zoom + pan in `world-3d.js`.
+
+**Alternatives considered.** Falling back to synthetic non-AI candidates on provider failure (rejected —
+violates fail-closed AI-gated requirement and honesty invariant). Hiding the sitemap links completely
+(rejected — preserves full five-domain sitemap IA cleanly at the bottom of the page).
+
+**Consequences.** Version lockstepped at **0.3.94** (no Alembic revision required). AI Recruiting Office
+succeeds transparently across multi-provider hosts even when preview quotas are exhausted, never emits
+raw HTTP 500 on provider errors, and functions cleanly as both a desktop and mobile web app.
 
 For each future decision, add context, alternatives, rationale, consequences and superseded decision if any. Never rewrite history to suggest an untested choice was validated.

@@ -23,6 +23,7 @@ class _LoopbackMockGeminiServer:
     def __init__(self) -> None:
         self.calls: list[dict] = []
         self.next_reply_text: str | None = None
+        self.fail_models: dict[str, int] = {}
         parent = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -33,6 +34,20 @@ class _LoopbackMockGeminiServer:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
                 parent.calls.append({"path": self.path, "body": body})
+                for model_key, fail_status in parent.fail_models.items():
+                    if model_key in self.path:
+                        err = json.dumps({
+                            "error": {
+                                "code": fail_status,
+                                "message": f"Simulated quota/error {fail_status} on {model_key}",
+                            }
+                        }).encode("utf-8")
+                        self.send_response(fail_status)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(err)))
+                        self.end_headers()
+                        self.wfile.write(err)
+                        return
                 prompt_text = ""
                 try:
                     prompt_text = body["contents"][0]["parts"][0]["text"]
@@ -386,6 +401,86 @@ class RecruitingAndUsdLimitsTests(unittest.TestCase):
             json={"payload": {"count": 1, "profile_id": "gemini-pro-live"}},
         )
         self.assertEqual(gen3.status_code, 200, gen3.text)
+
+    def test_recruiting_prefers_stable_models_and_fails_over_on_429_without_500(self):
+        # Register a preview model, a stable primary model, and a stable fallback model
+        os.environ["GEMINI_API_KEY"] = "test-gemini-key-failover"
+        profiles_to_add = [
+            ("google-gemini-3-pro", "gemini-3.1-pro-preview"),
+            ("google-gemini", "gemini-2.5-pro"),
+            ("google-gemini-flash", "gemini-2.5-flash"),
+        ]
+        for pid, model_name in profiles_to_add:
+            res = self.client.post(
+                "/api/v1/model-profiles",
+                headers=self.hdr,
+                json={
+                    "payload": {
+                        "id": pid,
+                        "provider": "gemini",
+                        "model": model_name,
+                        "base_url": self.mock_gemini.base_url,
+                        "credential_ref": "GEMINI_API_KEY",
+                        "enabled": True,
+                        "capabilities": ["planning", "chat"],
+                        "allowed_data": ["public", "internal"],
+                    }
+                },
+            )
+            self.assertEqual(res.status_code, 200, res.text)
+
+        # 1) Stable production model (gemini-2.5-pro) MUST rank ahead of preview model (gemini-3.1-pro-preview)
+        openings = self.client.get("/api/v1/recruiting/openings", headers=self.hdr)
+        self.assertEqual(openings.status_code, 200)
+        odata = openings.json()
+        self.assertEqual(odata["best_model"]["profile_id"], "google-gemini")
+        ranked_ids = [m["profile_id"] for m in odata["available_models"]]
+        self.assertLess(ranked_ids.index("google-gemini"), ranked_ids.index("google-gemini-3-pro"))
+        self.assertLess(ranked_ids.index("google-gemini-flash"), ranked_ids.index("google-gemini-3-pro"))
+
+        # 2) Simulate HTTP 429 quota exhaustion on primary model -> automatic failover to gemini-2.5-flash succeeds 200!
+        self.mock_gemini.fail_models = {"gemini-2.5-pro": 429}
+        gen = self.client.post(
+            "/api/v1/recruiting/generate-candidates",
+            headers=self.hdr,
+            json={"payload": {"count": 2}},
+        )
+        self.assertEqual(gen.status_code, 200, gen.text)
+        res = gen.json()["result"]
+        self.assertEqual(res["profile_id"], "google-gemini-flash")
+        self.assertEqual(len(res["candidates"]), 2)
+        self.assertEqual(len(res["failover_attempts"]), 1)
+        self.assertEqual(res["failover_attempts"][0]["status"], 429)
+
+        # 3) Simulate ALL models returning 429 -> structured HTTP 429 (NEVER HTTP 500)
+        self.mock_gemini.fail_models = {
+            "gemini-2.5-pro": 429,
+            "gemini-2.5-flash": 429,
+            "gemini-3.1-pro-preview": 429,
+        }
+        gen_fail = self.client.post(
+            "/api/v1/recruiting/generate-candidates",
+            headers=self.hdr,
+            json={"payload": {"count": 1}},
+        )
+        self.assertEqual(gen_fail.status_code, 429, gen_fail.text)
+        self.assertIn("failed to generate candidates", gen_fail.text.lower())
+
+    def test_desk_sitemap_footer_at_bottom_and_pwa_manifest(self):
+        page = self.client.get("/desk")
+        self.assertEqual(page.status_code, 200)
+        html = page.text
+        self.assertIn('class="rail sitemap-footer" id="sidebar"', html)
+        self.assertGreater(html.index('id="sidebar"'), html.index("</main>"))
+        self.assertIn('rel="manifest" href="/desk-manifest.webmanifest"', html)
+        self.assertIn('name="apple-mobile-web-app-capable" content="yes"', html)
+        self.assertIn('viewport-fit=cover', html)
+
+        manifest = self.client.get("/desk-manifest.webmanifest")
+        self.assertEqual(manifest.status_code, 200)
+        mjson = manifest.json()
+        self.assertEqual(mjson["display"], "standalone")
+        self.assertEqual(mjson["start_url"], "/desk")
 
 
 if __name__ == "__main__":

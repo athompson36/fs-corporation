@@ -1,5 +1,32 @@
 # Verification record
 
+Updated 2026-12-21 for **0.3.94** (AI Recruiting Multi-Provider Failover & Stable-Model Ranking,
+Bottom Sitemap Footer, Standalone Mobile Web-App PWA UX & 3D Pinch-to-Zoom: ADR-083; Alembic head
+`0031_recruiting_and_interactions`).
+
+## Verified in this workspace (0.3.94)
+
+- **664 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on
+  Python 3.14.3 in `.venv` (including new failover, 429→200 recovery, all-429 non-500 mapping,
+  bottom sitemap footer DOM ordering, and `/desk-manifest.webmanifest` tests in
+  `tests/test_recruiting_and_usd_limits.py`).
+- **Desktop (`1440×900`, `1280×800`) + Mobile (`390×844`, `360×800`) Headless Chromium E2E
+  (`e2e_v0394_desktop_mobile.mjs`)** against live Uvicorn + loopback mock Gemini server returning
+  HTTP 429 on `gemini-2.5-pro`:
+  - Confirmed `#sidebar` (`Home · Work · People · Money · More`) renders at the bottom of the page
+    (`sidebarTop >= mainBottom`) on both desktop and mobile, and clicking `#sidebar a[href="#recruiting-office"]`
+    switches tabs and scrolls smoothly to top.
+  - Confirmed AI Recruiting Office ranks stable `google-gemini` ahead of preview `google-gemini-3-pro`,
+    automatically fails over on HTTP 429 from `gemini-2.5-pro` → `gemini-2.5-flash`, and generates
+    2 applicants (`200 OK`, `0` HTTP 500s).
+  - Confirmed **`0px`** horizontal overflow across all 6 workspace tabs at `1440×900`, `1280×800`,
+    `390×844`, and `360×800`, compact 3-up mobile KPI row, horizontally scrollable 3D toolbar, and
+    **`0`** console/page/HTTP errors.
+- **Bundle link & JSON check**: `.venv/bin/python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `.venv/bin/python -m company.consultant` → 0 findings.
+- **Companion PWA build**: `npm --prefix companion run build` (`tsc` + Vite 6 + Workbox `generateSW`,
+  version lockstep **0.3.94**) → clean production bundle (`dist/sw.js`, 7 precache entries).
+
 Updated 2026-12-21 for **0.3.93** (AI Recruiting Office, Simple Per-Connection `$ USD` API Usage
 Limits, Organized Tab-Grouped CEO Desk, Enhanced Resizable / Full-Screen Interactive 3D HQ with
 Room Zoom, Live Meetings & Direct Employee AI Interaction, Native `fs-tech.io` SSO: ADR-081 &

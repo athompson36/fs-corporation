@@ -15,6 +15,8 @@ import re
 import uuid
 from typing import Any
 
+import httpx
+
 from company.auto_bootstrap import api_connection_status
 from company.core import canonical, now
 from company.dispatch_recommend import model_registry_for_dispatch
@@ -23,6 +25,15 @@ from company.model_provider import (
     LOCAL_KEYLESS_PROVIDERS,
     credential_is_configured,
 )
+
+
+class ProviderGenerationError(RuntimeError):
+    """Raised when every active AI provider fails (quota/429, network, or malformed reply)."""
+
+    def __init__(self, message: str, *, status_code: int = 502, attempts: list[dict[str, Any]] | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.attempts = attempts or []
 
 
 def _extract_json_block(text: str) -> Any:
@@ -54,13 +65,14 @@ def _extract_json_block(text: str) -> Any:
     raise ValueError("AI model response did not contain valid JSON candidate data")
 
 
-def _model_quality_rank(profile: dict[str, Any]) -> tuple[int, int, str]:
-    """Higher tuple sorts first: prefer flagship reasoning/generation live models."""
+def _model_quality_rank(profile: dict[str, Any]) -> tuple[int, int, int, str]:
+    """Higher tuple sorts first: prefer stable flagship production models over preview tiers."""
     body = profile.get("body") or {}
     provider = str(body.get("provider") or "").lower()
     model = str(body.get("model") or "").lower()
+    is_stable = 0 if any(tok in model for tok in ("preview", "-exp", "experimental")) else 1
     tier = 40
-    if any(k in model for k in ("gemini-3", "gemini-2.5-pro", "claude-opus", "claude-sonnet-4", "gpt-5", "o3", "gpt-4.1")):
+    if any(k in model for k in ("claude-opus", "claude-sonnet-4", "gemini-2.5-pro", "gpt-5", "o3", "gpt-4.1", "gemini-3")):
         tier = 100
     elif any(k in model for k in ("gemini-2.5-flash", "claude-3-7", "claude-3-5", "gpt-4o", "deepseek-reasoner", "grok-3")):
         tier = 85
@@ -68,12 +80,14 @@ def _model_quality_rank(profile: dict[str, Any]) -> tuple[int, int, str]:
         tier = 70
     elif provider in LOCAL_KEYLESS_PROVIDERS:
         tier = 50
-    provider_bonus = 20 if provider in {"gemini", "anthropic", "openai"} else (10 if provider in LIVE_PROVIDERS else 0)
-    return (tier, provider_bonus, str(profile.get("id") or ""))
+    provider_bonus = 20 if provider in {"anthropic", "gemini", "openai"} else (10 if provider in LIVE_PROVIDERS else 0)
+    return (is_stable, tier, provider_bonus, str(profile.get("id") or ""))
 
 
-def select_best_active_model(company, preferred_profile_id: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return (best_profile_summary, dispatch_registry) or raise PermissionError if unavailable."""
+def select_ranked_active_models(
+    company, preferred_profile_id: str | None = None
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Return (ranked_ready_profiles, dispatch_registry) or raise PermissionError if unavailable."""
     conn = api_connection_status(company)
     if not conn.get("connected"):
         raise PermissionError(
@@ -127,13 +141,20 @@ def select_best_active_model(company, preferred_profile_id: str | None = None) -
             "No enabled AI model profile with configured credentials is available."
         )
 
-    if preferred_profile_id:
-        for prof in ready:
-            if prof["id"] == preferred_profile_id:
-                return prof, model_registry_for_dispatch(company)
-
     ready.sort(key=_model_quality_rank, reverse=True)
-    return ready[0], model_registry_for_dispatch(company)
+    if preferred_profile_id:
+        preferred = [p for p in ready if p["id"] == preferred_profile_id]
+        others = [p for p in ready if p["id"] != preferred_profile_id]
+        if preferred:
+            ready = preferred + others
+
+    return ready, model_registry_for_dispatch(company)
+
+
+def select_best_active_model(company, preferred_profile_id: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return (best_profile_summary, dispatch_registry) or raise PermissionError if unavailable."""
+    ranked, registry = select_ranked_active_models(company, preferred_profile_id=preferred_profile_id)
+    return ranked[0], registry
 
 
 def list_openings(company) -> dict[str, Any]:
@@ -377,7 +398,8 @@ def generate_candidates(
     if n < 1 or n > 5:
         raise ValueError("count must be between 1 and 5")
 
-    best_profile, registry = select_best_active_model(company, preferred_profile_id=profile_id)
+    ranked_profiles, registry = select_ranked_active_models(company, preferred_profile_id=profile_id)
+    best_profile = ranked_profiles[0]
     best_pid = best_profile["id"]
     best_body = best_profile.get("body") or {}
 
@@ -463,18 +485,61 @@ def generate_candidates(
         + (f"CEO Recruiting Focus Notes: {focus_notes.strip()[:400]}\n" if focus_notes and focus_notes.strip() else "")
     )
 
-    # Hint JSON output for Gemini/OpenAI-compatible providers cleanly via profile copy
-    reg_copy = {
-        "profiles": {
-            k: (dict(v, response_mime_type="application/json") if k == best_pid else v)
-            for k, v in registry.get("profiles", {}).items()
+    # Try active models in ranked order so a 429/quota or transient error on one provider
+    # automatically fails over to the next healthy configured AI connection.
+    llm_result = None
+    raw_items = None
+    attempts: list[dict[str, Any]] = []
+    for candidate_prof in ranked_profiles:
+        try_pid = candidate_prof["id"]
+        try_body = candidate_prof.get("body") or {}
+        try_provider = str(try_body.get("provider") or "").lower()
+        overrides: dict[str, Any] = {
+            "max_tokens": max(int(try_body.get("max_tokens") or 0), 3072),
         }
-    }
-    llm_result = company.invoke_model(best_pid, prompt, reg_copy)
-    parsed = _extract_json_block(llm_result.get("text") or "")
-    raw_items = parsed.get("candidates") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else None)
-    if not isinstance(raw_items, list) or not raw_items:
-        raise ValueError("AI model returned zero candidate profiles")
+        if try_provider == "gemini":
+            overrides["response_mime_type"] = "application/json"
+        reg_copy = {
+            "profiles": {
+                k: (dict(v, **overrides) if k == try_pid else v)
+                for k, v in registry.get("profiles", {}).items()
+            }
+        }
+        try:
+            res = company.invoke_model(try_pid, prompt, reg_copy)
+            parsed = _extract_json_block(res.get("text") or "")
+            items = parsed.get("candidates") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else None)
+            if not isinstance(items, list) or not items:
+                raise ValueError("AI model returned zero candidate profiles")
+            best_profile = candidate_prof
+            best_pid = try_pid
+            best_body = try_body
+            llm_result = res
+            raw_items = items
+            break
+        except PermissionError:
+            # Spend/token cap on this profile: continue if another profile is available
+            attempts.append({"profile_id": try_pid, "status": 403, "error": "usage limit reached"})
+            continue
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code if exc.response is not None else 502
+            attempts.append({"profile_id": try_pid, "status": code, "error": str(exc)[:220]})
+            continue
+        except (httpx.HTTPError, ValueError, RuntimeError, TimeoutError, OSError, NotImplementedError) as exc:
+            attempts.append({"profile_id": try_pid, "status": 502, "error": str(exc)[:220]})
+            continue
+
+    if llm_result is None or raw_items is None:
+        all_403 = bool(attempts) and all(a.get("status") == 403 for a in attempts)
+        if all_403:
+            raise PermissionError("All connected AI agent API profiles have reached their usage limit.")
+        all_429 = bool(attempts) and all(a.get("status") == 429 for a in attempts)
+        summary = "; ".join(f"{a['profile_id']} ({a['error']})" for a in attempts[:4])
+        raise ProviderGenerationError(
+            f"All active AI model connections failed to generate candidates: {summary}",
+            status_code=429 if all_429 else 502,
+            attempts=attempts,
+        )
 
     created: list[dict[str, Any]] = []
     seen_names = {nm.lower() for nm in existing_names}
@@ -561,6 +626,7 @@ def generate_candidates(
         "model_used": best_body.get("model"),
         "cost_cents": int(llm_result.get("cost_cents") or 0),
         "usage_tokens": int(llm_result.get("usage_tokens") or 0),
+        "failover_attempts": attempts,
     }
 
 
@@ -815,7 +881,8 @@ def interact_with_employee(
         resolved = card.get("assigned_model") or {}
         if resolved.get("profile_id"):
             preferred_pid = resolved["profile_id"]
-    best_profile, registry = select_best_active_model(company, preferred_profile_id=preferred_pid)
+    ranked_profiles, registry = select_ranked_active_models(company, preferred_profile_id=preferred_pid)
+    best_profile = ranked_profiles[0]
     chosen_pid = best_profile["id"]
     chosen_model = str((best_profile.get("body") or {}).get("model") or chosen_pid)
 
@@ -851,7 +918,37 @@ def interact_with_employee(
         f"CEO message to you inside your 3D HQ room: {clean_msg}"
     )
 
-    llm_result = company.invoke_model(chosen_pid, prompt, registry)
+    llm_result = None
+    attempts: list[dict[str, Any]] = []
+    for candidate_prof in ranked_profiles:
+        try_pid = candidate_prof["id"]
+        try_body = candidate_prof.get("body") or {}
+        try:
+            llm_result = company.invoke_model(try_pid, prompt, registry)
+            chosen_pid = try_pid
+            chosen_model = str(try_body.get("model") or try_pid)
+            break
+        except PermissionError:
+            attempts.append({"profile_id": try_pid, "status": 403, "error": "usage limit reached"})
+            continue
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code if exc.response is not None else 502
+            attempts.append({"profile_id": try_pid, "status": code, "error": str(exc)[:220]})
+            continue
+        except (httpx.HTTPError, ValueError, RuntimeError, TimeoutError, OSError, NotImplementedError) as exc:
+            attempts.append({"profile_id": try_pid, "status": 502, "error": str(exc)[:220]})
+            continue
+
+    if llm_result is None:
+        if attempts and all(a.get("status") == 403 for a in attempts):
+            raise PermissionError("All connected AI agent API profiles have reached their usage limit.")
+        all_429 = bool(attempts) and all(a.get("status") == 429 for a in attempts)
+        summary = "; ".join(f"{a['profile_id']} ({a['error']})" for a in attempts[:4])
+        raise ProviderGenerationError(
+            f"All active AI model connections failed for employee interaction: {summary}",
+            status_code=429 if all_429 else 502,
+            attempts=attempts,
+        )
     reply_text = str(llm_result.get("text") or "").strip() or "Understood — I'll review this with the team."
     cost_cents = int(llm_result.get("cost_cents") or 0)
     usage_tokens = int(llm_result.get("usage_tokens") or 0)
