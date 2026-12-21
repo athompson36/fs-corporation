@@ -208,13 +208,13 @@ def select_best_active_model(company, preferred_profile_id: str | None = None) -
 
 
 def list_openings(company) -> dict[str, Any]:
-    """List all active departments, vacant head seats, vacant positions, and filled positions."""
+    """List all non-retired departments, vacant head seats (minimum operating seats), vacant positions, and filled positions."""
     depts = [
         dict(r)
         for r in company.db.execute(
-            """SELECT id, name, head_title, mission, room_type, status
+            """SELECT id, name, head_title, mission, room_type, status, initially_active
                FROM departments
-               WHERE status='active'
+               WHERE status != 'retired'
                ORDER BY display_order, name, id"""
         )
     ]
@@ -249,6 +249,7 @@ def list_openings(company) -> dict[str, Any]:
     ]
 
     openings: list[dict[str, Any]] = []
+    minimum_operating_openings: list[dict[str, Any]] = []
     all_positions: list[dict[str, Any]] = []
     seen_pos = set()
 
@@ -257,19 +258,22 @@ def list_openings(company) -> dict[str, Any]:
         seat = seats.get(did)
         head_title = (seat.get("title") if seat else None) or d.get("head_title") or "Department Head"
         head_pos_id = f"{did}:{head_title}"
-        head_filled = bool(seat and seat.get("status") == "filled" and seat.get("principal_id"))
+        head_filled = bool(seat and seat.get("status") in {"active", "filled"} and seat.get("principal_id"))
         if not head_filled:
-            openings.append({
+            head_entry = {
                 "opening_id": f"head:{did}",
                 "department_id": did,
                 "department_name": d["name"],
+                "department_status": d["status"],
                 "position_id": head_pos_id,
                 "title": head_title,
                 "purpose": d.get("mission") or f"Lead {d['name']}",
                 "is_head": True,
                 "vacant": True,
                 "incumbent_count": len(emp_by_pos.get(head_pos_id, [])),
-            })
+            }
+            openings.append(head_entry)
+            minimum_operating_openings.append(head_entry)
 
     for pos in positions:
         pid = pos["id"]
@@ -303,8 +307,10 @@ def list_openings(company) -> dict[str, Any]:
     # Also include department head slots in all_positions if not yet in positions table
     for d in depts:
         did = d["id"]
-        head_title = d.get("head_title") or "Department Head"
+        seat = seats.get(did)
+        head_title = (seat.get("title") if seat else None) or d.get("head_title") or "Department Head"
         head_pos_id = f"{did}:{head_title}"
+        head_filled = bool(seat and seat.get("status") in {"active", "filled"} and seat.get("principal_id"))
         if head_pos_id not in seen_pos:
             incumbents = emp_by_pos.get(head_pos_id, [])
             all_positions.append({
@@ -315,12 +321,17 @@ def list_openings(company) -> dict[str, Any]:
                 "title": head_title,
                 "purpose": d.get("mission") or "",
                 "is_head": True,
-                "vacant": len(incumbents) == 0,
-                "incumbent_count": len(incumbents),
+                "vacant": not head_filled and len(incumbents) == 0,
+                "incumbent_count": len(incumbents) or (1 if head_filled else 0),
             })
 
+    operating_departments = len(depts) - len(minimum_operating_openings)
     return {
         "vacant_openings": openings,
+        "minimum_operating_openings": minimum_operating_openings,
+        "minimum_operating_vacant_count": len(minimum_operating_openings),
+        "total_departments": len(depts),
+        "operating_departments": operating_departments,
         "all_positions": all_positions,
         "departments": depts,
         "vacant_count": len(openings),
@@ -823,7 +834,8 @@ def hire_candidate(
     if not company.db.execute("SELECT 1 FROM departments WHERE id=?", (dept_id,)).fetchone():
         raise ValueError(f"Unknown department: {dept_id}")
 
-    # Ensure position exists in positions table so assign_position succeeds cleanly
+    # Ensure department seat & position exist so hire/assign/appoint always succeed cleanly
+    company.ensure_department_seat(dept_id)
     if not company.db.execute("SELECT 1 FROM positions WHERE id=?", (pos_id,)).fetchone():
         company.create_position(
             actor,
@@ -903,6 +915,465 @@ def hire_candidate(
         "employee_id": employee_id,
         "room_id": room_id,
         "worker_card": company.worker_card(employee_id),
+    }
+
+
+_STOPWORDS = frozenset({
+    "and", "the", "for", "with", "that", "this", "from", "into", "over", "each",
+    "every", "their", "company", "department", "work", "all", "are", "not", "can",
+})
+
+
+def _score_candidate_for_department(cand: dict[str, Any], slot: dict[str, Any]) -> float:
+    """Transparent multi-factor fit score (0..100) for choosing the best applicant for a department seat."""
+    target_text = f"{slot.get('department_name', '')} {slot.get('title', '')} {slot.get('purpose', '')}".lower()
+    target_tokens = {
+        tok for tok in re.findall(r"[a-z0-9]{3,}", target_text) if tok not in _STOPWORDS
+    }
+    cand_text = " ".join([
+        str(cand.get("headline") or ""),
+        str(cand.get("background") or ""),
+        str(cand.get("viewpoint") or ""),
+        " ".join(cand.get("skills") or []),
+        " ".join(cand.get("personality_traits") or []),
+    ]).lower()
+    cand_tokens = set(re.findall(r"[a-z0-9]{3,}", cand_text))
+    overlap = len(target_tokens & cand_tokens)
+
+    score = 0.0
+    score += min(36.0, overlap * 4.5)
+    score += min(24.0, len(cand.get("skills") or []) * 3.0)
+    score += min(14.0, len(cand.get("personality_traits") or []) * 2.5)
+    score += min(14.0, len(str(cand.get("background") or "").strip()) / 20.0)
+    if cand.get("assign_as_head"):
+        score += 8.0
+    if str(cand.get("target_position_id") or "").lower() == str(slot.get("position_id") or "").lower():
+        score += 4.0
+    return round(min(100.0, score), 1)
+
+
+def _generate_elite_candidates_for_slots(
+    company,
+    actor: str,
+    slots: list[dict[str, Any]],
+    *,
+    existing_names: list[str],
+    sprite_summary: list[dict[str, Any]],
+    focus_notes: str = "",
+    profile_id: str | None = None,
+) -> dict[str, Any]:
+    """Generate exactly 1 elite Department Head candidate per requested slot in clean batches with failover."""
+    ranked_profiles, registry = select_ranked_active_models(company, preferred_profile_id=profile_id)
+    valid_dept_ids = {s["department_id"] for s in slots}
+    created_by_dept: dict[str, dict[str, Any]] = {}
+    total_tokens = 0
+    total_cost_cents = 0
+    all_attempts: list[dict[str, Any]] = []
+    last_pid = None
+    last_model = None
+    seen_names = {nm.lower() for nm in existing_names}
+
+    batch_size = 5
+    for start in range(0, len(slots), batch_size):
+        batch = slots[start : start + batch_size]
+        slot_descriptions = [
+            {
+                "department_id": s["department_id"],
+                "department_name": s["department_name"],
+                "position_id": s["position_id"],
+                "title": s["title"],
+                "assign_as_head": True,
+                "mission": s.get("purpose", ""),
+            }
+            for s in batch
+        ]
+        prompt = (
+            "You are the Executive Recruiting Director for FS-Corporation.\n"
+            f"Generate EXACTLY {len(batch)} elite, top-tier Department Head candidate profiles — "
+            "ONE absolute best candidate for EACH required operating department below.\n"
+            "Each candidate MUST match one exact department_id and position_id from the list below with assign_as_head=true.\n"
+            "Respond ONLY with a valid JSON object matching this exact schema (no markdown fences, no commentary):\n"
+            '{"candidates": [{"display_name": "Full Name", "target_department_id": "dept_id", '
+            '"target_position_id": "dept_id:Title", "assign_as_head": true, '
+            '"headline": "Concise 1-line leadership specialty", "background": "2-sentence executive track record", '
+            '"viewpoint": "1-sentence leadership philosophy", "growth_focus": "Next strategic milestone", '
+            '"communication_style": "e.g. Direct & analytical", "work_style": "e.g. High-ownership leader", '
+            '"personality_traits": ["Trait 1", "Trait 2", "Trait 3", "Trait 4"], '
+            '"skills": ["Skill 1", "Skill 2", "Skill 3", "Skill 4", "Skill 5"], '
+            '"sprite": {"sprite_set": "valid_set_id", "body": "valid_body", "palette": "valid_palette", '
+            '"accessories": {"headwear": "...", "eyewear": "...", "badge": "..."}}}]}\n\n'
+            f"Required operating department head seats (1 candidate per seat): {json.dumps(slot_descriptions)}\n"
+            f"Valid sprite catalog (choose ONLY exact values from here): {json.dumps(sprite_summary)}\n"
+            f"Avoid repeating these existing names: {json.dumps(list(seen_names)[:60])}\n"
+            + (f"CEO Recruiting Focus Notes: {focus_notes.strip()[:400]}\n" if focus_notes and focus_notes.strip() else "")
+        )
+
+        llm_result = None
+        raw_items = None
+        batch_pid = None
+        batch_model = None
+        batch_attempts: list[dict[str, Any]] = []
+
+        for candidate_prof in ranked_profiles:
+            try_pid = candidate_prof["id"]
+            try_body = candidate_prof.get("body") or {}
+            try_provider = str(try_body.get("provider") or "").lower()
+            overrides: dict[str, Any] = {
+                "max_tokens": max(int(try_body.get("max_tokens") or 0), 4096),
+                "thinking_level": "off",
+            }
+            if try_provider == "gemini":
+                overrides["response_mime_type"] = "application/json"
+            reg_copy = {
+                "profiles": {
+                    k: (dict(v, **overrides) if k == try_pid else v)
+                    for k, v in registry.get("profiles", {}).items()
+                }
+            }
+            try:
+                res = company.invoke_model(try_pid, prompt, reg_copy)
+                parsed = _extract_json_block(res.get("text") or "")
+                items = parsed.get("candidates") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else None)
+                if not isinstance(items, list) or not items:
+                    raise ValueError("AI model returned zero candidate profiles")
+                llm_result = res
+                raw_items = items
+                batch_pid = try_pid
+                batch_model = str(try_body.get("model") or try_pid)
+                break
+            except PermissionError:
+                batch_attempts.append({"profile_id": try_pid, "status": 403, "error": "usage limit reached"})
+                continue
+            except LookupError as exc:
+                batch_attempts.append({"profile_id": try_pid, "status": 404, "error": str(exc)[:220]})
+                alt_model = _discover_fallback_model_id(try_body)
+                if alt_model and alt_model != try_body.get("model"):
+                    alt_overrides = dict(overrides, model=alt_model)
+                    alt_reg = {
+                        "profiles": {
+                            k: (dict(v, **alt_overrides) if k == try_pid else v)
+                            for k, v in registry.get("profiles", {}).items()
+                        }
+                    }
+                    try:
+                        res = company.invoke_model(try_pid, prompt, alt_reg)
+                        parsed = _extract_json_block(res.get("text") or "")
+                        items = parsed.get("candidates") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else None)
+                        if isinstance(items, list) and items:
+                            llm_result = res
+                            raw_items = items
+                            batch_pid = try_pid
+                            batch_model = alt_model
+                            break
+                    except Exception as alt_exc:
+                        batch_attempts.append({"profile_id": f"{try_pid}({alt_model})", "status": 502, "error": str(alt_exc)[:220]})
+                continue
+            except httpx.HTTPStatusError as exc:
+                code = exc.response.status_code if exc.response is not None else 502
+                batch_attempts.append({"profile_id": try_pid, "status": code, "error": str(exc)[:220]})
+                continue
+            except (httpx.HTTPError, ValueError, RuntimeError, TimeoutError, OSError, NotImplementedError) as exc:
+                batch_attempts.append({"profile_id": try_pid, "status": 502, "error": str(exc)[:220]})
+                continue
+
+        all_attempts.extend(batch_attempts)
+        if llm_result is None or raw_items is None:
+            if batch_attempts and all(a.get("status") == 403 for a in batch_attempts):
+                raise PermissionError("All connected AI agent API profiles have reached their usage limit.")
+            all_429 = bool(batch_attempts) and all(a.get("status") == 429 for a in batch_attempts)
+            summary = "; ".join(f"{a['profile_id']} ({a['error']})" for a in batch_attempts[:4])
+            raise ProviderGenerationError(
+                f"All active AI model connections failed to generate operating candidates: {summary}",
+                status_code=429 if all_429 else 502,
+                attempts=all_attempts,
+            )
+
+        total_tokens += int(llm_result.get("usage_tokens") or 0)
+        total_cost_cents += int(llm_result.get("cost_cents") or 0)
+        last_pid = batch_pid
+        last_model = batch_model
+
+        # Match returned AI items cleanly to each slot in batch
+        unmatched_items = [it for it in raw_items if isinstance(it, dict)]
+        matched_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        used_item_idxs: set[int] = set()
+        for slot in batch:
+            found_idx = None
+            for idx, raw_cand in enumerate(unmatched_items):
+                if idx in used_item_idxs:
+                    continue
+                if str(raw_cand.get("target_department_id") or "").strip().lower() == slot["department_id"].lower():
+                    found_idx = idx
+                    break
+            if found_idx is None:
+                for idx in range(len(unmatched_items)):
+                    if idx not in used_item_idxs:
+                        found_idx = idx
+                        break
+            if found_idx is not None:
+                used_item_idxs.add(found_idx)
+                matched_pairs.append((slot, unmatched_items[found_idx]))
+            else:
+                # Keep faithful to AI output: if AI omitted a slot in this batch, skip and report honestly
+                continue
+
+        stamp = now().isoformat()
+        with company.tx():
+            for slot, raw_cand in matched_pairs:
+                dept_id = slot["department_id"]
+                pos_id = slot["position_id"]
+                display_name = str(raw_cand.get("display_name") or "").strip()[:80] or f"{slot['department_name']} Lead"
+                if display_name.lower() in seen_names:
+                    display_name = f"{display_name} ({dept_id.title()})"
+                seen_names.add(display_name.lower())
+
+                headline = str(raw_cand.get("headline") or f"{slot['title']} — {slot['department_name']}").strip()[:160]
+                background = str(
+                    raw_cand.get("background")
+                    or raw_cand.get("bio")
+                    or f"Executive leader recruited to direct {slot['department_name']}."
+                ).strip()[:600]
+                viewpoint = str(raw_cand.get("viewpoint") or "Ship verifiable, high-craft outcomes.").strip()[:240]
+                growth_focus = str(raw_cand.get("growth_focus") or f"Scale {slot['department_name']} excellence").strip()[:160]
+                comm_style = str(raw_cand.get("communication_style") or "Clear and executive").strip()[:120]
+                work_style = str(raw_cand.get("work_style") or "High-ownership leader").strip()[:120]
+                traits = _clean_str_list(raw_cand.get("personality_traits"), max_items=8, max_len=50) or [
+                    "Decisive", "Analytical", "Collaborative", "Accountable"
+                ]
+                skills = _clean_str_list(raw_cand.get("skills"), max_items=12, max_len=60) or [
+                    slot["title"], f"{slot['department_name']} Operations"
+                ]
+                sprite = _normalize_sprite(company, raw_cand.get("sprite"), dept_id)
+
+                cid = f"cand-{uuid.uuid4().hex[:12]}"
+                company.db.execute(
+                    """INSERT INTO recruiting_candidates(
+                         id, created_at, updated_at, created_by, status,
+                         display_name, target_department_id, target_position_id, assign_as_head,
+                         headline, background, viewpoint, growth_focus,
+                         communication_style, work_style,
+                         personality_json, skills_json, sprite_json,
+                         generated_by_profile_id, generated_by_model, hired_employee_id)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        cid, stamp, stamp, actor, "draft",
+                        display_name, dept_id, pos_id, 1,
+                        headline, background, viewpoint, growth_focus,
+                        comm_style, work_style,
+                        canonical(traits), canonical(skills), canonical(sprite),
+                        batch_pid, batch_model, None,
+                    ),
+                )
+                row = company.db.execute("SELECT * FROM recruiting_candidates WHERE id=?", (cid,)).fetchone()
+                created_by_dept[dept_id] = _serialize_candidate(row)
+
+    return {
+        "created_by_dept": created_by_dept,
+        "usage_tokens": total_tokens,
+        "cost_cents": total_cost_cents,
+        "profile_id": last_pid,
+        "model_used": last_model,
+        "failover_attempts": all_attempts,
+    }
+
+
+def quick_hire_all_operating_seats(
+    company,
+    actor: str,
+    *,
+    profile_id: str | None = None,
+    focus_notes: str = "",
+) -> dict[str, Any]:
+    """Hire the absolute best candidates for the minimum seats required for ALL departments to operate.
+
+    Minimum operating staffing = 1 seated Department Head per non-retired department (so every
+    department in HQ can accept dispatches, run cross-department work, and pass independent QC).
+    For each vacant operating department seat:
+      1) Evaluates any existing draft recruiting applicants targeting that department and picks
+         the highest-scoring best fit.
+      2) For every remaining vacant operating department seat with no draft applicant, invokes
+         the best active AI model (with multi-provider failover; fail-closed if disconnected) to
+         synthesize the single strongest Department Head candidate.
+      3) Ensures every department seat exists, activates dormant departments so they can operate
+         immediately, and hires every winner with full traits, skills, and validated 3D sprite.
+    """
+    company._hr_or_ceo(actor)
+    openings_before = list_openings(company)
+    vacant_operating = list(openings_before.get("minimum_operating_openings") or [])
+    total_depts = int(openings_before.get("total_departments") or 0)
+
+    if not vacant_operating:
+        return {
+            "already_staffed": True,
+            "hired": [],
+            "hired_count": 0,
+            "from_existing_applicants": 0,
+            "ai_generated_count": 0,
+            "remaining_vacant_operating_seats": 0,
+            "total_departments": total_depts,
+            "operating_departments": total_depts,
+            "profile_id": None,
+            "model_used": None,
+            "usage_tokens": 0,
+            "cost_cents": 0,
+            "failover_attempts": [],
+            "message": f"All {total_depts} departments already have seated Department Heads operating.",
+        }
+
+    # 1) Score & pick the single best existing draft applicant for any vacant operating seat
+    drafts = list_candidates(company, status="draft").get("candidates", [])
+    used_draft_ids: set[str] = set()
+    plan: list[dict[str, Any]] = []
+    ai_needed_slots: list[dict[str, Any]] = []
+
+    for slot in vacant_operating:
+        dept_id = slot["department_id"]
+        matching = [
+            c for c in drafts
+            if c["id"] not in used_draft_ids
+            and str(c.get("target_department_id") or "").strip().lower() == dept_id.lower()
+        ]
+        if matching:
+            scored = sorted(
+                ((_score_candidate_for_department(c, slot), len(c.get("skills") or []), len(c.get("background") or ""), c) for c in matching),
+                key=lambda item: (item[0], item[1], item[2], item[3].get("created_at") or ""),
+                reverse=True,
+            )
+            best_score, _, _, best_cand = scored[0]
+            used_draft_ids.add(best_cand["id"])
+            plan.append({
+                "slot": slot,
+                "candidate": best_cand,
+                "selection_source": "best_existing_applicant",
+                "fit_score": best_score,
+                "competing_applicants": len(matching),
+            })
+        else:
+            ai_needed_slots.append(slot)
+
+    # 2) AI-generate 1 elite candidate per remaining vacant operating department seat
+    gen_meta = {
+        "created_by_dept": {},
+        "usage_tokens": 0,
+        "cost_cents": 0,
+        "profile_id": None,
+        "model_used": None,
+        "failover_attempts": [],
+    }
+    if ai_needed_slots:
+        existing_names = [
+            r["display_name"]
+            for r in company.db.execute("SELECT display_name FROM employees WHERE status='active'")
+        ] + [c["display_name"] for c in drafts]
+        sprite_sets = company.list_sprite_sets().get("sprite_sets", [])
+        sprite_summary = [
+            {
+                "id": s["id"],
+                "bodies": s.get("body") or s.get("bodies") or [],
+                "palettes": s.get("allowed_palettes") or s.get("palettes") or [],
+                "accessories": s.get("layers") or s.get("accessories") or {},
+            }
+            for s in sprite_sets
+        ]
+        gen_meta = _generate_elite_candidates_for_slots(
+            company,
+            actor,
+            ai_needed_slots,
+            existing_names=existing_names,
+            sprite_summary=sprite_summary,
+            focus_notes=focus_notes,
+            profile_id=profile_id,
+        )
+        for slot in ai_needed_slots:
+            cand = gen_meta["created_by_dept"].get(slot["department_id"])
+            if cand:
+                plan.append({
+                    "slot": slot,
+                    "candidate": cand,
+                    "selection_source": "ai_generated_best",
+                    "fit_score": _score_candidate_for_department(cand, slot),
+                    "competing_applicants": 1,
+                })
+
+    # 3) Activate dormant departments & hire each winning candidate into its operating head seat
+    hired_records: list[dict[str, Any]] = []
+    from_existing = 0
+    ai_generated = 0
+
+    for item in plan:
+        slot = item["slot"]
+        cand = item["candidate"]
+        dept_id = slot["department_id"]
+        company.ensure_department_seat(dept_id)
+        dept_row = company.db.execute(
+            "SELECT status, initially_active FROM departments WHERE id=?", (dept_id,)
+        ).fetchone()
+        if dept_row and (dept_row["status"] == "dormant" or not dept_row["initially_active"]):
+            company.update_department(actor, dept_id, status="active", initially_active=True)
+
+        hire_out = hire_candidate(
+            company,
+            actor,
+            cand["id"],
+            overrides={
+                "target_department_id": dept_id,
+                "target_position_id": slot["position_id"],
+                "assign_as_head": True,
+            },
+        )
+        if item["selection_source"] == "best_existing_applicant":
+            from_existing += 1
+        else:
+            ai_generated += 1
+        hired_records.append({
+            "candidate_id": cand["id"],
+            "employee_id": hire_out["employee_id"],
+            "display_name": cand["display_name"],
+            "department_id": dept_id,
+            "department_name": slot["department_name"],
+            "position_id": slot["position_id"],
+            "title": slot["title"],
+            "room_id": hire_out.get("room_id"),
+            "selection_source": item["selection_source"],
+            "fit_score": item["fit_score"],
+            "competing_applicants": item["competing_applicants"],
+        })
+
+    openings_after = list_openings(company)
+    remaining = int(openings_after.get("minimum_operating_vacant_count") or 0)
+    operating_after = int(openings_after.get("operating_departments") or 0)
+
+    with company.tx():
+        company._event(
+            "recruiting.quick_hire_all_completed",
+            {
+                "hired_count": len(hired_records),
+                "from_existing_applicants": from_existing,
+                "ai_generated_count": ai_generated,
+                "departments_staffed": [h["department_id"] for h in hired_records],
+                "remaining_vacant_operating_seats": remaining,
+                "profile_id": gen_meta.get("profile_id"),
+                "model_used": gen_meta.get("model_used"),
+                "usage_tokens": gen_meta.get("usage_tokens") or 0,
+                "cost_cents": gen_meta.get("cost_cents") or 0,
+            },
+            actor_id=actor,
+        )
+
+    return {
+        "already_staffed": False,
+        "hired": hired_records,
+        "hired_count": len(hired_records),
+        "from_existing_applicants": from_existing,
+        "ai_generated_count": ai_generated,
+        "remaining_vacant_operating_seats": remaining,
+        "total_departments": int(openings_after.get("total_departments") or total_depts),
+        "operating_departments": operating_after,
+        "profile_id": gen_meta.get("profile_id"),
+        "model_used": gen_meta.get("model_used"),
+        "usage_tokens": gen_meta.get("usage_tokens") or 0,
+        "cost_cents": gen_meta.get("cost_cents") or 0,
+        "failover_attempts": gen_meta.get("failover_attempts") or [],
     }
 
 

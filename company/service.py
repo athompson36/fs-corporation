@@ -543,14 +543,18 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </div>
 <button type="submit" class="chip active" id="recruiting-generate-btn" data-req-scope="organization.write" disabled>Generate AI Candidates</button>
 </div>
-<div class="row" style="justify-content:space-between;margin:0.35rem 0 0">
-<span id="recruiting-status" class="muted" style="font-size:0.82rem"></span>
+<div class="row" style="justify-content:space-between;align-items:center;margin:0.5rem 0 0;gap:0.5rem">
+<div class="row" style="margin:0;gap:0.5rem;align-items:center">
+<button type="button" class="chip chip-success" id="recruiting-quick-hire-all-btn" data-req-scope="organization.write" disabled>Quick Hire All Available Seats</button>
+<span id="recruiting-operating-summary" class="muted" style="font-size:0.79rem"></span>
+</div>
 <div class="row" style="margin:0" role="group" aria-label="Candidate filter">
 <button type="button" class="chip active" data-rec-filter="applicant">Applicants</button>
 <button type="button" class="chip" data-rec-filter="hired">Hired</button>
 <button type="button" class="chip" data-rec-filter="all">All</button>
 </div>
 </div>
+<div id="recruiting-status" class="muted" style="font-size:0.82rem;margin-top:0.35rem"></div>
 </form>
 <div id="recruiting-customizer" class="desk-drawer" hidden>
 <div class="desk-drawer-head">
@@ -5856,6 +5860,30 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
                     position_id=payload.get("position_id") or None,
                     focus_notes=str(payload.get("focus_notes") or ""),
                     profile_id=payload.get("profile_id") or None,
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/recruiting/quick-hire-all")
+    def recruiting_quick_hire_all_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.recruiting import quick_hire_all_operating_seats
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "recruiting.quick_hire_all", **payload},
+            lambda: (
+                quick_hire_all_operating_seats(
+                    company,
+                    ident["principal_id"],
+                    profile_id=payload.get("profile_id") or None,
+                    focus_notes=str(payload.get("focus_notes") or ""),
                 ),
                 200,
             ),

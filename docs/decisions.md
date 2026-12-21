@@ -85,6 +85,7 @@
 | ADR-081 | 2026-12-21 | Native fs-tech.io SSO session verification for CEO Desk admin/read-only authority | Verify fs-tech.io session cookies/tokens against `FS_CORP_FSTECH_API_URL` without pasting owner tokens while preserving loopback owner token precedence and fail-closed read-only scoping. |
 | ADR-082 | 2026-12-21 | AI Recruiting Office, per-connection USD dollar spend limits, tabbed CEO Desk & enhanced interactive 3D HQ | Add Alembic `0031_recruiting_and_interactions`, fail-closed integer-cent `spend_limit_cents` caps, AI candidate generation/customization/hiring, direct 3D employee chat with speech bubbles, resizable/fullscreen 3D HQ with Room Zoom HUD, and 6 grouped Desk tabs. |
 | ADR-083 | 2026-12-21 | AI Recruiting multi-provider failover, bottom sitemap footer & installable mobile web-app UX | Rank stable production models ahead of preview models, automatically fail over across active AI connections on 429/quota/transient errors, map upstream provider failures cleanly to HTTP 429/502 (never raw 500), relocate text sitemap links (`Home · Work · People · Money · More`) to a bottom `<footer>`, add standalone PWA manifest (`/desk-manifest.webmanifest`), mobile bottom-sheet 3D HUD, and two-finger pinch-to-zoom. |
+| ADR-084 | 2026-12-21 | Self-healing department seats on Quick Hire & one-click Quick Hire All Available Seats for minimum operating staffing | Add `Company.ensure_department_seat()` + catalog seat backfill in `bootstrap_starter_workspace()` so `appoint_head()` and Recruiting Quick Hire never fail with `Seat missing; seed catalog first`; fix `list_openings()` filled-head status check (`active`/`filled`) and expose `minimum_operating_openings`; add fail-closed `POST /api/v1/recruiting/quick-hire-all` (`quick_hire_all_operating_seats`) that ranks competing draft applicants by mission/skill fit and AI-generates elite Department Heads for all remaining vacant operating department seats in batches. |
 
 ### ADR-010 detail
 
@@ -1790,5 +1791,34 @@ violates fail-closed AI-gated requirement and honesty invariant). Hiding the sit
 **Consequences.** Version lockstepped at **0.3.94** (no Alembic revision required). AI Recruiting Office
 succeeds transparently across multi-provider hosts even when preview quotas are exhausted, never emits
 raw HTTP 500 on provider errors, and functions cleanly as both a desktop and mobile web app.
+
+### ADR-084 detail
+
+**Context.** On upgraded or pre-existing SQLite databases where `departments` rows existed prior to
+`department_seats` seeding, `bootstrap_starter_workspace()` only checked `dept_count == 0`, leaving
+`department_seats` empty so Quick Hire failed with HTTP 422 (`Seat missing; seed catalog first`).
+Additionally, `list_openings()` checked `seat.status == "filled"` instead of `status in {"active", "filled"}`
+and omitted dormant departments, and operators wanted a single **Quick Hire All Available Seats**
+action to hire the best candidates for the minimum operating positions across all departments.
+
+**Decision.**
+- Add `Company.ensure_department_seat(department_id)` in `company/core.py`; call it inside
+  `appoint_head()`, `vacate_head()`, `hire_candidate()`, and `bootstrap_starter_workspace()` (which
+  now also re-runs `seed_catalog()` whenever `seat_count < dept_count` or `pos_count == 0`).
+- Fix `list_openings()` in `company/recruiting.py` to include all non-retired departments, accurately
+  detect filled head seats (`status in {"active", "filled"} and principal_id`), and expose
+  `minimum_operating_openings` / `minimum_operating_vacant_count` / `operating_departments`.
+- Add `POST /api/v1/recruiting/quick-hire-all` (`organization.write`, fail-closed on active AI API
+  when seats need generation) backed by `quick_hire_all_operating_seats()`: scores existing draft
+  applicants per vacant department head seat (`_score_candidate_for_department`) to pick the strongest
+  match, AI-generates 1 elite Department Head per remaining vacant operating department in batches of 5
+  with full multi-provider failover, activates dormant departments cleanly, and hires all winners into
+  their HQ rooms.
+- Add `#recruiting-quick-hire-all-btn` to the CEO Desk AI Recruiting Office with live remaining-seat
+  counter and idempotent completion state (`All N Operating Seats Filled ✓`).
+
+**Consequences.** Version lockstepped at **0.3.95** (no Alembic revision required). Quick Hire works
+reliably on both fresh and upgraded databases, and a single click staffs all 14 core operating
+department head seats with top-ranked existing applicants and AI-generated Department Heads.
 
 For each future decision, add context, alternatives, rationale, consequences and superseded decision if any. Never rewrite history to suggest an untested choice was validated.

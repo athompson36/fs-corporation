@@ -28,6 +28,10 @@
       bestModel: null,
       availableModels: [],
       openings: [],
+      minOperatingOpenings: [],
+      minVacantCount: 0,
+      totalDepartments: 0,
+      operatingDepartments: 0,
       candidates: [],
       spriteSets: [],
       editingId: null,
@@ -63,6 +67,8 @@
       const badge = document.getElementById('recruiting-model-badge');
       const gateNotice = document.getElementById('recruiting-gate-notice');
       const genBtn = document.getElementById('recruiting-generate-btn');
+      const quickAllBtn = document.getElementById('recruiting-quick-hire-all-btn');
+      const opSummary = document.getElementById('recruiting-operating-summary');
       const ready = Boolean(state.apiConnected && state.bestModel);
       if (badge) {
         if (ready) {
@@ -86,6 +92,39 @@
       }
       if (genBtn) {
         genBtn.disabled = !(state.canWrite && ready);
+      }
+      if (quickAllBtn) {
+        const vac = Number(state.minVacantCount || 0);
+        const tot = Number(state.totalDepartments || 0);
+        const draftDepts = new Set(
+          (state.candidates || [])
+            .filter((c) => c.status === 'draft' || c.status === 'applicant')
+            .map((c) => String(c.target_department_id || '').toLowerCase())
+        );
+        const allCoveredByDrafts = vac > 0 && (state.minOperatingOpenings || []).every((o) =>
+          draftDepts.has(String(o.department_id || '').toLowerCase())
+        );
+        if (tot > 0 && vac === 0) {
+          quickAllBtn.textContent = `All ${tot} Operating Seats Filled ✓`;
+          quickAllBtn.disabled = true;
+        } else {
+          quickAllBtn.textContent = vac > 0
+            ? `Quick Hire All Available Seats (${vac})`
+            : 'Quick Hire All Available Seats';
+          quickAllBtn.disabled = !(state.canWrite && vac > 0 && (ready || allCoveredByDrafts));
+        }
+      }
+      if (opSummary) {
+        const vac = Number(state.minVacantCount || 0);
+        const tot = Number(state.totalDepartments || 0);
+        const op = Number(state.operatingDepartments || 0);
+        if (tot > 0) {
+          opSummary.textContent = vac > 0
+            ? `${op}/${tot} departments operating · hires the best candidate for each of the ${vac} remaining department head seats`
+            : `All ${tot}/${tot} departments have seated Department Heads operating`;
+        } else {
+          opSummary.textContent = '';
+        }
       }
     }
 
@@ -524,6 +563,43 @@
         });
       }
 
+      const quickAllBtn = document.getElementById('recruiting-quick-hire-all-btn');
+      if (quickAllBtn) {
+        quickAllBtn.addEventListener('click', async () => {
+          const vac = Number(state.minVacantCount || 0);
+          const selectedModel = (document.getElementById('recruiting-model-select')?.value || '').trim();
+          const focus = (document.getElementById('recruiting-focus')?.value || '').trim();
+          const genBtn = document.getElementById('recruiting-generate-btn');
+          quickAllBtn.disabled = true;
+          if (genBtn) genBtn.disabled = true;
+          quickAllBtn.textContent = `Hiring Best Candidates for ${vac || 'All'} Seats…`;
+          setStatus(`Selecting best applicants & generating elite AI Department Heads for all ${vac || 'remaining'} minimum operating seats…`);
+          try {
+            const payload = {};
+            if (selectedModel) payload.profile_id = selectedModel;
+            if (focus) payload.focus_notes = focus;
+            const wrapped = await apiCmd('POST', '/api/v1/recruiting/quick-hire-all', payload, 'rec-hire-all');
+            const out = wrapped.result || wrapped;
+            if (out.already_staffed) {
+              setStatus(out.message || 'All departments already have seated Department Heads operating.');
+            } else {
+              const parts = [];
+              if (out.from_existing_applicants) parts.push(`${out.from_existing_applicants} top existing applicant${out.from_existing_applicants === 1 ? '' : 's'}`);
+              if (out.ai_generated_count) parts.push(`${out.ai_generated_count} elite AI-generated head${out.ai_generated_count === 1 ? '' : 's'}`);
+              const via = out.profile_id ? ` via ${out.profile_id} (${out.usage_tokens || 0} tokens)` : '';
+              setStatus(
+                `Hired ${out.hired_count} Department Head${out.hired_count === 1 ? '' : 's'} (${parts.join(' + ')})${via} — ${out.operating_departments}/${out.total_departments} departments are now active & live in 3D HQ!`
+              );
+            }
+            await onReloadAll();
+          } catch (err) {
+            setStatus('Quick Hire All failed: ' + (err.message || err));
+          } finally {
+            await refresh();
+          }
+        });
+      }
+
       document.querySelectorAll('[data-rec-filter]').forEach((btn) => {
         btn.addEventListener('click', () => {
           state.statusFilter = btn.getAttribute('data-rec-filter') || 'draft';
@@ -595,6 +671,10 @@
           const allPos = opRes.all_positions || [];
           const seen = new Set(vacant.map((o) => o.position_id));
           state.openings = vacant.concat(allPos.filter((p) => !seen.has(p.position_id)));
+          state.minOperatingOpenings = opRes.minimum_operating_openings || [];
+          state.minVacantCount = Number(opRes.minimum_operating_vacant_count != null ? opRes.minimum_operating_vacant_count : state.minOperatingOpenings.length);
+          state.totalDepartments = Number(opRes.total_departments || (opRes.departments || []).length || 0);
+          state.operatingDepartments = Number(opRes.operating_departments != null ? opRes.operating_departments : Math.max(0, state.totalDepartments - state.minVacantCount));
           state.bestModel = opRes.best_model || null;
           state.availableModels = opRes.available_models || (state.bestModel ? [state.bestModel] : []);
           const connObj = opRes.api_connection || {};

@@ -1,6 +1,17 @@
 # Current handoff
 
-Date: 2026-12-21. Version: **0.3.94**. State: **AI Recruiting Office Multi-Provider Failover & Stable-Model Priority (no HTTP 500 on provider quota errors), Bottom Sitemap Footer (`Home · Work · People · Money · More`), Standalone Mobile Web-App UX (PWA manifest, bottom-sheet 3D HUD, two-finger pinch-to-zoom, 0px mobile overflow), Rebuilt v0.3.94 Installers & Downloads Vault, Live `fs-dev` Deployment, Mobile-Ready `service-department.fs-tech.io`, and Full `fs-tech.io` PC + Mobile Formatting complete.**
+Date: 2026-12-21. Version: **0.3.95**. State: **Self-Healing Department Seats (Zero `Seat missing` Errors on Quick Hire), One-Click `Quick Hire All Available Seats` for Minimum Operating Staffing Across All Departments, Raster PNG/ICO Web-App Shortcut Icons, Rebuilt v0.3.95 Installers & Downloads Vault, and Live `fs-dev` / `fs-tech.io` Demo Updated.**
+
+## Implemented in 0.3.95 (ADR-084)
+
+- **Self-Healing Department Seats (`company/core.py`, `company/recruiting.py`):**
+  - Added `Company.ensure_department_seat()` and updated `bootstrap_starter_workspace()` to backfill missing `department_seats` and `positions` whenever `seat_count < dept_count` or `pos_count == 0`, eliminating `Seat missing; seed catalog first` (HTTP 422) on Quick Hire and head appointments on upgraded DBs.
+  - Fixed `list_openings()` to recognize `department_seats.status in {"active", "filled"}` with a `principal_id` as filled and include all non-retired departments, exposing `minimum_operating_openings`, `minimum_operating_vacant_count`, `operating_departments`, and `total_departments`.
+- **Quick Hire All Available Seats (`company/recruiting.py`, `company/service.py`, `assets/hq/recruiting-ui.js`):**
+  - Added fail-closed `POST /api/v1/recruiting/quick-hire-all` (`organization.write`) backed by `quick_hire_all_operating_seats()`: ranks competing existing draft applicants per vacant department head seat via `_score_candidate_for_department()`, AI-generates 1 elite Department Head per remaining vacant operating seat in batches of 5 (with multi-provider failover), activates dormant departments so all 14 departments can immediately operate, and hires every winner live into 3D HQ.
+  - Added `#recruiting-quick-hire-all-btn` (`Quick Hire All Available Seats (N)`) in CEO Desk AI Recruiting Office with live count and idempotent filled state.
+- **Raster PNG/ICO Web-App Shortcut Icons (`assets/icons/`, `companion/public/icons/`, `company/service.py`):**
+  - Added opaque 180×180 `apple-touch-icon.png`, 192×192 & 512×512 PNGs, 32×32/48×48 favicons, and 3-size `favicon.ico` so iOS Safari, Android Chrome, and Desktop browsers save home-screen shortcuts with FS-Corporation's official crystal skyscraper icon.
 
 ## Implemented in 0.3.94 (ADR-083)
 

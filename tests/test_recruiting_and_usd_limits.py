@@ -56,6 +56,43 @@ class _LoopbackMockGeminiServer:
 
                 if parent.next_reply_text is not None:
                     text = parent.next_reply_text
+                elif "Required operating department head seats" in prompt_text:
+                    # Parse the requested operating seats JSON from the prompt and return 1 elite candidate per seat
+                    marker = "Required operating department head seats (1 candidate per seat): "
+                    start_i = prompt_text.find(marker)
+                    slots_list = []
+                    if start_i != -1:
+                        line_json = prompt_text[start_i + len(marker):].splitlines()[0].strip()
+                        try:
+                            slots_list = json.loads(line_json)
+                        except Exception:
+                            slots_list = []
+                    gen_cands = []
+                    for idx, sl in enumerate(slots_list):
+                        did = sl["department_id"]
+                        dname = sl.get("department_name") or did.title()
+                        title = sl.get("title") or "Director"
+                        gen_cands.append({
+                            "display_name": f"Avery {dname.split()[0]} Lead {idx + 1}",
+                            "target_department_id": did,
+                            "target_position_id": sl["position_id"],
+                            "assign_as_head": True,
+                            "headline": f"Executive {title} for {dname}",
+                            "background": f"12 years directing {dname} operations, strategy, and cross-functional delivery.",
+                            "viewpoint": "Excellence through clear ownership and measurable outcomes.",
+                            "growth_focus": f"Scaling {dname} organization",
+                            "communication_style": "Clear and decisive",
+                            "work_style": "Executive operator",
+                            "personality_traits": ["Decisive", "Analytical", "Collaborative", "Accountable"],
+                            "skills": [title, f"{dname} Strategy", "Operations", "Governance", "Leadership"],
+                            "sprite": {
+                                "sprite_set": "executive",
+                                "body": "tailored",
+                                "palette": "cosmic",
+                                "accessories": {"badge": "lead"},
+                            },
+                        })
+                    text = json.dumps({"candidates": gen_cands})
                 elif "Executive Recruiting Director" in prompt_text:
                     text = json.dumps({
                         "candidates": [
@@ -505,6 +542,157 @@ class RecruitingAndUsdLimitsTests(unittest.TestCase):
         icon192 = self.client.get("/static/icons/icon-192.png")
         self.assertEqual(icon192.status_code, 200)
         self.assertTrue(icon192.content.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_quick_hire_succeeds_even_when_department_seats_missing_and_bootstrap_heals(self):
+        self._connect_live_gemini()
+        # Replicate the exact legacy DB state where departments exist but department_seats is empty!
+        with self.company.tx():
+            self.company.db.execute("DELETE FROM department_seats")
+        self.assertEqual(self.company.db.execute("SELECT COUNT(*) FROM department_seats").fetchone()[0], 0)
+
+        # Generate a candidate and Quick Hire directly -> MUST NOT fail with 'Seat missing; seed catalog first'
+        gen = self.client.post(
+            "/api/v1/recruiting/generate-candidates",
+            headers=self.hdr,
+            json={"payload": {"count": 1, "department_id": "engineering"}},
+        )
+        self.assertEqual(gen.status_code, 200, gen.text)
+        cand = gen.json()["result"]["candidates"][0]
+
+        hired = self.client.post(
+            f"/api/v1/recruiting/candidates/{cand['id']}/hire",
+            headers=self.hdr,
+            json={
+                "payload": {
+                    "target_department_id": "engineering",
+                    "target_position_id": "engineering:CTO",
+                    "assign_as_head": True,
+                }
+            },
+        )
+        self.assertEqual(hired.status_code, 200, hired.text)
+        emp_id = hired.json()["result"]["employee_id"]
+        seat = self.company.db.execute(
+            "SELECT * FROM department_seats WHERE department_id='engineering'"
+        ).fetchone()
+        self.assertIsNotNone(seat)
+        self.assertEqual(seat["status"], "active")
+        self.assertEqual(seat["principal_id"], emp_id)
+
+        # Also verify bootstrap_starter_workspace() backfills ALL remaining missing department_seats
+        self.company.bootstrap_starter_workspace()
+        dept_cnt = self.company.db.execute("SELECT COUNT(*) FROM departments WHERE status != 'retired'").fetchone()[0]
+        seat_cnt = self.company.db.execute("SELECT COUNT(*) FROM department_seats").fetchone()[0]
+        self.assertGreaterEqual(seat_cnt, dept_cnt)
+
+    def test_quick_hire_all_available_seats_picks_best_existing_and_generates_remaining_operating_heads(self):
+        # 1) Fails closed when no AI API connection is active and seats require AI generation
+        ro_fail = self.client.post("/api/v1/recruiting/quick-hire-all", headers=self.ro_hdr, json={"payload": {}})
+        self.assertEqual(ro_fail.status_code, 403)
+        unconnected = self.client.post("/api/v1/recruiting/quick-hire-all", headers=self.hdr, json={"payload": {}})
+        self.assertEqual(unconnected.status_code, 403)
+
+        # 2) Connect live AI model & wipe department_seats to also prove zero 'Seat missing' regressions
+        self._connect_live_gemini()
+        with self.company.tx():
+            self.company.db.execute("DELETE FROM department_seats")
+
+        # Insert 2 competing draft applicants for engineering: 1 weak vs 1 elite
+        from company.core import canonical, now
+        stamp = now().isoformat()
+        with self.company.tx():
+            self.company.db.execute(
+                """INSERT INTO recruiting_candidates(
+                     id, created_at, updated_at, created_by, status,
+                     display_name, target_department_id, target_position_id, assign_as_head,
+                     headline, background, viewpoint, growth_focus,
+                     communication_style, work_style,
+                     personality_json, skills_json, sprite_json,
+                     generated_by_profile_id, generated_by_model, hired_employee_id)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    "cand-weak-eng", stamp, stamp, "owner", "draft",
+                    "Weak Eng", "engineering", "engineering:Developer", 0,
+                    "Junior helper", "Short bio.", "Learn things.", "Basics",
+                    "Quiet", "Ad-hoc",
+                    canonical(["Nice"]), canonical(["HTML"]),
+                    canonical({"sprite_set": "engineering", "body": "round", "palette": "cosmic", "accessories": {}}),
+                    "gemini-pro-live", "gemini-2.5-pro", None,
+                ),
+            )
+            self.company.db.execute(
+                """INSERT INTO recruiting_candidates(
+                     id, created_at, updated_at, created_by, status,
+                     display_name, target_department_id, target_position_id, assign_as_head,
+                     headline, background, viewpoint, growth_focus,
+                     communication_style, work_style,
+                     personality_json, skills_json, sprite_json,
+                     generated_by_profile_id, generated_by_model, hired_employee_id)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    "cand-elite-eng", stamp, stamp, "owner", "draft",
+                    "Dr. Elena Systems", "engineering", "engineering:CTO", 1,
+                    "CTO & Distributed Software Engineering Leader",
+                    "Led software engineering, architecture, automated testing, release pipelines, and maintainable product workspaces across 14 years.",
+                    "Maintain high-craft software with independent Quality Control verification.",
+                    "Global engineering scale",
+                    "Crisp and architectural", "High-ownership leader",
+                    canonical(["Analytical", "Decisive", "Mentoring", "Pragmatic", "Calm"]),
+                    canonical(["Software Architecture", "Engineering Leadership", "Python", "Testing", "Release Engineering", "Distributed Systems"]),
+                    canonical({"sprite_set": "engineering", "body": "hoodie", "palette": "aurora", "accessories": {"eyewear": "visor", "badge": "architect"}}),
+                    "gemini-pro-live", "gemini-2.5-pro", None,
+                ),
+            )
+
+        # Verify openings reports all 14 minimum operating seats vacant
+        op0 = self.client.get("/api/v1/recruiting/openings", headers=self.hdr).json()
+        total_depts = op0["total_departments"]
+        self.assertGreaterEqual(total_depts, 14)
+        self.assertEqual(op0["minimum_operating_vacant_count"], total_depts)
+
+        # 3) Run Quick Hire All Available Seats!
+        res = self.client.post(
+            "/api/v1/recruiting/quick-hire-all",
+            headers=self.hdr,
+            json={"payload": {}},
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        out = res.json()["result"]
+        self.assertFalse(out["already_staffed"])
+        self.assertEqual(out["hired_count"], total_depts)
+        self.assertEqual(out["from_existing_applicants"], 1)
+        self.assertEqual(out["ai_generated_count"], total_depts - 1)
+        self.assertEqual(out["remaining_vacant_operating_seats"], 0)
+        self.assertEqual(out["operating_departments"], total_depts)
+
+        # Confirm the ELITE applicant (NOT the weak one) was chosen for engineering!
+        eng_hire = next(h for h in out["hired"] if h["department_id"] == "engineering")
+        self.assertEqual(eng_hire["display_name"], "Dr. Elena Systems")
+        self.assertEqual(eng_hire["selection_source"], "best_existing_applicant")
+        self.assertEqual(eng_hire["competing_applicants"], 2)
+
+        # Confirm every non-retired department is now active & has a seated head
+        seats = {
+            r["department_id"]: dict(r)
+            for r in self.company.db.execute("SELECT * FROM department_seats")
+        }
+        for dept in self.company.db.execute("SELECT id, status FROM departments WHERE status != 'retired'"):
+            self.assertEqual(dept["status"], "active", f"Department {dept['id']} should be active")
+            self.assertIn(dept["id"], seats)
+            self.assertEqual(seats[dept["id"]]["status"], "active")
+            self.assertTrue(seats[dept["id"]]["principal_id"])
+
+        # 4) Calling Quick Hire All a second time is idempotent and spends 0 tokens
+        res2 = self.client.post(
+            "/api/v1/recruiting/quick-hire-all",
+            headers=self.hdr,
+            json={"payload": {}},
+        )
+        self.assertEqual(res2.status_code, 200, res2.text)
+        out2 = res2.json()["result"]
+        self.assertTrue(out2["already_staffed"])
+        self.assertEqual(out2["hired_count"], 0)
+        self.assertEqual(out2["usage_tokens"], 0)
 
 
 if __name__ == "__main__":

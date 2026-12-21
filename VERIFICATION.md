@@ -1,5 +1,26 @@
 # Verification record
 
+Updated 2026-12-21 for **0.3.95** (Self-Healing Department Seats for Quick Hire, `Quick Hire All
+Available Seats` Minimum Operating Staffing, and Raster PNG/ICO Web-App Shortcut Icons: ADR-084;
+Alembic head `0031_recruiting_and_interactions`).
+
+## Verified in this workspace (0.3.95)
+
+- **666 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on
+  Python 3.14.3 in `.venv` (including new `test_quick_hire_succeeds_even_when_department_seats_missing_and_bootstrap_heals`
+  and `test_quick_hire_all_available_seats_picks_best_existing_and_generates_remaining_operating_heads`
+  in `tests/test_recruiting_and_usd_limits.py`).
+- **Headless Chromium E2E (`e2e_v0395_quick_hire_all.mjs`)** against live Uvicorn + loopback mock
+  Gemini server with intentionally wiped `department_seats`:
+  - Verified Quick Hire of an existing candidate succeeds `200 OK` (no `Seat missing` error).
+  - Clicked **`Quick Hire All Available Seats (13)`** in CEO Desk Recruiting Office → hired the
+    remaining 13 best Department Heads → button transitioned to **`All 14 Operating Seats Filled ✓`**
+    and 3D HQ showed **14/14 departments staffed (`14 staff`)**, with `0` console/page/HTTP errors.
+- **Bundle link & JSON check**: `.venv/bin/python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `.venv/bin/python -m company.consultant` → 0 findings.
+- **Companion PWA build**: `npm --prefix companion run build` (version lockstep **0.3.95**) → clean
+  production bundle with 16 precached entries including raster PNG/ICO app icons.
+
 Updated 2026-12-21 for **0.3.94** (AI Recruiting Multi-Provider Failover & Stable-Model Ranking,
 Bottom Sitemap Footer, Standalone Mobile Web-App PWA UX & 3D Pinch-to-Zoom: ADR-083; Alembic head
 `0031_recruiting_and_interactions`).

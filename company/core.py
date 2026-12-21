@@ -1730,12 +1730,40 @@ class Company:
             )
         return self.list_org()
 
+    def ensure_department_seat(self, department_id):
+        """Ensure a non-retired department has a persisted department_seats row."""
+        dept = self.db.execute(
+            "SELECT id, head_title, initially_active, status FROM departments WHERE id=?",
+            (department_id,),
+        ).fetchone()
+        if not dept:
+            raise ValueError("Unknown department")
+        if dept["status"] == "retired":
+            raise ValueError("Cannot manage seat for retired department")
+        seat = self.db.execute(
+            "SELECT * FROM department_seats WHERE department_id=?",
+            (department_id,),
+        ).fetchone()
+        if seat:
+            return dict(seat)
+        seat_id = f"seat:{department_id}"
+        seat_status = "vacant" if (dept["initially_active"] or dept["status"] == "active") else "dormant"
+        with self.tx():
+            self.db.execute(
+                "INSERT OR IGNORE INTO department_seats VALUES(?,?,?,?,?,?,?,?)",
+                (seat_id, department_id, None, dept["head_title"], seat_status, None, None, None),
+            )
+        return dict(self.db.execute(
+            "SELECT * FROM department_seats WHERE department_id=?",
+            (department_id,),
+        ).fetchone())
+
     def appoint_head(self, actor, department_id, principal_id):
         self._ceo_or_admin_companion(actor)
         if not principal_id or not str(principal_id).strip():
             raise ValueError("principal_id required")
         dept = self.db.execute(
-            "SELECT id, head_title, status FROM departments WHERE id=?",
+            "SELECT id, head_title, initially_active, status FROM departments WHERE id=?",
             (department_id,),
         ).fetchone()
         if not dept:
@@ -1749,7 +1777,11 @@ class Company:
                 (department_id,),
             ).fetchone()
             if not seat:
-                raise ValueError("Seat missing; seed catalog first")
+                seat_status = "vacant" if (dept["initially_active"] or dept["status"] == "active") else "dormant"
+                self.db.execute(
+                    "INSERT OR IGNORE INTO department_seats VALUES(?,?,?,?,?,?,?,?)",
+                    (f"seat:{department_id}", department_id, None, dept["head_title"], seat_status, None, None, None),
+                )
             self.db.execute(
                 """UPDATE department_seats
                    SET principal_id=?, title=?, status='active', appointed_by=?,
@@ -1770,7 +1802,7 @@ class Company:
     def vacate_head(self, actor, department_id):
         self._ceo_or_admin_companion(actor)
         dept = self.db.execute(
-            "SELECT id, initially_active, status FROM departments WHERE id=?",
+            "SELECT id, head_title, initially_active, status FROM departments WHERE id=?",
             (department_id,),
         ).fetchone()
         if not dept:
@@ -1781,7 +1813,12 @@ class Company:
                 (department_id,),
             ).fetchone()
             if not seat:
-                raise ValueError("Seat missing; seed catalog first")
+                seat_status = "vacant" if (dept["initially_active"] or dept["status"] == "active") else "dormant"
+                self.db.execute(
+                    "INSERT OR IGNORE INTO department_seats VALUES(?,?,?,?,?,?,?,?)",
+                    (f"seat:{department_id}", department_id, None, dept["head_title"], seat_status, None, None, None),
+                )
+                seat = {"principal_id": None}
             if seat["principal_id"]:
                 self.db.execute(
                     "UPDATE queue SET status='cancelled' WHERE actor=? AND status='queued'",
@@ -2031,11 +2068,24 @@ class Company:
         and full department/role roster with zero manual typing required.
         """
         who = actor or self.ceo
-        dept_count = int(self.db.execute("SELECT COUNT(*) FROM departments").fetchone()[0])
-        if dept_count == 0:
+        dept_count = int(self.db.execute("SELECT COUNT(*) FROM departments WHERE status != 'retired'").fetchone()[0])
+        seat_count = int(self.db.execute("SELECT COUNT(*) FROM department_seats").fetchone()[0])
+        pos_count = int(self.db.execute("SELECT COUNT(*) FROM positions").fetchone()[0])
+        if dept_count == 0 or seat_count < dept_count or pos_count == 0:
             dept_file = Path(__file__).resolve().parents[1] / "config" / "departments.json"
             if dept_file.is_file():
                 self.seed_catalog(dept_file)
+        # Ensure any custom/upgraded non-retired department also has its department_seats row
+        missing_seat_depts = [
+            r["id"]
+            for r in self.db.execute(
+                """SELECT d.id FROM departments d
+                   LEFT JOIN department_seats s ON s.department_id = d.id
+                   WHERE d.status != 'retired' AND s.id IS NULL"""
+            )
+        ]
+        for did in missing_seat_depts:
+            self.ensure_department_seat(did)
         self.seed_industry_packs()
         room_count = int(self.db.execute("SELECT COUNT(*) FROM floorplan_rooms").fetchone()[0])
         if room_count == 0:
