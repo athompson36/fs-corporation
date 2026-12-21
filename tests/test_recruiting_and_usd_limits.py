@@ -493,6 +493,18 @@ class RecruitingAndUsdLimitsTests(unittest.TestCase):
         mjson = manifest.json()
         self.assertEqual(mjson["display"], "standalone")
         self.assertEqual(mjson["start_url"], "/desk")
+        icon_sizes = {(ic.get("sizes"), ic.get("type")) for ic in mjson.get("icons", [])}
+        self.assertIn(("192x192", "image/png"), icon_sizes)
+        self.assertIn(("512x512", "image/png"), icon_sizes)
+
+        ati = self.client.get("/apple-touch-icon.png")
+        self.assertEqual(ati.status_code, 200)
+        self.assertEqual(ati.headers["content-type"], "image/png")
+        self.assertTrue(ati.content.startswith(b"\x89PNG\r\n\x1a\n"))
+
+        icon192 = self.client.get("/static/icons/icon-192.png")
+        self.assertEqual(icon192.status_code, 200)
+        self.assertTrue(icon192.content.startswith(b"\x89PNG\r\n\x1a\n"))
 
 
 if __name__ == "__main__":

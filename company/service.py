@@ -45,10 +45,13 @@ DESK_HTML = """<!DOCTYPE html>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
-<meta name="apple-mobile-web-app-title" content="FS-Corp Desk"/>
+<meta name="apple-mobile-web-app-title" content="FS-Corporation"/>
+<meta name="application-name" content="FS-Corporation"/>
 <link rel="manifest" href="/desk-manifest.webmanifest"/>
-<link rel="icon" type="image/svg+xml" href="/favicon.ico"/>
-<link rel="apple-touch-icon" href="/favicon.ico"/>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png"/>
+<link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png"/>
+<link rel="icon" href="/favicon.ico" sizes="any"/>
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"/>
 <link rel="stylesheet" href="/static/cosmic-glass-tokens.css"/>
 <link rel="stylesheet" href="/static/brand-fonts.css"/>
 <link rel="stylesheet" href="/static/hq/world.css"/>
@@ -3468,10 +3471,13 @@ WELCOME_HTML = """<!DOCTYPE html>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
-<meta name="apple-mobile-web-app-title" content="FS-Corp Desk"/>
+<meta name="apple-mobile-web-app-title" content="FS-Corporation"/>
+<meta name="application-name" content="FS-Corporation"/>
 <link rel="manifest" href="/desk-manifest.webmanifest"/>
-<link rel="icon" type="image/svg+xml" href="/favicon.ico"/>
-<link rel="apple-touch-icon" href="/favicon.ico"/>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png"/>
+<link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png"/>
+<link rel="icon" href="/favicon.ico" sizes="any"/>
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"/>
 <link rel="stylesheet" href="/static/cosmic-glass-tokens.css"/>
 <link rel="stylesheet" href="/static/brand-fonts.css"/>
 <link rel="preload" href="/static/fonts/syne-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin/>
@@ -3704,6 +3710,13 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
 
     @app.get("/favicon.ico")
     def favicon():
+        ico_path = ASSETS_DIR / "icons" / "favicon.ico"
+        if ico_path.is_file():
+            return Response(
+                content=ico_path.read_bytes(),
+                media_type="image/x-icon",
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
         svg = (
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
             '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
@@ -3717,11 +3730,24 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         )
         return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
+    @app.get("/apple-touch-icon.png")
+    @app.get("/apple-touch-icon-precomposed.png")
+    def apple_touch_icon():
+        icon_path = ASSETS_DIR / "icons" / "apple-touch-icon.png"
+        if not icon_path.is_file():
+            raise HTTPException(status_code=404, detail="Icon not found")
+        return Response(
+            content=icon_path.read_bytes(),
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
     @app.get("/desk-manifest.webmanifest")
     def desk_manifest():
         manifest = {
-            "name": "FS-Corporation CEO Desk",
-            "short_name": "FS-Corp Desk",
+            "id": "/desk",
+            "name": "FS-Corporation — CEO Desk",
+            "short_name": "FS-Corporation",
             "description": "Persistent AI company command center, 3D HQ floorplan, and AI Recruiting Office.",
             "start_url": "/desk",
             "scope": "/",
@@ -3731,11 +3757,29 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
             "theme_color": "#070b14",
             "icons": [
                 {
-                    "src": "/favicon.ico",
-                    "sizes": "any",
-                    "type": "image/svg+xml",
-                    "purpose": "any maskable",
-                }
+                    "src": "/static/icons/icon-192.png",
+                    "sizes": "192x192",
+                    "type": "image/png",
+                    "purpose": "any",
+                },
+                {
+                    "src": "/static/icons/icon-512.png",
+                    "sizes": "512x512",
+                    "type": "image/png",
+                    "purpose": "any",
+                },
+                {
+                    "src": "/static/icons/icon-512.png",
+                    "sizes": "512x512",
+                    "type": "image/png",
+                    "purpose": "maskable",
+                },
+                {
+                    "src": "/apple-touch-icon.png",
+                    "sizes": "180x180",
+                    "type": "image/png",
+                    "purpose": "any",
+                },
             ],
         }
         return Response(

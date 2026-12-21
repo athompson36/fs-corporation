@@ -16,6 +16,8 @@ EXEMPT_PATHS = frozenset({
     "/desk",
     "/welcome",
     "/favicon.ico",
+    "/apple-touch-icon.png",
+    "/apple-touch-icon-precomposed.png",
     "/desk-manifest.webmanifest",
     "/api/v1/health",
     "/api/v1/auth/mode",
