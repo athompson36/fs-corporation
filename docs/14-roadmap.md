@@ -2,6 +2,13 @@
 
 A milestone is complete only when its acceptance conditions are met and the handoff reflects actual behavior. Continue locally through unblocked tasks; obtain missing live configuration only when needed. This file is the authoritative nested backlog. Do not invent a parallel product.
 
+## 0.3.96 · Guided operations and boardroom
+
+- [x] Select project, assignment, request, acceptance and budget options. Generate stable task IDs for retried commands and show pending work.
+- [x] Observe bounded project discussions across authenticated sessions and recover transcripts after reload.
+- [x] Project attendees walking to the boardroom, retain custom geometry and support reduced motion. Extend both sprite renderers and the Companion.
+- [ ] Next, exercise installed Windows x64 builds on a clean Windows host, including the read-only observer path and signed release evidence.
+
 **v0.3.92 status:** Interactive Corporate HQ World, Layered Sprites, Audit Closure & Owner Follow-Ups (modular `/static/hq/*` Isometric Campus + 2D Tactical Blueprint + List + Floorplan Architect + Sprite Studio + SSE live stream on CEO Desk; matching Interactive HQ World & Sprite Studio in Companion PWA; 6 validated sprite sets at `GET /api/v1/sprite-sets`; enriched persisted department `room_detail` for floorplan rooms; root-owner wildcard `*` Desk session gate fix + floorplan/local-enroll fail-closed gates; `pyproject.toml` lockstep; `refund` finance adjustments; atomic `POST /api/v1/finance/provider-invoices/import-csv`; allowlisted `POST /api/v1/learning/{id}/study-url`; cooldown-gated `POST /api/v1/consultant/reviews/run`; ADR-074 & ADR-075; no Alembic; full HTTP + live Chromium browser E2E verified). Joins **v0.3.91 status:** ChatDev worker native build deps (opt-in image installs
 `build-essential` + cairo headers for `uv sync`/pycairo; purge toolchain after; keep
 `libcairo2`; ADR-073; fs-dev deploy sets `FS_CORP_WORKER_CHATDEV=1`). Joins

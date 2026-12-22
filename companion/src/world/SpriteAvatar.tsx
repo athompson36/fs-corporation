@@ -10,6 +10,9 @@ type PaletteSpec = {
 };
 
 const PALETTES: Record<string, PaletteSpec> = {
+  lagoon: { primary: "#0891b2", secondary: "#155e75", highlight: "#a5f3fc", trim: "#083344", accent: "#22d3ee" },
+  orchid: { primary: "#c026d3", secondary: "#86198f", highlight: "#f5d0fe", trim: "#4a044e", accent: "#e879f9" },
+  copper: { primary: "#ea580c", secondary: "#9a3412", highlight: "#fed7aa", trim: "#431407", accent: "#fb923c" },
   aurora: { primary: "#10b981", secondary: "#047857", highlight: "#6ee7b7", trim: "#064e3b", accent: "#34d399" },
   cosmic: { primary: "#3b82f6", secondary: "#1d4ed8", highlight: "#93c5fd", trim: "#172554", accent: "#60a5fa" },
   ultraviolet: { primary: "#8b5cf6", secondary: "#6d28d9", highlight: "#d8b4fe", trim: "#3b0764", accent: "#a78bfa" },
@@ -61,7 +64,7 @@ function extractAccessories(raw: WorkerSpriteData["accessories"] | undefined): {
     for (const v of raw) {
       const s = String(v);
       if (["glasses", "visor", "monocle", "safety-goggles"].includes(s)) out.eyewear.push(s);
-      else if (["headset", "cap", "beanie", "beret", "hardhat"].includes(s)) out.headwear.push(s);
+      else if (["headset", "cap", "beanie", "beret", "hardhat", "fedora"].includes(s)) out.headwear.push(s);
       else out.badge.push(s);
     }
     return out;
@@ -154,6 +157,12 @@ export function SpriteFigureGroup({
               <rect x={-12} y={-5} width={24} height={21} rx={4} fill={pal.primary} stroke={pal.highlight} strokeWidth={1} />
               <rect x={-12} y={-5} width={24} height={4} rx={2} fill={pal.secondary} />
             </g>
+          ) : sprite.body === "varsity" ? (
+            <g>
+              <rect x={-12} y={-5} width={24} height={21} rx={4} fill={pal.primary} stroke={pal.highlight} />
+              <path d="M-10 0 L-10 12 M10 0 L10 12 M-8 13 H8" stroke={pal.highlight} strokeWidth={3} />
+              <path d="M-5 -4 L0 0 L5 -4 M0 0 V16" stroke={pal.trim} fill="none" />
+            </g>
           ) : sprite.body === "hoodie" ? (
             <g>
               <path d="M -12 16 L -12 3 C -12 -3 -7 -6 0 -6 C 7 -6 12 -3 12 3 L 12 16 Z" fill={pal.primary} stroke={pal.highlight} strokeWidth={1} />
@@ -209,6 +218,12 @@ export function SpriteFigureGroup({
             <g>
               <path d="M -9.8 -17 C -9.8 -26 9.8 -26 9.8 -17 Z" fill={pal.primary} stroke={pal.highlight} strokeWidth={0.9} />
               <circle cx={0} cy={-25.2} r={2.2} fill={pal.highlight} />
+            </g>
+          )}
+          {acc.headwear.includes("fedora") && (
+            <g>
+              <path d="M-9 -18 L-7 -26 L0 -24 L7 -26 L9 -18Z" fill={pal.trim} stroke={pal.highlight} />
+              <rect x={-13} y={-20} width={26} height={3} rx={1} fill={pal.accent} />
             </g>
           )}
           {acc.headwear.includes("beret") && (

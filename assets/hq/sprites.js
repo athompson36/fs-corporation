@@ -8,6 +8,9 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   const PALETTES = {
+    lagoon: { primary: "#0891b2", secondary: "#155e75", highlight: "#a5f3fc", trim: "#083344", accent: "#22d3ee", glow: "rgba(147,197,253,.45)" },
+    orchid: { primary: "#c026d3", secondary: "#86198f", highlight: "#f5d0fe", trim: "#4a044e", accent: "#e879f9", glow: "rgba(147,197,253,.45)" },
+    copper: { primary: "#ea580c", secondary: "#9a3412", highlight: "#fed7aa", trim: "#431407", accent: "#fb923c", glow: "rgba(147,197,253,.45)" },
     aurora: {
       primary: '#10b981',
       secondary: '#047857',
@@ -110,7 +113,7 @@
     if (Array.isArray(accessories)) {
       accessories.forEach((v) => {
         if (['glasses', 'visor', 'monocle', 'safety-goggles'].includes(v)) out.eyewear.push(v);
-        else if (['headset', 'cap', 'beanie', 'beret', 'hardhat'].includes(v)) out.headwear.push(v);
+        else if (['headset', 'cap', 'beanie', 'beret', 'hardhat', 'fedora'].includes(v)) out.headwear.push(v);
         else out.badge.push(v);
       });
       return out;
@@ -159,6 +162,10 @@
       el('line', { x1: 0, y1: -1, x2: 0, y2: 16, stroke: pal.trim, 'stroke-width': '1.2' }, g);
       el('rect', { x: -9, y: 4, width: 5, height: 4, rx: 1, fill: pal.secondary }, g);
       el('rect', { x: 4, y: 4, width: 5, height: 4, rx: 1, fill: pal.secondary }, g);
+    } else if (type === 'varsity') {
+      el('rect', { x:-12, y:-5, width:24, height:21, rx:4, fill:pal.primary, stroke:pal.highlight }, g);
+      el('path', {d:'M-10 0 L-10 12 M10 0 L10 12 M-8 13 H8', stroke:pal.highlight, 'stroke-width':3}, g);
+      el('path', {d:'M-5 -4 L0 0 L5 -4 M0 0 V16', stroke:pal.trim, fill:'none'}, g);
     } else if (type === 'hoodie') {
       // Tech studio hoodie with collar & kangaroo pocket
       el('path', {
@@ -261,6 +268,9 @@
         el('path', { d: 'M -9.8 -17 C -9.8 -26 9.8 -26 9.8 -17 Z', fill: pal.primary, stroke: pal.highlight, 'stroke-width': '0.9' }, g);
         el('rect', { x: -10.2, y: -19, width: 20.4, height: 3.4, rx: 1.5, fill: pal.secondary }, g);
         el('circle', { cx: 0, cy: -25.2, r: 2.2, fill: pal.highlight }, g);
+      } else if (item === 'fedora') {
+        el('path',{ d:'M-9 -18 L-7 -26 L0 -24 L7 -26 L9 -18Z', fill:pal.trim, stroke:pal.highlight },g);
+        el('rect',{x:-13,y:-20,width:26,height:3,rx:1,fill:pal.accent},g);
       } else if (item === 'beret') {
         el('ellipse', { cx: -1, cy: -21.5, rx: 11.5, ry: 4.2, fill: pal.primary, stroke: pal.highlight, 'stroke-width': '0.9', transform: 'rotate(-8 -1 -21.5)' }, g);
         el('line', { x1: -1, y1: -25.5, x2: -2.2, y2: -27, stroke: pal.highlight, 'stroke-width': '1.2', 'stroke-linecap': 'round' }, g);

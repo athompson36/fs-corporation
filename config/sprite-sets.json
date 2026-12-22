@@ -2,55 +2,55 @@
   "default": {
     "layers": {
       "eyewear": ["glasses", "visor"],
-      "headwear": ["headset", "cap", "beanie"],
+      "headwear": ["headset", "cap", "beanie", "fedora"],
       "badge": ["spark"]
     },
-    "allowed_palettes": ["aurora", "cosmic", "neutral", "amber"],
-    "body": ["round", "square", "hoodie"]
+    "allowed_palettes": ["aurora", "cosmic", "neutral", "amber", "lagoon", "orchid", "copper"],
+    "body": ["round", "square", "hoodie", "varsity"]
   },
   "executive": {
     "layers": {
       "eyewear": ["glasses", "monocle"],
-      "headwear": ["headset"],
+      "headwear": ["headset", "fedora"],
       "badge": ["executive", "lead"]
     },
-    "allowed_palettes": ["cosmic", "ultraviolet", "neutral", "amber"],
-    "body": ["round", "tailored", "square"]
+    "allowed_palettes": ["cosmic", "ultraviolet", "neutral", "amber", "lagoon", "orchid", "copper"],
+    "body": ["round", "tailored", "square", "varsity"]
   },
   "engineering": {
     "layers": {
       "eyewear": ["glasses", "visor", "safety-goggles"],
-      "headwear": ["headset", "cap", "beanie"],
+      "headwear": ["headset", "cap", "beanie", "fedora"],
       "badge": ["architect", "lead", "spark"]
     },
-    "allowed_palettes": ["cosmic", "aurora", "neutral", "ultraviolet"],
-    "body": ["hoodie", "square", "round"]
+    "allowed_palettes": ["cosmic", "aurora", "neutral", "ultraviolet", "lagoon", "orchid", "copper"],
+    "body": ["hoodie", "square", "round", "varsity"]
   },
   "creative": {
     "layers": {
       "eyewear": ["glasses", "visor"],
-      "headwear": ["beret", "beanie", "headset"],
+      "headwear": ["beret", "beanie", "headset", "fedora"],
       "badge": ["spark", "lead"]
     },
-    "allowed_palettes": ["ultraviolet", "aurora", "amber", "crimson"],
-    "body": ["smock", "round", "hoodie"]
+    "allowed_palettes": ["ultraviolet", "aurora", "amber", "crimson", "lagoon", "orchid", "copper"],
+    "body": ["smock", "round", "hoodie", "varsity"]
   },
   "quality": {
     "layers": {
       "eyewear": ["glasses", "safety-goggles", "monocle"],
-      "headwear": ["headset", "cap"],
+      "headwear": ["headset", "cap", "fedora"],
       "badge": ["qc-shield", "lead"]
     },
-    "allowed_palettes": ["aurora", "cosmic", "neutral", "crimson"],
-    "body": ["labcoat", "tailored", "square"]
+    "allowed_palettes": ["aurora", "cosmic", "neutral", "crimson", "lagoon", "orchid", "copper"],
+    "body": ["labcoat", "tailored", "square", "varsity"]
   },
   "operations": {
     "layers": {
       "eyewear": ["glasses", "safety-goggles"],
-      "headwear": ["hardhat", "headset", "cap"],
+      "headwear": ["hardhat", "headset", "cap", "fedora"],
       "badge": ["hr-star", "architect", "lead"]
     },
-    "allowed_palettes": ["neutral", "cosmic", "amber", "aurora"],
-    "body": ["square", "tailored", "labcoat"]
+    "allowed_palettes": ["neutral", "cosmic", "amber", "aurora", "lagoon", "orchid", "copper"],
+    "body": ["square", "tailored", "labcoat", "varsity"]
   }
 }

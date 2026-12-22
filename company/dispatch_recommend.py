@@ -19,6 +19,14 @@ BRIEF_TEMPLATES = [
 ]
 
 CRITERIA_TEMPLATES = [
+    {"id": "regression", "label": "Defect reproduced and fixed",
+     "body": "Reproduce the original defect. Attach a failing regression test, the fix and a passing rerun on the exact revision."},
+    {"id": "handoff", "label": "Reviewed handoff",
+     "body": "Deliver the artifact and reproduction steps. Record reviewer sign-off on its hash and list outstanding risks."},
+    {"id": "release", "label": "Release readiness",
+     "body": "Attach checksums, independent QA results and verified rollback steps for the release candidate. Obtain separate release approval."},
+    {"id": "research", "label": "Research and recommendation",
+     "body": "Compare options against the brief. Cite dated sources, document uncertainty and recommend a next step."},
     {"id": "tests-qc", "label": "Tests + QC gate",
      "body": "Automated tests green; QC inspect passes; acceptance recorded."},
     {"id": "docs-only", "label": "Docs evidence",

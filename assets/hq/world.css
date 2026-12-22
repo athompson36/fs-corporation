@@ -891,3 +891,17 @@
     padding: 0.18rem 0.5rem;
   }
 }
+
+#meeting-toggle { cursor:pointer; border-color:#38bdf8; color:#cffafe; white-space:nowrap; }
+#meeting-panel { width:min(26rem,calc(100% - 1.4rem)); }
+#meeting-panel label { display:grid; gap:.24rem; min-width:0; font-size:.81rem; }
+#meeting-panel select, #meeting-panel input { min-width:0; width:100%; }
+#meeting-turns article { padding:.75rem; border-left:3px solid #38bdf8; background:#132139; margin:.55rem 0; border-radius:.35rem; overflow-wrap:anywhere; }
+#meeting-turns article:nth-child(even) { border-color:#34d399; background:#102931; }
+#meeting-turns small { display:block; color:#aec3da; margin-top:.15rem; }
+#meeting-turns p { white-space:pre-wrap; margin:.4rem 0 0; font-size:.89rem; line-height:1.5; }
+@media(max-width:600px) {
+  .hq-hud-top { flex-wrap:wrap; }
+  #meeting-panel { inset:5rem .5rem 2rem; width:auto; max-height:none; }
+  #meeting-panel .cfg-grid-2 { grid-template-columns:1fr; }
+}

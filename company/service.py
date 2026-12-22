@@ -12,7 +12,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from company import __version__
+from company import __version__, meetings
 from company.core import Company, canonical, digest
 from company.consultant import ConsultantDesk
 from company.fstech_auth import (
@@ -179,10 +179,10 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="desk-accordion-body">
 <form id="owner-escalation-form" class="compact">
 <div class="cfg-grid-2">
-<div><label for="esc-dept">Department ID</label><input id="esc-dept" value="engineering" required/></div>
+<div><label for="esc-dept">Department ID</label><select id="esc-dept" required></select></div>
 <div><label for="esc-kind">Kind</label><select id="esc-kind"><option value="escalation">Escalation</option><option value="approval_needed">Approval needed</option><option value="feedback">Feedback</option></select></div>
 <div><label for="esc-subject">Subject</label><input id="esc-subject" placeholder="Need owner decision on scope" required/></div>
-<div><label for="esc-project">Project ID (optional)</label><input id="esc-project" placeholder="e.g. flagship-app"/></div>
+<div><label for="esc-project">Project ID (optional)</label><select id="esc-project"></select></div>
 </div>
 <label for="esc-body">Details</label><textarea id="esc-body" placeholder="Context and options for owner review" required></textarea>
 <div class="row"><button type="submit" class="chip active" data-req-scope="owner.escalate" disabled>Submit escalation</button><span id="owner-escalation-status" class="muted"></span></div>
@@ -277,6 +277,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="hq-stage" id="hq-stage" tabindex="0" aria-label="Interactive corporate headquarters world">
 <div class="hq-hud-top">
 <span class="hq-hud-pill"><span class="hq-live-dot is-polling" id="hq-live-dot"></span><span id="hq-live-text">Polling (10s)</span></span>
+<button type="button" class="hq-hud-pill" id="meeting-toggle" aria-controls="meeting-panel" aria-expanded="false">Boardroom</button>
 <div class="hq-camera-controls" role="group" aria-label="Camera controls">
 <button type="button" class="hq-cam-btn" id="hq-zoom-in" title="Zoom in (+)">+</button>
 <button type="button" class="hq-cam-btn" id="hq-zoom-out" title="Zoom out (-)">−</button>
@@ -291,6 +292,35 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="hq-tooltip" id="hq-tooltip" hidden></div>
 <div class="hq-3d-hud-panel" id="hq-3d-room-hud" hidden aria-label="Zoomed room details"></div>
 <div class="hq-3d-hud-panel" id="hq-3d-worker-hud" hidden aria-label="Direct employee interaction"></div>
+<aside class="hq-3d-hud-panel" id="meeting-panel" hidden aria-label="Boardroom discussions">
+<div class="hq-3d-hud-head"><h3>Boardroom</h3><button class="chip" id="meeting-focus">View table</button><button class="chip" id="meeting-hide">Hide</button></div>
+<div class="hq-3d-hud-body">
+<label>Discussion history<select id="meeting-history"></select></label>
+<form id="meeting-form" class="compact" hidden>
+<label>Project<select id="meeting-project" required></select></label>
+<label>Agenda<select id="meeting-agenda">
+<option>Review the project brief and agree on next steps</option>
+<option>Challenge the plan and identify delivery risks</option>
+<option>Define test coverage and acceptance criteria</option>
+<option>Compare implementation options and tradeoffs</option>
+<option value="">Custom agenda</option></select></label>
+<input id="meeting-topic" aria-label="Custom agenda" maxlength="300" hidden/>
+<div class="cfg-grid-2">
+<label>First speaker<select class="attendee" required></select></label>
+<label>Second speaker<select class="attendee" required></select></label>
+<label>Third speaker<select class="attendee"></select></label>
+<label>Fourth speaker<select class="attendee"></select></label>
+</div>
+<label>Discussion length<select id="meeting-limit"><option value="4">4 turns</option><option value="6">6 turns</option><option value="8">8 turns</option></select></label>
+<p class="muted">One model call per turn. Provider charges may apply. Keep this tab open to run the discussion. Watching is free.</p>
+<button class="chip active" type="submit" id="meeting-start" disabled>Start discussion</button>
+</form>
+<p id="meeting-summary"></p>
+<div id="meeting-turns" role="log" aria-live="polite"></div>
+<p id="meeting-status" class="muted" role="status"></p>
+<div class="row"><button class="chip active" id="meeting-resume" hidden>Continue discussion</button><button class="chip" id="meeting-end" hidden>End meeting</button></div>
+</div>
+</aside>
 <div class="hq-3d-live-feed" id="hq-3d-live-feed" aria-label="Real-time business events">
 <div class="hq-3d-live-feed-head"><span>Real-Time Business Feed</span><button type="button" class="hq-cam-btn" id="hq-live-feed-toggle">Hide</button></div>
 <ul class="hq-3d-live-feed-list" id="hq-3d-live-feed-list"><li class="muted">Standing by for confirmed events…</li></ul>
@@ -404,7 +434,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <h3>Create objective</h3>
 <label for="objective-title">Title</label><input id="objective-title" required/>
 <label for="objective-due-at">Due at</label><input id="objective-due-at" type="datetime-local" required/>
-<label for="objective-division">Division id (optional)</label><input id="objective-division"/>
+<label for="objective-division">Division id (optional)</label><select id="objective-division"></select>
 <label for="objective-target">Target JSON (optional)</label>
 <textarea id="objective-target" placeholder='{"accepted_artifacts": 5}'></textarea>
 <button type="submit" class="chip" id="desk-org-create-objective-submit" disabled>Create objective</button><span class="muted"></span>
@@ -437,7 +467,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="desk-accordion-body">
 <form id="dispatch-form" class="compact">
 <h3>Dispatch brief to heads</h3>
-<label for="dispatch-project">Project id</label><input id="dispatch-project" required/>
+<label for="dispatch-project">Project</label><select id="dispatch-project" required></select>
 <label for="dispatch-brief-template">Brief template</label>
 <select id="dispatch-brief-template"><option value="">Custom / free text</option></select>
 <label for="dispatch-brief">Brief</label><textarea id="dispatch-brief" required></textarea>
@@ -445,8 +475,9 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <select id="dispatch-criteria-template"><option value="">Custom / free text</option></select>
 <label for="dispatch-criteria">Acceptance criteria</label><textarea id="dispatch-criteria" required></textarea>
 <div id="dispatch-dept-list" class="dispatch-dept-list"></div>
-<label for="dispatch-budgets">Department budgets (advanced; synced from list)</label>
-<textarea id="dispatch-budgets" placeholder="engineering=500&#10;product=300" required></textarea>
+<details><summary id="dispatch-total">No departments selected</summary>
+<label for="dispatch-budgets">Department budgets in cents</label>
+<textarea id="dispatch-budgets" readonly></textarea></details>
 <p id="dispatch-scope-notice" class="muted">Mutations require project.enroll.</p>
 <div class="row" role="group" aria-label="Dispatch actions">
 <button type="button" class="chip" id="dispatch-recommend-btn" disabled>Recommend for this project</button>
@@ -475,14 +506,18 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <form id="cross-dept-create-form" class="compact">
 <h3>Create request</h3>
 <div class="cfg-grid-2">
-<div><label for="xd-project">Project id</label><input id="xd-project" required/></div>
-<div><label for="xd-requesting">Requesting department</label><input id="xd-requesting" required/></div>
-<div><label for="xd-delivering">Delivering department</label><input id="xd-delivering" required/></div>
+<div><label for="xd-project">Project</label><select id="xd-project" required></select></div>
+<div><label for="xd-requesting">Requesting department</label><select id="xd-requesting" required></select></div>
+<div><label for="xd-delivering">Delivering department</label><select id="xd-delivering" required></select></div>
 <div><label for="xd-subject">Subject</label><input id="xd-subject" required/></div>
 <div><label for="xd-budget-owner">Budget owner</label><input id="xd-budget-owner" required/></div>
-<div><label for="xd-budget">Budget cents</label><input id="xd-budget" type="number" min="0" required/></div>
+<div><label for="xd-budget">Budget cents</label><input id="xd-budget" value="0" type="number" min="0" required/></div>
 <div><label for="xd-due">Due at</label><input id="xd-due" type="datetime-local" required/></div>
 <div><label for="xd-escalation">Escalation path</label><input id="xd-escalation" value="owner" required/></div>
+</div>
+<div class="cfg-grid-2">
+<label>Request template<select id="xd-template"></select></label>
+<label>Acceptance criteria template<select id="xd-criteria"></select></label>
 </div>
 <label for="xd-brief">Brief</label><textarea id="xd-brief" required></textarea>
 <label for="xd-accept">Acceptance criteria</label><textarea id="xd-accept" required></textarea>
@@ -504,7 +539,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <form id="division-proposal-form" class="compact">
 <h3>Propose division</h3>
 <div class="cfg-grid-2">
-<div><label for="division-pack-id">Industry pack id</label><input id="division-pack-id" required/></div>
+<div><label for="division-pack-id">Industry pack id</label><select id="division-pack-id" required></select></div>
 <div><label for="division-name">Division name</label><input id="division-name" required/></div>
 <div><label for="division-mode">Mode</label>
 <select id="division-mode"><option value="minimal">Minimal</option><option value="full">Full</option></select></div>
@@ -660,13 +695,13 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="desk-accordion-body">
 <form id="appoint-head-form" class="compact">
 <h3>Appoint department head</h3>
-<label for="desk-appoint-department">Department id</label><input id="desk-appoint-department" required/>
+<label for="desk-appoint-department">Department id</label><select id="desk-appoint-department" required></select>
 <label for="desk-appoint-principal">Principal id</label><input id="desk-appoint-principal" required/>
 <button type="submit" class="chip" id="desk-org-appoint-head-submit" disabled>Appoint head</button><span class="muted"></span>
 </form>
 <form id="vacate-head-form" class="compact">
 <h3>Vacate department head</h3>
-<label for="desk-vacate-department">Department id</label><input id="desk-vacate-department" required/>
+<label for="desk-vacate-department">Department id</label><select id="desk-vacate-department" required></select>
 <button type="submit" class="chip" id="desk-org-vacate-head-submit" disabled>Vacate head</button><span class="muted"></span>
 </form>
 </div>
@@ -676,20 +711,20 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="desk-accordion-body">
 <form id="assign-position-form" class="compact">
 <h3>Assign position</h3>
-<label for="desk-position-id">Position id</label><input id="desk-position-id" placeholder="engineering:Developer" required/>
+<label for="desk-position-id">Position id</label><select id="desk-position-id" required></select>
 <label for="desk-position-principal">Principal id</label><input id="desk-position-principal" required/>
 <label for="desk-position-reports-to">Reports-to seat id (optional)</label>
-<input id="desk-position-reports-to" placeholder="seat:engineering"/>
+<select id="desk-position-reports-to"></select>
 <button type="submit" class="chip" id="desk-org-assign-position-submit" disabled>Assign position</button><span class="muted"></span>
 </form>
 <form id="release-assignment-form" class="compact">
 <h3>Release assignment</h3>
-<label for="desk-release-assignment">Assignment id</label><input id="desk-release-assignment" required/>
+<label for="desk-release-assignment">Assignment id</label><select id="desk-release-assignment" required></select>
 <button type="submit" class="chip" id="desk-org-release-assignment-submit" disabled>Release assignment</button><span class="muted"></span>
 </form>
 <form id="create-position-form" class="compact">
 <h3>Create position</h3>
-<label for="desk-create-pos-dept">Department id</label><input id="desk-create-pos-dept" required/>
+<label for="desk-create-pos-dept">Department id</label><select id="desk-create-pos-dept" required></select>
 <label for="desk-create-pos-title">Title</label><input id="desk-create-pos-title" required/>
 <button type="submit" class="chip" id="desk-org-create-position-submit" disabled>Create position</button><span class="muted"></span>
 </form>
@@ -835,7 +870,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <form id="intelligence-brief-form" class="compact">
 <div class="cfg-grid-2">
 <div><label for="brief-signal-id">Signal ID</label><input id="brief-signal-id" required/></div>
-<div><label for="brief-project-id">Project ID</label><input id="brief-project-id" required/></div>
+<div><label for="brief-project-id">Project ID</label><select id="brief-project-id" required></select></div>
 <div><label for="brief-cost">Estimated cost (cents)</label><input id="brief-cost" type="number" min="0" value="0"/></div>
 <div><label for="brief-authority">Authority</label><input id="brief-authority" value="ceo" required/></div>
 </div>
@@ -1128,11 +1163,14 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </div>
 <script src="/static/hq/sprites.js"></script>
 <script src="/static/hq/furniture.js"></script>
+<script src="/static/hq/campus.js"></script>
 <script src="/static/hq/world-3d.js"></script>
 <script src="/static/hq/world-engine.js"></script>
 <script src="/static/hq/settings-ui.js"></script>
 <script src="/static/hq/recruiting-ui.js"></script>
 <script src="/static/hq/desk-features.js"></script>
+<script src="/static/hq/guided-desk.js"></script>
+<script src="/static/hq/boardroom.js"></script>
 <script>
 let headers = (function () {
   const t = (localStorage.getItem('ownerToken') || '').trim();
@@ -1364,13 +1402,17 @@ function setFinanceMutateEnabled(enabled) {
 }
 setFinanceMutateEnabled(false);
 let orgWriteEnabled = false;
+let canReadDevelopment = false;
 let modelAssignEnabled = false;
 let worldEngine = null;
 let settingsUi = null;
 let deskFeatures = null;
 let recruitingUi = null;
+const guidedDesk = window.createGuidedDesk(() => headers);
+const boardroom = window.createBoardroom(() => headers, () => worldEngine, loadActivity);
 function setOrgMutateEnabled(enabled) {
   orgWriteEnabled = !!enabled;
+  boardroom.setWrite(orgWriteEnabled);
   document.querySelectorAll('[data-org-write-notice]').forEach(notice => {
     notice.hidden = !!enabled;
   });
@@ -1750,6 +1792,7 @@ function fillFinanceBilledCosts(costs) {
   fillProviderBilledCostSelect(financeBilledCosts);
 }
 async function applyFinancePauseFromSession() {
+  canReadDevelopment = false;
   try {
     const res = await fetch('/api/v1/session', {headers});
     if (!res.ok) {
@@ -1764,6 +1807,7 @@ async function applyFinancePauseFromSession() {
     const body = await res.json();
     const scopes = Array.isArray(body.scopes) ? body.scopes : [];
     const hasWildcard = scopes.indexOf('*') !== -1;
+    canReadDevelopment = !!body.can_read_development;
     setFinanceMutateEnabled(scopes.indexOf('company.pause') !== -1 || hasWildcard);
     setOrgMutateEnabled(scopes.indexOf('organization.write') !== -1 || hasWildcard);
     setDispatchEnrollEnabled(scopes.indexOf('project.enroll') !== -1 || hasWildcard);
@@ -1922,6 +1966,7 @@ async function loadActivity() {
     'activity-list', items,
     item => item.kind + ' — ' + (item.department_id || 'unassigned') + ' @ ' + item.started_at);
   renderActivityBadges(items);
+  await boardroom.refresh();
 }
 function parseDepartmentBudgets(raw) {
   const departmentBudgets = {};
@@ -1958,6 +2003,8 @@ function syncBudgetsTextarea() {
     }
   });
   document.getElementById('dispatch-budgets').value = lines.join('\\n');
+  const total = lines.reduce((sum,line) => sum + Number(line.split('=').at(-1)), 0);
+  document.getElementById('dispatch-total').textContent = lines.length + ' selected · $' + (total/100).toFixed(2) + ' total budget';
   updateDispatchSubmitGate();
 }
 let dispatchEnrollEnabled = false;
@@ -2009,24 +2056,21 @@ function renderDispatchDepartments(options) {
     budget.dataset.budget = dept.id;
     budget.setAttribute('aria-label', dept.name + ' budget cents');
     budget.addEventListener('input', syncBudgetsTextarea);
-    const chips = document.createElement('span');
-    chips.className = 'row';
-    presets.filter(preset => preset <= maxCents).forEach(preset => {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'chip';
-      chip.textContent = String(preset);
-      chip.addEventListener('click', () => {
-        budget.value = String(preset);
-        check.checked = true;
-        syncBudgetsTextarea();
-      });
-      chips.appendChild(chip);
-    });
-    row.appendChild(check);
-    row.appendChild(label);
-    row.appendChild(budget);
-    row.appendChild(chips);
+    const amounts = document.createElement('select');
+    amounts.setAttribute('aria-label', dept.name + ' budget preset');
+    for (const cents of [0,...presets.filter(n => n <= maxCents)]) {
+      amounts.add(new Option('$' + (cents/100).toFixed(2), String(cents)));
+    }
+    amounts.add(new Option('Custom ¢', ''));
+    budget.hidden = true;
+    amounts.onchange = () => {
+      check.checked = true;
+      budget.hidden = amounts.value !== '';
+      if (budget.hidden) budget.value = amounts.value;
+      else budget.focus();
+      syncBudgetsTextarea();
+    };
+    row.append(check,label,amounts,budget);
     host.appendChild(row);
   });
   syncBudgetsTextarea();
@@ -2045,13 +2089,20 @@ function renderValidValues(options) {
 async function loadDispatchOptions() {
   const projectId = document.getElementById('dispatch-project').value.trim();
   const status = document.getElementById('dispatch-status');
+  dispatchOptionsCache = null;
+  for (const id of ['dispatch-brief-template','dispatch-criteria-template']) fillTemplateSelect(id, []);
+  for (const id of ['dispatch-brief','dispatch-criteria','dispatch-budgets']) document.getElementById(id).value = '';
+  document.getElementById('dispatch-dept-list').replaceChildren();
+  syncBudgetsTextarea();
   if (!projectId) return;
   const res = await fetch('/api/v1/projects/' + encodeURIComponent(projectId) + '/dispatch-options', {headers});
   if (!res.ok) {
     status.textContent = await res.text();
     return;
   }
-  dispatchOptionsCache = await res.json();
+  const options = await res.json();
+  if (document.getElementById('dispatch-project').value !== projectId) return;
+  dispatchOptionsCache = options;
   fillTemplateSelect('dispatch-brief-template', dispatchOptionsCache.fields.brief.templates);
   fillTemplateSelect('dispatch-criteria-template', dispatchOptionsCache.fields.acceptance_criteria.templates);
   if (!document.getElementById('dispatch-brief').value) {
@@ -2062,7 +2113,7 @@ async function loadDispatchOptions() {
   status.textContent = 'Options loaded for ' + projectId + '.';
 }
 document.getElementById('dispatch-project').addEventListener('change', loadDispatchOptions);
-document.getElementById('dispatch-project').addEventListener('blur', loadDispatchOptions);
+
 document.getElementById('dispatch-brief-template').addEventListener('change', event => {
   const option = event.target.selectedOptions[0];
   if (option && option.dataset.body) document.getElementById('dispatch-brief').value = option.dataset.body;
@@ -2097,6 +2148,9 @@ document.getElementById('dispatch-recommend-btn').addEventListener('click', asyn
   }
   const wrapped = await res.json();
   const body = wrapped.result || wrapped;
+  if (document.getElementById('dispatch-project').value !== projectId) return;
+  document.getElementById('dispatch-brief-template').value = '';
+  document.getElementById('dispatch-criteria-template').value = '';
   document.getElementById('dispatch-brief').value = body.brief || '';
   document.getElementById('dispatch-criteria').value = body.acceptance_criteria || '';
   const recommended = new Map((body.departments || []).map(item => [item.id, item]));
@@ -2107,6 +2161,9 @@ document.getElementById('dispatch-recommend-btn').addEventListener('click', asyn
     if (item) {
       check.checked = !!item.recommended;
       budget.value = String(item.budget_cents || 0);
+      const amounts = row.querySelector('select');
+      amounts.value = budget.value;
+      budget.hidden = !!amounts.value;
     } else {
       check.checked = false;
     }
@@ -2144,7 +2201,7 @@ document.getElementById('dispatch-form').addEventListener('submit', async event 
   });
   if (res.status === 403) setDispatchEnrollEnabled(false);
   status.textContent = res.ok ? 'Dispatch created.' : await res.text();
-  if (res.ok) { event.target.reset(); dispatchOptionsCache = null; document.getElementById('dispatch-dept-list').innerHTML = ''; load(); }
+  if (res.ok) { event.target.reset(); dispatchOptionsCache = null; document.getElementById('dispatch-dept-list').innerHTML = ''; syncBudgetsTextarea(); load(); }
 });
 async function submitOrgCommand(form, path, payload, success) {
   const status = form.querySelector('span');
@@ -2314,6 +2371,15 @@ function renderCrossDept(items) {
       });
       li.appendChild(btn);
     }
+    const discuss = document.createElement('button');
+    discuss.type = 'button';
+    discuss.className = 'chip';
+    discuss.textContent = 'Discuss in boardroom';
+    discuss.onclick = () => {
+      deskFeatures.navigateToSection('hq');
+      boardroom.invite(item);
+    };
+    li.appendChild(discuss);
     list.appendChild(li);
   });
 }
@@ -2762,6 +2828,7 @@ async function openRoom(roomId) {
   if (worldEngine && worldEngine.syncInspectorGrid) worldEngine.syncInspectorGrid();
 }
 async function openWorkerCard(employeeId) {
+  if (deskFeatures) deskFeatures.navigateToSection('hq');
   const panel = document.getElementById('worker-card');
   const facts = document.getElementById('worker-facts');
   const portraitHost = document.getElementById('worker-portrait-host');
@@ -2773,6 +2840,7 @@ async function openWorkerCard(employeeId) {
   const card = await res.json();
   const ladder = ladderRes.ok ? await ladderRes.json() : null;
   panel.hidden = false;
+  panel.scrollIntoView({block:"nearest"});
   if (worldEngine && worldEngine.syncInspectorGrid) worldEngine.syncInspectorGrid();
   facts.innerHTML = '';
   if (portraitHost) portraitHost.innerHTML = '';
@@ -2834,10 +2902,22 @@ function renderHeadInbox(items) {
     if (dispatch.status === 'queued_for_head') {
       const form = document.createElement('form');
       form.className = 'compact';
-      form.innerHTML = '<label>Assignee principal<input name="assignee" required></label>'
-        + '<label>Action<input name="action" required></label>'
-        + '<label>Cost (¢)<input name="cost" type="number" min="0" required></label>'
+      form.innerHTML = '<label>Assignee<select name="assignee" required></select></label>'
+        + '<label>Action<select name="action" required></select></label>'
+        + '<label>Cost (¢)<input name="cost" type="number" min="0" value="0" required></label>'
         + '<button class="chip" type="submit">Assign</button><span class="muted"></span>';
+      const eligible = dispatch.options || [];
+      const picker = form.elements.assignee;
+      for (const person of eligible) picker.add(new Option(person.id, person.id));
+      picker.onchange = () => {
+        const person = eligible.find(p => p.id === picker.value);
+        form.elements.action.replaceChildren(...(person?.actions || []).map(a => new Option(a, a)));
+      };
+      picker.onchange();
+      if (!eligible.length) {
+        form.querySelector('span').textContent = 'Grant a project action to an assignee first.';
+        form.querySelector('button').disabled = true;
+      }
       form.addEventListener('submit', async event => {
         event.preventDefault();
         const fields = new FormData(form);
@@ -3167,9 +3247,11 @@ async function load() {
   const headInbox = await fetch('/api/v1/inbox/head', {headers});
   const hij = await headInbox.json();
   renderHeadInbox(hij.items || []);
-  const people = await fetch('/api/v1/hr/development', {headers});
-  const peoplej = await people.json();
+  const peoplej = canReadDevelopment
+    ? await (await fetch('/api/v1/hr/development', {headers})).json()
+    : {employees: headquartersRooms.flatMap(r => r.workers || [])};
   const peopleList = peoplej.employees || peoplej.assignments || [];
+  guidedDesk.populate(pj.projects || [], oj.departments || [], packsj.industry_packs || [], divisionsj.divisions || [], peopleList);
   if (deskFeatures) deskFeatures.renderPeopleCards(peopleList);
   else fill('people-list', peopleList, p => (p.display_name || p.employee_id || p.id) + ' — ' + (p.position_id || p.status || ''));
   const promotions = await fetch('/api/v1/promotions?status=pending', {headers});
@@ -3903,7 +3985,14 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         able to learn that it is read-only.
         """
         ident = principal(authorization)
-        return _format_session_dict(ident)
+        result = _format_session_dict(ident)
+        try:
+            company.require_scope(ident, "organization.read")
+            company._hr_or_ceo(ident["principal_id"])
+            result["can_read_development"] = True
+        except PermissionError:
+            result["can_read_development"] = False
+        return result
 
     @app.get("/api/v1/company")
     def get_company(authorization: str | None = Header(default=None)):
@@ -3966,6 +4055,24 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         ident = principal(authorization)
         scoped(ident, "company.read")
         return company.secrets_status()
+
+    @app.get("/api/v1/meetings")
+    def meeting_history(authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        return {"items": meetings.recent(company)}
+
+    @app.post("/api/v1/meetings/{action}")
+    def meeting_command(action: str, body: Command, authorization: str | None = Header(default=None),
+                        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        if not idempotency_key:
+            raise HTTPException(status_code=422, detail="Idempotency-Key required")
+        actor = ident["principal_id"]
+        return run(ident, idempotency_key, {"meeting": action, "principal": actor, "body": payload},
+                   lambda: (meetings.command(company, actor, action, payload), 200))
 
     @app.get("/api/v1/activity")
     def activity(status: str = "open",
@@ -4429,7 +4536,15 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
     def head_inbox(authorization: str | None = Header(default=None)):
         ident = principal(authorization)
         scoped(ident, "organization.read")
-        return company.list_head_inbox(ident["principal_id"])
+        inbox = company.list_head_inbox(ident["principal_id"])
+        candidates = set(company.policy()["grants"])
+        candidates.update(r[0] for r in company.db.execute(
+            "SELECT DISTINCT grantee FROM delegations WHERE status='active'"))
+        for item in inbox["items"]:
+            if item["status"] == "queued_for_head":
+                item["options"] = [{"id": pid, "actions": actions} for pid in sorted(candidates)
+                                   if (actions := company.task_actions(pid, item["project_id"]))]
+        return inbox
 
     @app.get("/api/v1/cross-department-requests")
     def cross_department_requests(
@@ -4720,7 +4835,9 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         ident = principal(authorization)
         scoped(ident, "company.read")
         try:
-            return company.project_detail(project_id)
+            detail = company.project_detail(project_id)
+            detail["task_actions"] = company.task_actions(ident["principal_id"], project_id)
+            return detail
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -4810,6 +4927,18 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
                 payload["department_budgets"], payload["acceptance_criteria"],
                 payload.get("due_at"))}, 200))
 
+    @app.get("/api/v1/projects/{project_id}/request-options")
+    def request_options(project_id: str, authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        try:
+            options = company.dispatch_options(project_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"fields": {k: options["fields"][k] for k in ("brief", "acceptance_criteria")},
+                "departments": [{"id": d["id"], "name": d["name"], "dispatchable": d["dispatchable"]}
+                                for d in options["departments"]]}
+
     @app.get("/api/v1/projects/{project_id}/dispatch-options")
     def dispatch_options(project_id: str, authorization: str | None = Header(default=None)):
         ident = principal(authorization)
@@ -4882,7 +5011,7 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         ident = principal(authorization)
         scoped(ident, "task.create")
         payload = envelope(ident, body)
-        return run(ident, idempotency_key, payload | {"project_id": project_id}, lambda: (dict(company.queue_task(ident["principal_id"], project_id, payload["action"], payload["cost"], payload["task_id"])), 200))
+        return run(ident, idempotency_key, payload | {"project_id": project_id}, lambda: (dict(company.queue_task(ident["principal_id"], project_id, payload["action"], payload["cost"], payload.get("task_id"))), 200))
 
     @app.post("/api/v1/tasks/{task_id}/dispatch")
     def dispatch(task_id: str, body: Command, authorization: str | None = Header(default=None), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):

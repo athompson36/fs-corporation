@@ -1,5 +1,17 @@
 # Current handoff
 
+## 2026-12-22 · 0.3.96
+
+See [guided operations and Boardroom](11-user-experience.md#boardroom-and-guided-work) and ADR-085. The API generates task IDs and projects pending queue entries. The Desk uses server-scoped options, request presets and calculated budget totals. The 3D standard plan has corridors and a central executive conference room. Both Desk and Companion support the expanded sprite catalog.
+
+Meeting events and model usage persist per command. Watching only reads. One CEO tab advances a maximum of eight turns. Earlier speech is confined to that discussion. An interrupted sequence can be resumed or ended. Existing activity without recorded speech has no synthesized transcript. Alembic stays at 0031.
+
+Verify with the full unittest suite, bundle checks, consultant scan, Companion production build and two authenticated browsers against a loopback provider. Verify all seven package hashes against the published manifest before treating a deployment as current. Preserve existing vault entitlements, credentials, data and unrelated services. The deployed website catalog on fs-dev differs from the older website checkout.
+
+**Next task** — On a clean Windows x64 host, install the 0.3.96 Setup package, open CEO Desk and API Manager, then verify live observation and portable launch against the release hashes. Record Windows version and results.
+
+## Previous handoffs
+
 Date: 2026-12-21. Version: **0.3.95**. State: **Self-Healing Department Seats (Zero `Seat missing` Errors on Quick Hire), One-Click `Quick Hire All Available Seats` for Minimum Operating Staffing Across All Departments, Raster PNG/ICO Web-App Shortcut Icons, Rebuilt v0.3.95 Installers & Downloads Vault, and Live `fs-dev` / `fs-tech.io` Demo Updated.**
 
 ## Implemented in 0.3.95 (ADR-084)
@@ -245,7 +257,7 @@ Date: 2026-12-21. Version: **0.3.95**. State: **Self-Healing Department Seats (Z
 - Alembic **0030_provider_invoices** unchanged.
 - Do not commit `local repos/service-department/` or `.vscode/tasks.json`.
 
-## Next
+## Historical next step for 0.3.92
 
 Review and commit v0.3.92 locally, then optionally push and deploy to `fs-dev` via
 `scripts/deploy_to_fs_dev.sh` (verify `/api/v1/health` reports `0.3.92` and live `/desk` +

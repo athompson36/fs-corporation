@@ -86,6 +86,7 @@
 | ADR-082 | 2026-12-21 | AI Recruiting Office, per-connection USD dollar spend limits, tabbed CEO Desk & enhanced interactive 3D HQ | Add Alembic `0031_recruiting_and_interactions`, fail-closed integer-cent `spend_limit_cents` caps, AI candidate generation/customization/hiring, direct 3D employee chat with speech bubbles, resizable/fullscreen 3D HQ with Room Zoom HUD, and 6 grouped Desk tabs. |
 | ADR-083 | 2026-12-21 | AI Recruiting multi-provider failover, bottom sitemap footer & installable mobile web-app UX | Rank stable production models ahead of preview models, automatically fail over across active AI connections on 429/quota/transient errors, map upstream provider failures cleanly to HTTP 429/502 (never raw 500), relocate text sitemap links (`Home · Work · People · Money · More`) to a bottom `<footer>`, add standalone PWA manifest (`/desk-manifest.webmanifest`), mobile bottom-sheet 3D HUD, and two-finger pinch-to-zoom. |
 | ADR-084 | 2026-12-21 | Self-healing department seats on Quick Hire & one-click Quick Hire All Available Seats for minimum operating staffing | Add `Company.ensure_department_seat()` + catalog seat backfill in `bootstrap_starter_workspace()` so `appoint_head()` and Recruiting Quick Hire never fail with `Seat missing; seed catalog first`; fix `list_openings()` filled-head status check (`active`/`filled`) and expose `minimum_operating_openings`; add fail-closed `POST /api/v1/recruiting/quick-hire-all` (`quick_hire_all_operating_seats`) that ranks competing draft applicants by mission/skill fit and AI-generates elite Department Heads for all remaining vacant operating department seats in batches. |
+| ADR-085 | 2026-12-22 | Guided Desk and event-backed boardroom discussions | Preserve policy checks, explicit model invocation and saved Architect coordinates. |
 
 ### ADR-010 detail
 
@@ -1820,5 +1821,11 @@ action to hire the best candidates for the minimum operating positions across al
 **Consequences.** Version lockstepped at **0.3.95** (no Alembic revision required). Quick Hire works
 reliably on both fresh and upgraded databases, and a single click staffs all 14 core operating
 department head seats with top-ranked existing applicants and AI-generated Department Heads.
+
+### ADR-085 detail
+
+The Desk previously exposed activity markers, direct CEO chat and manually entered IDs. A CEO can now convene one project discussion at a time. Each command commits a turn through the existing idempotency and billing paths. The event log supplies both activity and transcript history. SSE carries event metadata and triggers an authenticated refresh. A bounded sequence in the initiating tab avoids an always-on worker and prevents observers from spending. Closing that tab may require a manual resume.
+
+Generated IDs live inside command execution so retries recover the same queued work. Project grants determine the available actions. The floorplan renderer lays out the original starter rooms around a widened executive table, retaining their IDs and saved positions. This avoids migrating custom plans. No Alembic change.
 
 For each future decision, add context, alternatives, rationale, consequences and superseded decision if any. Never rewrite history to suggest an untested choice was validated.

@@ -208,6 +208,7 @@
         onOpenRoom(roomId);
         return;
       }
+      window.dispatchEvent(new Event('hq-hide-meeting'));
       state.hudMode = 'room';
       state.hudRoomId = roomId;
       state.hudWorkerId = null;
@@ -308,6 +309,13 @@
       meetTitle.className = 'hq-3d-hud-section-title';
       meetTitle.textContent = 'Live Meetings & Collaborations';
       meetWrap.appendChild(meetTitle);
+      if (detail.room_type === 'boardroom' || detail.room?.room_type === 'boardroom') {
+        const watch = document.createElement('button');
+        watch.className = 'chip';
+        watch.textContent = 'Open discussion & history';
+        watch.onclick = () => window.dispatchEvent(new Event('hq-watch-meeting'));
+        meetWrap.append(watch);
+      }
       const meetings = detail.meetings || [];
       if (!meetings.length) {
         const empty = document.createElement('div');
@@ -445,6 +453,7 @@
         onOpenWorker(employeeId);
         return;
       }
+      window.dispatchEvent(new Event('hq-hide-meeting'));
       state.hudMode = 'worker';
       state.hudWorkerId = employeeId;
       state.selectedWorkerId = employeeId;
@@ -1843,6 +1852,7 @@
         plan,
         rooms,
         expansions,
+        activity: state.showActivity ? state.activity : [],
         activityByRoom: byRoom,
         activityByWorker: byWorker,
         unmetByDept: unmetMap(),
@@ -2050,6 +2060,7 @@
                 tickerEl.textContent = `Event #${ev.seq}: ${ev.kind}` + (ev.room_id ? ` · room ${ev.room_id.slice(0, 8)}` : '') + ` @ ${ev.at}`;
               }
               pushLiveEvent(ev);
+              if (ev.kind?.startsWith('meeting.')) window.dispatchEvent(new Event('hq-meeting'));
               if (
                 ev.kind && (
                   ev.kind.startsWith('floorplan.') ||
@@ -2430,10 +2441,14 @@
             btn.type = 'button';
             btn.className = 'chip' + (current === val ? ' active' : '');
             btn.textContent = val;
+            btn.setAttribute('aria-pressed', String(current === val));
+            if (labelText === 'Palette' && spriteApi.PALETTES?.[val]) {
+              btn.style.borderLeft = '8px solid ' + spriteApi.PALETTES[val].primary;
+            }
             btn.addEventListener('click', () => {
               onPick(val);
-              updatePreview(true);
               rebuildControls();
+              updatePreview(true);
             });
             chips.appendChild(btn);
           });
@@ -2458,7 +2473,33 @@
         });
       }
       rebuildControls();
-      studio.appendChild(controlsHost);
+      const original = JSON.stringify(draft);
+      const choose = list => list[Math.floor(Math.random()*list.length)];
+      const quick = document.createElement('div');
+      quick.className = 'row';
+      for (const action of ['Shuffle look','Reset look']) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip';
+        btn.textContent = action;
+        btn.onclick = () => {
+          if (action === 'Reset look') draft = JSON.parse(original);
+          else {
+            const spec = findSet(draft.sprite_set);
+            draft.body = choose(spec.body);
+            draft.palette = choose(spec.allowed_palettes);
+            draft.accessories = {};
+            for (const [layer, items] of Object.entries(spec.layers)) {
+              const value = choose([...items,null]);
+              if (value) draft.accessories[layer] = value;
+            }
+          }
+          rebuildControls();
+          updatePreview(true);
+        };
+        quick.append(btn);
+      }
+      studio.append(quick,controlsHost);
 
       const saveRow = document.createElement('div');
       saveRow.className = 'row';
@@ -2552,6 +2593,11 @@
       setStageSize,
       toggleFullscreenStage,
       zoomToRoomById,
+      viewTable() {
+        const table = (state.data?.rooms || []).find(r => r.room_type === 'boardroom' && r.status === 'active');
+        if (table && world3d) world3d.zoomIntoRoom(table);
+      },
+      speak(id, text) { world3d?.setWorkerBubble(id, text, 9000, true); },
       open3DRoomHud,
       open3DWorkerHud,
       close3DHuds,

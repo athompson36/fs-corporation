@@ -1111,24 +1111,31 @@
         qForm.innerHTML = `
           <h3>Queue task in ${esc(projectId)}</h3>
           <div class="cfg-grid-2">
-            <div><label>Task ID<input name="task_id" placeholder="e.g. task-${Date.now().toString().slice(-4)}" required/></label></div>
-            <div><label>Action<input name="action" value="draft" required/></label></div>
+            <div><label>Action<select name="action" required></select></label></div>
             <div><label>Estimated cost (cents)<input name="cost" type="number" min="0" value="0" required/></label></div>
           </div>
           <div class="row"><button type="submit" class="chip active" ${hasScope('task.create') ? '' : 'disabled'}>Queue task</button><span class="muted"></span></div>
         `;
+        const actions = detail.task_actions || [];
+        for (const action of actions) qForm.elements.action.add(new Option(action, action));
+        const queueBtn = qForm.querySelector('button');
+        qForm.querySelector('span').textContent = actions.length
+          ? 'Task ID generated on submission.'
+          : 'No eligible actions. Check project grants, pause status and available budget.';
+        if (!actions.length) queueBtn.disabled = true;
         qForm.addEventListener('submit', async (ev) => {
+          queueBtn.disabled = true;
           ev.preventDefault();
           const fd = new FormData(qForm);
           const msg = qForm.querySelector('span');
           try {
             await postCmd('/api/v1/projects/' + encodeURIComponent(projectId) + '/tasks', {
-              task_id: String(fd.get('task_id') || '').trim(),
               action: String(fd.get('action') || '').trim(),
               cost: Number(fd.get('cost') || 0),
             }, 'desk-qt');
             await openProjectDrawer(projectId);
           } catch (e) {
+            queueBtn.disabled = false;
             if (msg) msg.textContent = ' ' + e.message;
           }
         });

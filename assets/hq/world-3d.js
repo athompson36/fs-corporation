@@ -5,7 +5,7 @@
 (function (global) {
   'use strict';
 
-  const CELL_SIZE = 2.55;
+  const CELL_SIZE = global.FSCampus.size;
   const WALL_H_ACTIVE = 1.42;
   const WALL_H_PLANNED = 0.48;
   const FRONT_CURB_H = 0.24;
@@ -36,6 +36,9 @@
   };
 
   const SPRITE_COLORS = {
+    lagoon: { outfit:'#0891b2', hair:'#083344', skin:'#c98e63', accent:'#a5f3fc' },
+    orchid: { outfit:'#c026d3', hair:'#331237', skin:'#e7bca2', accent:'#f5d0fe' },
+    copper: { outfit:'#ea580c', hair:'#371b10', skin:'#a76e50', accent:'#fed7aa' },
     cosmic:      { outfit: '#3b82f6', hair: '#1e293b', skin: '#f1c29b', accent: '#93c5fd' },
     aurora:      { outfit: '#10b981', hair: '#1f2937', skin: '#e8b490', accent: '#6ee7b7' },
     amber:       { outfit: '#f59e0b', hair: '#3b2414', skin: '#d89b72', accent: '#fde68a' },
@@ -85,6 +88,7 @@
   };
 
   function hexToRgb(hex) {
+    if (String(hex).startsWith('rgb')) return hex.match(/\d+/g).slice(0,3).map(Number);
     const clean = String(hex || '#3b82f6').replace('#', '');
     const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
     const num = parseInt(full, 16);
@@ -216,6 +220,34 @@
     const onArchitectCell = opts.onArchitectCell || function () {};
     const onHoverInfo = opts.onHoverInfo || function () {};
 
+    // A single journey survives SSE and polling refreshes, including a mid-walk recall.
+    const journeys = new Map();
+    function updateJourneys(activity) {
+      const {cols,rows} = gridCenter();
+      const table = state.rooms.find(r => r.room_type === 'boardroom' && r.status === 'active');
+      if (!table || state.architectMode) { journeys.clear(); return; }
+      const attending = new Set();
+      for (const session of activity.filter(s => s.kind === 'meeting')) {
+        for (const id of session.participants) {
+          const home = state.rooms.find(r => r.workers?.some(w => w.employee_id === id));
+          if (!home || attending.has(id)) continue;
+          const slot = attending.size;
+          attending.add(id);
+          const signature = [cols,rows,home.id,home.grid_x,home.grid_y,table.id,table.grid_x,table.grid_y,slot].join('/');
+          let trip = journeys.get(id);
+          if (trip?.signature !== signature) {
+            trip = {signature, distance:0, points:global.FSCampus.route(state.rooms,cols,rows,home,table,slot)};
+            trip.total = trip.points.slice(1).reduce((sum,[x,z],i) =>
+              sum + Math.hypot(x-trip.points[i][0],z-trip.points[i][1]),0);
+            journeys.set(id,trip);
+          }
+          trip.home = home.id;
+          trip.table = table.id;
+          trip.returning = false;
+        }
+      }
+      for (const [id,trip] of journeys) if (!attending.has(id)) trip.returning = true;
+    }
     function gridCenter() {
       if (state.plan) {
         return {
@@ -269,7 +301,7 @@
         right: [rx, ry, rz],
         up: [ux, uy, uz],
         fov,
-        halfW: state.width * 0.5,
+        halfW: state.width * 0.5 - (state.width > 900 && !document.getElementById('meeting-panel')?.hidden ? 195 : 0),
         halfH: state.height * 0.52,
       };
     }
@@ -367,7 +399,7 @@
 
       // Subtle architectural floor rug / center inlay
       bx(cx - w * 0.36, 0.002, cz - d * 0.32, cx + w * 0.36, 0.015, cz + d * 0.32, shadeHex(pal.floor, 1.28), {
-        topColor: shadeHex(pal.floor, 1.38),
+        depthBias: 22, topColor: shadeHex(pal.floor, 1.38),
         stroke: shadeHex(pal.accent, 0.9, 0.25),
         strokeW: 0.7,
         skipBottom: true,
@@ -512,12 +544,25 @@
         addPlant(x0 + 0.20, z0 + 0.22);
       }
 
+      // Low bookcase with colored binders, a clock and a potted succulent.
+      if (isZoomed || kind === 'executive' || kind === 'research') {
+        const sx = x0 + .04, sz = cz - .17;
+        bx(sx,0,sz,sx+.20,.46,sz+.54,'#26344b',{topColor:'#79899e'});
+        for (let i=0; i<5; i++) {
+          const z = sz+.04+i*.095;
+          bx(sx+.19,.10,z,sx+.22,.34+(i%2)*.04,z+.075,[pal.accent,'#fbbf24','#e2e8f0'][i%3]);
+        }
+        bx(sx+.03,.46,sz+.04,sx+.16,.61,sz+.16,'#e2e8f0');
+        bx(sx+.04,.61,sz+.05,sx+.15,.69,sz+.15,'#34d399');
+        bx(sx+.03,.46,sz+.31,sx+.16,.65,sz+.49,'#0f172a',{topColor:pal.accent});
+        bx(sx+.16,.51,sz+.34,sx+.17,.6,sz+.46,'#bae6fd',{unlit:true});
+      }
       // Live holographic meeting floor ring when room has active meetings / cross-dept sessions
       if (hasMeeting) {
         bx(cx - w * 0.26, 0.018, cz - d * 0.24, cx + w * 0.26, 0.032, cz + d * 0.24, '#a78bfa', {
           unlit: true,
           alpha: 0.26 + 0.12 * Math.sin(t * 3.2),
-          stroke: '#c4b5fd',
+          depthBias: 18, stroke: '#c4b5fd',
           strokeW: 1.2,
           skipBottom: true,
         });
@@ -589,6 +634,9 @@
           pushBox(polys, wx - 0.045, wy + 0.34 + bob, wz + 0.105, wx + 0.045, wy + 0.56 + bob, wz + 0.125, pal.accent, {
             basis, unlit: false, workerId: worker.employee_id,
           });
+        } else if (bodyType === 'varsity') {
+          pushBox(polys,wx-.16,wy+.28+bob,wz-.115,wx+.16,wy+.32+bob,wz+.115,pal.accent,{basis});
+          pushBox(polys,wx-.01,wy+.32+bob,wz+.11,wx+.01,wy+.56+bob,wz+.12,pal.hair,{basis});
         } else if (bodyType === 'hoodie') {
           pushBox(polys, wx - 0.12, wy + 0.53 + bob, wz - 0.125, wx + 0.12, wy + 0.61 + bob, wz - 0.04, shadeHex(pal.outfit, 0.82), {
             basis, workerId: worker.employee_id,
@@ -649,6 +697,9 @@
           pushBox(polys, wx - 0.13, wy + 0.83 + bob, wz - 0.025, wx + 0.13, wy + 0.87 + bob, wz + 0.025, '#0ea5e9', {
             basis, workerId: worker.employee_id,
           });
+        } else if (acc.headwear === 'fedora') {
+          pushBox(polys,wx-.19,wy+.81+bob,wz-.17,wx+.19,wy+.84+bob,wz+.17,pal.accent,{basis});
+          pushBox(polys,wx-.12,wy+.84+bob,wz-.11,wx+.12,wy+.95+bob,wz+.11,pal.hair,{basis});
         } else if (acc.headwear === 'beret') {
           pushBox(polys, wx - 0.14, wy + 0.82 + bob, wz - 0.12, wx + 0.15, wy + 0.90 + bob, wz + 0.10, '#f472b6', {
             basis, topColor: '#fbcfe8', workerId: worker.employee_id,
@@ -697,6 +748,11 @@
     function renderFrame(dt) {
       if (!state.active) return;
       state.time += dt;
+      for (const [id,trip] of journeys) {
+        const step = state.reducedMotion ? trip.total : dt * Math.max(2.8,trip.total/3.5);
+        trip.distance = Math.max(0,Math.min(trip.total,trip.distance + (trip.returning ? -step : step)));
+        if (trip.returning && !trip.distance) journeys.delete(id);
+      }
 
       // Smooth keyboard movement
       if (state.keys.size) {
@@ -865,6 +921,25 @@
         }
       }
 
+      // Recessed slate corridors, inset guidance lights and illuminated door thresholds.
+      if (!state.architectMode && state.rooms.length) {
+        for (let row=0; row<=rows; row++) {
+          const z = (row-rows/2)*CELL_SIZE;
+          pushBox(polys,-halfWWorld+.48,.01,z-.43,halfWWorld-.48,.07,z+.43,'#20354e',
+            {basis,topColor:'#314866',depthBias:60});
+          for (const edge of [-.36,.36]) pushBox(polys,-halfWWorld+.48,.07,z+edge,halfWWorld-.48,.08,z+edge+.024,
+            '#72d6ee',{basis,unlit:true,alpha:.66,depthBias:59});
+        }
+        for (let col=0; col<=cols; col++) {
+          const x = (col-cols/2)*CELL_SIZE;
+          pushBox(polys,x-.43,.01,-halfDWorld+.48,x+.43,.07,halfDWorld-.48,'#20354e',
+            {basis,topColor:'#314866',depthBias:58});
+          for (let row=0; row<=rows; row++) {
+            const z = (row-rows/2)*CELL_SIZE;
+            pushBox(polys,x-.1,.07,z-.1,x+.1,.085,z+.1,'#93c5fd',{basis,unlit:true,depthBias:57});
+          }
+        }
+      }
       // 3. Build 3D Persisted Rooms (or Expansions Fallback)
       const roomCenters3D = new Map();
       const labelCandidates = [];
@@ -892,7 +967,7 @@
 
       for (const item of renderList) {
         const r = item.room;
-        const pad = 0.14;
+        const pad = state.architectMode ? 0.14 : 0.43;
         const c0 = cellToWorld(r.grid_x || 0, r.grid_y || 0, cols, rows);
         const c1 = cellToWorld((r.grid_x || 0) + (r.width || 1), (r.grid_y || 0) + (r.height || 1), cols, rows);
         const x0 = c0.x + pad, z0 = c0.z + pad;
@@ -904,7 +979,7 @@
         const isDormant = r.status === 'inactive' || (r.department && r.department.status === 'dormant');
         const isSelected = state.selectedRoomId === r.id;
         const isHovered = state.hoveredRoomId === r.id;
-        const wallH = isPlanned ? WALL_H_PLANNED : WALL_H_ACTIVE;
+        const wallH = isPlanned ? WALL_H_PLANNED : state.zoomedRoomId && state.zoomedRoomId !== r.id ? 0.22 : WALL_H_ACTIVE;
         const wallT = 0.08;
         const sessions = state.activityByRoom.get(r.id) || [];
         const hasGaps = !!(r.department_id && state.unmetByDept.has(r.department_id));
@@ -924,6 +999,7 @@
         // Room Floor Slab
         pushBox(polys, x0, 0.02, z0, x1, 0.14, z1, pal.wall, {
           basis,
+          depthBias: 28,
           topColor: isDormant ? '#111827' : pal.floor,
           stroke: trimCol,
           strokeW: isSelected || isHovered ? 1.8 : 1.0,
@@ -945,10 +1021,12 @@
         pushBox(polys, x0, 0.14, z0, x1, 0.14 + (backNegZ ? wallH : curbH), z0 + wallT, backNegZ ? pal.wall : pal.accent, {
           basis, topColor: trimCol, stroke: backNegZ ? 'rgba(148,163,184,0.22)' : trimCol, alpha: backNegZ ? wallAlpha : glassAlpha, roomId: r.id,
         });
-        // South wall (+Z)
-        pushBox(polys, x0, 0.14, z1 - wallT, x1, 0.14 + (backPosZ ? wallH : curbH), z1, backPosZ ? pal.wall : pal.accent, {
-          basis, topColor: trimCol, stroke: backPosZ ? 'rgba(148,163,184,0.22)' : trimCol, alpha: backPosZ ? wallAlpha : glassAlpha, roomId: r.id,
-        });
+        // Leave the south door open for the route from every office to the hall.
+        for (const [left,right] of [[x0,cx-.35],[cx+.35,x1]]) {
+          pushBox(polys,left,.14,z1-wallT,right,.14+(backPosZ ? wallH : curbH),z1,
+            backPosZ ? pal.wall : pal.accent,{basis,topColor:trimCol,alpha:backPosZ ? wallAlpha : glassAlpha,roomId:r.id});
+        }
+        pushBox(polys,cx-.35,.07,z1-.04,cx+.35,.14,z1+.14,trimCol,{basis,unlit:true,roomId:r.id});
         // West wall (-X)
         pushBox(polys, x0, 0.14, z0 + wallT, x0 + wallT, 0.14 + (backNegX ? wallH : curbH), z1 - wallT, backNegX ? pal.wall : pal.accent, {
           basis, topColor: trimCol, stroke: backNegX ? 'rgba(148,163,184,0.22)' : trimCol, alpha: backNegX ? wallAlpha : glassAlpha, roomId: r.id,
@@ -959,20 +1037,20 @@
         });
 
         // Glowing architectural glass window strip on back walls
-        if (!isPlanned && !isDormant) {
+        if (!isPlanned && !isDormant && wallH > 1) {
           if (backNegZ) {
             pushBox(polys, x0 + 0.25, 0.56, z0 + wallT, x1 - 0.25, 0.94, z0 + wallT + 0.02, pal.accent, {
               basis, unlit: true, alpha: 0.28, stroke: pal.accent, strokeW: 0.6, roomId: r.id,
             });
           } else {
-            pushBox(polys, x0 + 0.25, 0.56, z1 - wallT - 0.02, x1 - 0.25, 0.94, z1 - wallT, pal.accent, {
+            pushBox(polys, x0 + 0.18, 0.56, z1 - wallT - 0.02, cx - 0.4, 0.94, z1 - wallT, pal.accent, {
               basis, unlit: true, alpha: 0.28, stroke: pal.accent, strokeW: 0.6, roomId: r.id,
             });
           }
         }
 
         const isZoomedRoom = state.zoomedRoomId === r.id;
-        const hasMeeting = sessions.some(s => s.kind === 'meeting' || s.kind === 'cross_department' || s.kind === 'context_request');
+        const hasMeeting = sessions.some(s => s.kind === 'meeting') || [...journeys.values()].some(j => j.table === r.id && !j.returning);
         const hasWork = sessions.some(s => s.kind === 'work' || s.kind === 'review');
 
         // 3D Procedural Room Furniture & Real-Time Holographic Fixtures
@@ -986,10 +1064,19 @@
 
         // Articulated 3D Worker Avatars (strictly from persisted r.workers, reacting live to confirmed meetings & work)
         if (state.showWorkers && Array.isArray(r.workers) && r.workers.length) {
-          const shown = r.workers.slice(0, 8);
+          const shown = r.workers.filter((w,i) => i<8 || journeys.has(w.employee_id));
           shown.forEach((worker, idx) => {
+            const trip = journeys.get(worker.employee_id);
+            if (trip) {
+              if (trip.home !== r.id) return;
+              const point = global.FSCampus.position(trip.points, trip.distance);
+              add3DWorker(polys,worker,point.x,.14,point.z,basis,trip.returning ? null : 'meeting',state.time,{
+                isZoomedRoom: state.zoomedRoomId === trip.table, isMoving:point.moving,
+              });
+              return;
+            }
             const baseAngle = (idx / Math.max(1, shown.length)) * Math.PI * 2 + 0.55;
-            const actKind = state.activityByWorker.get(worker.employee_id) || (hasMeeting ? 'meeting' : hasWork ? 'work' : null);
+            const actKind = state.activityByWorker.get(worker.employee_id) || (hasWork ? 'work' : null);
             // Gather closer around conference center during live meetings; subtle real-time movement when zoomed or working
             const radScale = hasMeeting ? 0.20 : 0.28;
             const radX = Math.min((x1 - x0) * radScale, hasMeeting ? 0.44 : 0.64);
@@ -1020,7 +1107,7 @@
 
         // Anchor for smart non-overlapping screen-space room label
         const lblAnchor = project(cx, wallH + 0.24, cz, basis);
-        if (lblAnchor && lblAnchor.x > -40 && lblAnchor.x < w + 40 && lblAnchor.y > 26 && lblAnchor.y < h - 32) {
+        if (!state.zoomedRoomId && lblAnchor && lblAnchor.x > -40 && lblAnchor.x < w + 40 && lblAnchor.y > 26 && lblAnchor.y < h - 32) {
           labelCandidates.push({
             room: r,
             x: lblAnchor.x,
@@ -1239,7 +1326,7 @@
 
           // Live 3D speech bubble directly above employee head after interaction
           if (hasBubble) {
-            const msg = bubble.text.length > 68 ? bubble.text.slice(0, 67) + '…' : bubble.text;
+            const msg = bubble.text.length > 44 ? bubble.text.slice(0, 43) + '…' : bubble.text;
             ctx.font = '600 11px "Manrope", -apple-system, sans-serif';
             const bw = Math.min(280, Math.ceil(ctx.measureText(msg).width) + 22);
             const bh = 26;
@@ -1471,6 +1558,7 @@
 
     function zoomIntoRoom(room) {
       if (!room) return;
+      room = state.rooms.find(r => r.id === room.id) || room;
       state.zoomedRoomId = room.id;
       state.selectedRoomId = room.id;
       const { cols, rows } = gridCenter();
@@ -1479,7 +1567,8 @@
       state.target.tx = c.x;
       state.target.ty = 0.52;
       state.target.tz = c.z;
-      state.target.pitch = 0.52;
+      state.target.pitch = room.room_type === 'boardroom' ? 0.82 : 0.52;
+      if (room.room_type === 'boardroom') state.target.yaw = 0.12;
       state.target.dist = Math.max(4.8, Math.min(8.2, roomSpan * 2.15));
       state.autoOrbit = false;
     }
@@ -1546,12 +1635,13 @@
       } else if (preset === 'aerial') {
         state.target.yaw = 0.02;
         state.target.pitch = 1.32;
-        state.target.dist = Math.max(13.5, span * 0.92);
+        state.target.dist = Math.max(13.5, span * 1.21);
       } else {
         state.target.yaw = 0.42;
         state.target.pitch = 0.68;
-        state.target.dist = Math.max(12.2, span * 0.84);
+        state.target.dist = Math.max(12.2, span * 1.24);
       }
+      state.target.dist *= state.width < state.height ? 1.22 : 1.08;
       if (!hasInitialFit) {
         // Snap immediately on first load so campus opens framed cleanly
         state.cam.tx = state.target.tx;
@@ -1576,14 +1666,17 @@
         }
       },
       setData(payload) {
-        state.plan = payload.plan || null;
-        state.rooms = payload.rooms || [];
+        const previousCols = state.plan?.grid_cols;
+        const layout = global.FSCampus.layout(payload.plan, payload.rooms || [], state.architectMode);
+        state.plan = layout.plan;
+        state.rooms = layout.rooms;
+        updateJourneys(payload.activity || []);
         state.expansions = payload.expansions || [];
         state.activityByRoom = payload.activityByRoom || new Map();
         state.activityByWorker = payload.activityByWorker || new Map();
         state.unmetByDept = payload.unmetByDept || new Map();
         state.selectedRoomId = payload.selectedRoomId || state.selectedRoomId;
-        if (!hasInitialFit && (state.rooms.length || state.expansions.length)) {
+        if ((!hasInitialFit || previousCols !== state.plan?.grid_cols) && (state.rooms.length || state.expansions.length)) {
           fitCamera('orbit');
           hasInitialFit = true;
         }
@@ -1621,10 +1714,13 @@
       setSelectedWorker(id) {
         state.selectedWorkerId = id || null;
       },
-      setWorkerBubble(employeeId, text, durationMs) {
+      setWorkerBubble(employeeId, text, durationMs, meeting = false) {
+        if (meeting) {
+          for (const [id, bubble] of state.workerBubbles) if (bubble.meeting) state.workerBubbles.delete(id);
+        }
         if (!employeeId || !text) return;
         state.workerBubbles.set(employeeId, {
-          text: String(text),
+          meeting, text: String(text),
           expiresAt: Date.now() + (durationMs || 14000),
         });
       },

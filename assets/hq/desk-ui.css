@@ -919,10 +919,17 @@ details.desk-accordion[open] > summary {
   padding: 0.3rem 0.5rem !important;
 }
 
-.dispatch-dept-row .row {
+.dispatch-dept-row select {
   margin: 0;
-  gap: 0.28rem;
+  width: 7.8rem;
+  padding: .35rem;
 }
+.dispatch-dept-row:has(input:checked) { border-color: var(--aurora); }
+#dispatch-dept-list {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));
+}
+#dispatch-total { cursor:pointer; color:var(--soft); }
 
 /* Fix Agent Routing & Settings grids at 1280px & 1440px — ZERO overlap */
 .cfg-grid-2 {

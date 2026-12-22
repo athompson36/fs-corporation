@@ -246,6 +246,83 @@ class RecruitingAndUsdLimitsTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()["result"]["profile"]
 
+    def _meeting_fixture(self):
+        self._connect_live_gemini()
+        self.company.enroll_project("human-ceo", "release", "Confirm the release evidence")
+        self.company.enroll_project("human-ceo", "other", "Separate restricted brief", "restricted")
+        for name, role in [("Ana", "engineering:Developer"), ("Sam", "product:Designer")]:
+            self.company.hire_employee("human-ceo", name, role, name, {}, "Experienced specialist")
+        return {"participants": ["Ana", "Sam"], "project_id": "release", "topic": "Review QA", "limit": 4}
+
+    def _meeting(self, action, key, payload, headers=None):
+        return self.client.post("/api/v1/meetings/" + action,
+                                headers={**(headers or self.hdr), "Idempotency-Key": key},
+                                json={"payload": payload})
+
+    def test_live_meeting_replay_history_and_room_projection(self):
+        payload = self._meeting_fixture()
+        response = self._meeting("start", "open", payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        mid = response.json()["result"]["id"]
+        session, = self.company.list_activity()["items"]
+        self.assertEqual(session["kind"], "meeting")
+        self.assertEqual(session["participants"], ["Ana", "Sam"])
+        self.assertEqual(self.company.room_detail(session["room_id"])["room"]["room_type"], "boardroom")
+        self.assertEqual(self._meeting("start", "parallel", payload).status_code, 422)
+        for index in range(4):
+            self.mock_gemini.next_reply_text = f"Evidence for turn {index}"
+            body = {"id": mid, "index": index, "employee_id": "forged"}
+            sent = self._meeting("turn", f"turn-{index}", body)
+            self.assertEqual(sent.status_code, 200, sent.text)
+            self.assertEqual(self._meeting("turn", f"turn-{index}", body).json(), sent.json())
+            stale = self._meeting("turn", f"stale-{index}", body)
+            self.assertEqual(stale.status_code, 409)
+            history = self.client.get("/api/v1/meetings", headers=self.ro_hdr).json()["items"][0]
+            self.assertEqual(len(history["turns"]), index + 1)
+            self.assertEqual(history["turns"][-1]["employee_id"], ["Ana", "Sam"][index % 2])
+        self.assertEqual(len(self.mock_gemini.calls), 4)
+        self.assertIn("Evidence for turn 2", json.dumps(self.mock_gemini.calls[-1]))
+        self.assertNotIn("Separate restricted brief", json.dumps(self.mock_gemini.calls))
+        self.assertEqual(self._meeting("turn", "over", {"id": mid, "index": 4}).status_code, 409)
+        self.assertEqual(self._meeting("end", "end", {"id": mid}).status_code, 200)
+        self.assertFalse(self.company.list_activity()["items"])
+        self.assertEqual(self.client.get("/api/v1/meetings", headers=self.ro_hdr).json()["items"][0]["status"], "closed")
+        self.assertEqual(self.company.db.execute("SELECT COUNT(*) FROM billed_costs").fetchone()[0], 4)
+
+    def test_meeting_authority_classification_and_pause(self):
+        payload = self._meeting_fixture()
+        self.assertEqual(self._meeting("start", "ro", payload, self.ro_hdr).status_code, 403)
+        self.assertEqual(self._meeting("start", "same", payload | {"participants": ["Ana", "Ana"]}).status_code, 422)
+        self.assertEqual(self._meeting("start", "restricted", payload | {"project_id": "other"}).status_code, 422)
+        self.assertFalse(self.company.list_activity()["items"])
+        mid = self._meeting("start", "authorized", payload).json()["result"]["id"]
+        self.company.pause(self.company.ceo)
+        self.assertEqual(self._meeting("turn", "pause", {"id": mid, "index": 0}).status_code, 403)
+        self.assertEqual(self._meeting("end", "end", {"id": mid}).status_code, 200)
+        self.assertFalse(self.mock_gemini.calls)
+
+    def test_automatic_task_ids_and_project_choices(self):
+        from tests.test_core import install, policy
+        install(self.company, policy(self.company))
+        self.company.enroll_project(self.company.ceo, "app", "Task queue")
+        self.company.register_identity("head", "service", "test-head", ["task.create", "company.read"])
+        headers = {"Authorization": "Bearer test-head"}
+        project = "/api/v1/projects/app"
+        self.assertEqual(self.client.get(project, headers=headers).json()["task_actions"], ["draft", "prepare_pr"])
+        self.assertFalse(self.client.get(project, headers=self.ro_hdr).json()["task_actions"])
+        def queue(key):
+            result = self.client.post(project + "/tasks", headers=headers | {"Idempotency-Key": key},
+                                      json={"payload": {"action": "draft", "cost": 5}})
+            self.assertEqual(result.status_code, 200, result.text)
+            return result.json()["result"]["task_id"]
+        task = queue("queue-1")
+        self.assertEqual(task, queue("queue-1"))
+        second = queue("queue-2")
+        self.assertNotEqual(task, second)
+        self.assertEqual([t["id"] for t in self.client.get(project, headers=headers).json()["tasks"]], [task, second])
+        self.company.pause(self.company.ceo)
+        self.assertEqual(self.client.get(project, headers=headers).json()["task_actions"], [])
+
     def test_migration_0031_applied_cleanly_on_file_db(self):
         rev = ensure_migrations(self.db_path)
         self.assertEqual(rev, "0031_recruiting_and_interactions")

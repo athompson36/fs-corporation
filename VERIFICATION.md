@@ -1,5 +1,13 @@
 # Verification record
 
+## 0.3.96 · 2026-12-22
+
+- All 670 tests passed with `.venv/bin/python -m unittest discover -s tests -v`. New coverage includes meeting authority, project data classification, stale turns, replay, pause, billing, task ID stability and corridor routes.
+- The bundle checker passed. The offline Master Consultant heuristic returned zero findings. Node syntax checks and the Companion production build passed.
+- Chromium exercised the CEO and read-only observer against local Uvicorn with a loopback Gemini fixture. The observer received the first turn during the meeting, all four speakers in order and the closed transcript after reload. The Desk queued a task, submitted a department dispatch, created a cross-department request, prefilled its meeting agenda and saved a sprite. Seven tab groups and their sub-tabs had no page overflow at widths of 1440, 1280, 390 and 360 pixels. The final integrated scenario logged no page, console or HTTP errors.
+- Checked the four desktop installer hashes. Verified both app signatures on the mounted DMG and bootstrapped the packaged Python runtime with 14 rooms. Checked package payload names, Windows Setup format, portable ZIP integrity and embedded app source against the checkout. Windows execution, Apple notarization and live billed model calls were outside these checks.
+- Release downloads use the [authenticated vault](https://fs-tech.io/account?tab=downloads). Match the seven file hashes against the [update manifest](https://fs-tech.io/api/v1/updates/fs-corporation/latest.json) for the same release. The source ZIP comes from the Git commit recorded in its archive comment.
+
 Updated 2026-12-21 for **0.3.95** (Self-Healing Department Seats for Quick Hire, `Quick Hire All
 Available Seats` Minimum Operating Staffing, and Raster PNG/ICO Web-App Shortcut Icons: ADR-084;
 Alembic head `0031_recruiting_and_interactions`).

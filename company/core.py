@@ -259,7 +259,7 @@ class Company:
         return None
 
     def _start_activity(self, event_row, kind, *, project_id=None,
-                        department_id=None, participants=None, task_id=None):
+                        department_id=None, participants=None, task_id=None, room_id=None):
         if self._open_activity_for_task(task_id, kind):
             return
         seq = event_row["seq"]
@@ -273,7 +273,7 @@ class Company:
                 kind,
                 project_id or event_row["project_id"],
                 department_id,
-                self._activity_room(department_id),
+                room_id or self._activity_room(department_id),
                 canonical(sorted({
                     str(participant) for participant in (participants or [])
                     if participant
@@ -307,7 +307,7 @@ class Company:
                    FROM activity_sessions
                    JOIN events ON events.seq=activity_sessions.started_event_id
                    WHERE activity_sessions.status='open'
-                     AND activity_sessions.kind IN ('work','review')"""):
+                     AND activity_sessions.kind IN ('work','review','meeting')"""):
             source = self._activity_body(session)
             if (source.get("task_id") or source.get("queue_task_id")) == task_id:
                 self.db.execute(
@@ -324,6 +324,13 @@ class Company:
         body = self._activity_body(event_row)
         kind = event_row["kind"]
 
+        if kind == "meeting.started":
+            self._start_activity(event_row, "meeting", department_id=body["department_id"],
+                                 participants=body["participants"], room_id=body["room_id"])
+            return
+        if kind == "meeting.ended":
+            self._close_activity_for_source("meeting.started", body["id"], event_row)
+            return
         if kind == "owner.request_responded":
             self._close_activity_for_source(
                 "owner.request_created", body.get("id"), event_row)
@@ -1110,7 +1117,24 @@ class Company:
             self.db.execute("UPDATE queue SET status='cancelled' WHERE actor=? AND status='queued'",(row["grantee"],))
             self._event("delegation.revoked",{"id":did,"actor":actor},actor_id=actor)
 
-    def queue_task(self,actor,project,action,cost,task_id):
+    def task_actions(self, actor, project):
+        grant = self._effective_grant(actor) or {}
+        actions = []
+        for action in grant.get("actions", []):
+            if action not in {"draft", "review", "prepare_pr"}:
+                continue
+            try:
+                self._scope(actor, project, action, 0)
+            except PermissionError:
+                continue
+            actions.append(action)
+        return actions
+
+    def queue_task(self,actor,project,action,cost,task_id=None):
+        if task_id is None or task_id == "":
+            task_id = "task-" + uuid.uuid4().hex
+        if not isinstance(task_id, str) or not task_id.strip():
+            raise ValueError("Invalid task ID")
         money(cost)
         with self.tx():
             self._require_project_skills(project)
@@ -2068,6 +2092,7 @@ class Company:
         and full department/role roster with zero manual typing required.
         """
         who = actor or self.ceo
+        self.seed_sprite_sets()
         dept_count = int(self.db.execute("SELECT COUNT(*) FROM departments WHERE status != 'retired'").fetchone()[0])
         seat_count = int(self.db.execute("SELECT COUNT(*) FROM department_seats").fetchone()[0])
         pos_count = int(self.db.execute("SELECT COUNT(*) FROM positions").fetchone()[0])
@@ -6209,7 +6234,12 @@ class Company:
                 "protected_branches": json.loads(enr["protected_branches"]),
                 "permitted_actions": json.loads(enr["permitted_actions"]),
             }
-        return {**summary, "tasks": tasks, "timeline": timeline,
+        pending = [dict(r) for r in self.db.execute(
+            """SELECT task_id AS id, actor, action, cost AS cost_cents, status FROM queue
+               WHERE project=? AND status IN ('queued','leased')
+               AND NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.id=queue.task_id)
+               ORDER BY rowid""", (project_id,))]
+        return {**summary, "tasks": pending + tasks, "timeline": timeline,
                 "qc_inspections": qc, "dispatches": dispatches,
                 "github": github,
                 "skill_gaps": self.project_skill_gaps(project_id)}
