@@ -2,7 +2,7 @@
 
 A persistent AI corporation inspired by ChatDev: CEO governance, delegated department heads, mixed-model teams, controlled project forks, market intelligence, and a headquarters that grows with accepted work.
 
-**Current release 0.3.96** adds guided work forms, generated task IDs, live employee discussions and hallway navigation in 3D HQ. See [the Desk guide](docs/11-user-experience.md#boardroom-and-guided-work).
+**Beta 0.3.97** adds [department repository work](docs/08-github-cursor.md#department-repository-work). Open Work → Repositories to assign a GitHub or local project, review proposals and approve an exact revision before merging.
 
 **Earlier releases include v0.3.92 with Interactive Corporate HQ World, Layered Sprites, Audit Closure & Owner Follow-Ups (modular `/static/hq/*` Isometric Campus + 2D Tactical Blueprint + Floorplan Architect + Sprite Studio + SSE on Desk; matching Companion `HqWorldView` & Sprite Studio; 6 validated sprite sets at `/api/v1/sprite-sets`; enriched floorplan `room_detail`; root-owner `*` Desk session gate fix + floorplan/local-enroll fail-closed gates; `refund` adjustments; atomic provider invoice CSV import; allowlisted study-URL fetch; cooldown-gated consultant review trigger; ADR-074 & ADR-075; no Alembic), v0.3.91 with ChatDev worker native build deps (opt-in image installs
 build-essential + cairo headers for `uv sync`/pycairo; purge toolchain after sync; keep
@@ -29,6 +29,7 @@ On Windows use `py -3.12` in place of `python3`. The demo creates `.local/compan
 
 | Component | Status |
 |---|---|
+| Department repository assignments | Private Git snapshots, proposals, file edits, independent AI inspection, owner approval, fast-forward or approved GitHub PR. Requires Git and configured models for inspection. |
 | SQLite company state and event history | Implemented locally |
 | CEO-approved policy revisions and scoped grants | Implemented locally, including reject/withdraw/rollback |
 | Loopback FastAPI control service with bearer tokens | Implemented on 127.0.0.1; not a remote trust boundary |

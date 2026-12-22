@@ -128,6 +128,10 @@ class ManagedServer:
         os.environ["FS_CORP_DATA_DIR"] = str(self.data_dir)
         from company.local_secrets import load_local_secrets_into_env
         load_local_secrets_into_env(self.data_dir)
+        if not os.environ.get("FS_CORP_LOCAL_REPOS_DIR") and not os.environ.get("FS_CORP_INSTALL_DIR"):
+            sources = self.data_dir / "local repos"
+            sources.mkdir(mode=0o700, exist_ok=True)
+            os.environ["FS_CORP_LOCAL_REPOS_DIR"] = str(sources)
         # Ensure we are NOT blocked by a missing relative cwd when running from Finder / Start Menu
         from company.core import Company
         from company.service import bootstrap_owner, create_app

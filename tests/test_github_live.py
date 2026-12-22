@@ -1,6 +1,6 @@
 import os
 import unittest
-from unittest.mock import ANY, patch
+from unittest.mock import patch
 
 from company.adapters import GitHubAdapter, WorkOrder
 from company.core import Company
@@ -29,7 +29,7 @@ class GitHubLiveAdapterTests(unittest.TestCase):
     @patch("company.github_app.upsert_file")
     @patch("company.github_app.open_pull_request")
     def test_apply_github_effect_live_open_pr(self, open_pr, upsert, ensure, request, repo_by_id, configured):
-        repo_by_id.return_value = {"owner": {"login": "acme"}, "name": "pilot", "default_branch": "main"}
+        repo_by_id.return_value = {"owner": {"login": "acme"}, "name": "pilot-corp", "private": True, "id": 222, "default_branch": "main"}
         request.return_value = {"object": {"sha": "base-sha"}}
         open_pr.return_value = {"number": 42, "html_url": "https://github.com/acme/pilot/pull/42", "id": 99}
         result = self.c.apply_github_effect("app", "t1", "open_pr", "222", "company/app/t1")
@@ -40,7 +40,7 @@ class GitHubLiveAdapterTests(unittest.TestCase):
     @patch("company.github_app.github_configured", return_value=True)
     @patch("company.github_app.repo_by_id")
     @patch("company.github_app.merge_pull_request")
-    def test_apply_github_effect_live_merge_uses_prior_pr(self, merge_pr, repo_by_id, configured):
+    def test_prior_pr_cannot_replace_owner_approval(self, merge_pr, repo_by_id, configured):
         self.c.enroll_github(
             "human-ceo", "app", "111", "222", ["main"], "company/app/",
             ["push", "open_pr", "merge"])
@@ -48,15 +48,14 @@ class GitHubLiveAdapterTests(unittest.TestCase):
             self.c.db.execute(
                 "INSERT INTO github_effects VALUES(?,?,?,?,?,?,?,?)",
                 ("eid-open", "app", "t-merge", "open_pr", "222", "company/app/t-merge", "applied", "42"))
-        repo_by_id.return_value = {"owner": {"login": "acme"}, "name": "pilot", "default_branch": "main"}
+        repo_by_id.return_value = {"owner": {"login": "acme"}, "name": "pilot-corp", "private": True, "id": 222, "default_branch": "main"}
         merge_pr.return_value = {
             "merged": True, "sha": "deadbeef",
             "html_url": "https://github.com/acme/pilot/pull/42",
         }
-        result = self.c.apply_github_effect("app", "t-merge", "merge", "222", "company/app/t-merge")
-        self.assertEqual(result["status"], "applied")
-        self.assertEqual(result["remote_id"], "deadbeef")
-        merge_pr.assert_called_once_with("acme", "pilot", 42, commit_title=ANY)
+        with self.assertRaises(PermissionError):
+            self.c.apply_github_effect("app", "t-merge", "merge", "222", "company/app/t-merge")
+        merge_pr.assert_not_called()
 
     def test_merge_requires_explicit_permit_and_pr_number(self):
         with self.assertRaises(PermissionError):
@@ -64,9 +63,10 @@ class GitHubLiveAdapterTests(unittest.TestCase):
         self.c.enroll_github(
             "human-ceo", "app", "111", "222", ["main"], "company/app/",
             ["push", "open_pr", "merge"])
-        self.assertTrue(self.c.authorize_github_effect("app", "merge", "222", "company/app/t1"))
+        with self.assertRaises(PermissionError):
+            self.c.authorize_github_effect("app", "merge", "222", "company/app/t1")
         with patch("company.github_app.github_configured", return_value=True):
-            with self.assertRaises(ValueError):
+            with self.assertRaises(PermissionError):
                 GitHubAdapter().execute(WorkOrder(
                     "t1", "app", 1, "github-effect", 0,
                     {"operation": "merge", "repo_id": "222", "branch": "company/app/t1"}))

@@ -2,6 +2,12 @@
 
 A milestone is complete only when its acceptance conditions are met and the handoff reflects actual behavior. Continue locally through unblocked tasks; obtain missing live configuration only when needed. This file is the authoritative nested backlog. Do not invent a parallel product.
 
+## 0.3.97 · Department repositories
+
+- [x] Dispatch a GitHub App repository or local checkout to a staffed department with a private snapshot per proposal or completion.
+- [x] Test independent inspection, exact owner approval, stale and dirty checkout denial, retries and PR delivery with disposable Git repositories.
+- [ ] Validate protected branch checks on an owner-designated GitHub test repository.
+
 ## 0.3.96 · Guided operations and boardroom
 
 - [x] Select project, assignment, request, acceptance and budget options. Generate stable task IDs for retried commands and show pending work.

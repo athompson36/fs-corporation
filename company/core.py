@@ -3202,6 +3202,8 @@ class Company:
 
     def enroll_github(self,actor,project_id,upstream_repo_id,fork_repo_id,protected_branches,branch_prefix,permitted_actions):
         self._ceo_or_admin_companion(actor)
+        if not upstream_repo_id or not fork_repo_id or str(upstream_repo_id) == str(fork_repo_id):
+            raise ValueError("A separate write repository is required")
         self._lists(protected_branches,"protected_branches")
         self._lists(permitted_actions,"permitted_actions")
         if not branch_prefix or "*" in branch_prefix:raise ValueError("Explicit branch prefix required")
@@ -3269,18 +3271,19 @@ class Company:
         protected=json.loads(enr["protected_branches"])
         permitted=json.loads(enr["permitted_actions"])
         writes={"push","open_pr","prepare_pr"}
-        if operation in writes and branch in protected:raise PermissionError("Protected branch")
-        if operation in writes and not branch.startswith(enr["branch_prefix"]):
+        if operation == "merge":
+            raise PermissionError("Use owner-approved repository work to merge")
+        if operation not in writes or operation not in permitted:
+            raise PermissionError("Operation not permitted")
+        if repo_id != enr["fork_repo_id"] or repo_id == enr["upstream_repo_id"]:
+            raise PermissionError("Only the separate write repository is permitted")
+        if branch in protected or branch in ("main", "master"):
+            raise PermissionError("Protected branch")
+        if not branch.startswith(enr["branch_prefix"]):
             raise PermissionError("Branch prefix not allowed")
-        if operation=="merge" and "merge" not in permitted:raise PermissionError("Merge is separately scoped")
-        if operation=="deploy" and "deploy" not in permitted:raise PermissionError("Deploy is separately scoped")
-        if path and path.startswith(".github/workflows") and "workflow" not in permitted:
+        if path and path.startswith(".github/workflows"):
             raise PermissionError("Workflow file change is not in scope")
         if expected_sha and head_sha and expected_sha!=head_sha:raise PermissionError("Stale head")
-        if operation not in permitted and operation not in writes:
-            raise PermissionError("Operation not permitted")
-        if operation in writes and not any(x in permitted for x in ("push","open_pr","prepare_pr",operation)):
-            raise PermissionError("Operation not permitted")
         return True
 
     def record_github_effect(self,project_id,task_id,operation,repo_id,branch):
@@ -3300,14 +3303,6 @@ class Company:
         row=self.record_github_effect(project_id,task_id,operation,repo_id,branch)
         if row["status"]=="live_unavailable":
             return row
-        if operation=="merge" and pr_number is None:
-            prior=self.db.execute(
-                """SELECT remote_id FROM github_effects
-                   WHERE project_id=? AND task_id=? AND operation='open_pr' AND status='applied'
-                   ORDER BY rowid DESC LIMIT 1""",
-                (project_id,task_id)).fetchone()
-            if prior and prior["remote_id"]:
-                pr_number=prior["remote_id"]
         from .adapters import GitHubAdapter, WorkOrder
         order=WorkOrder(
             task_id,project_id,self.policy()["version"],"github-effect",0,

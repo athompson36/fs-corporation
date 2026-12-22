@@ -311,3 +311,7 @@ All write routes require authentication, scope checks, and `Idempotency-Key` hea
 | `POST /api/v1/employees/{employee_id}/interact` | `organization.write` | Send an interactive message/directive to an employee inside the 3D HQ window using their assigned (or best active) AI model grounded in confirmed room tasks & meetings. Advisory only; records real `billed_costs` and emits `employee.interaction`. |
 | `GET /api/v1/auth/mode` | public | Report whether native `fs-tech.io` SSO (`ADR-081`) is enabled and current session status. |
 | `POST /api/v1/auth/fstech-login` / `fstech-logout` | public | Establish or clear `HttpOnly` `fstech_corp_session` cookie validated against `fs-tech.io`. |
+
+## Department repository commands
+
+Owner-only GET /api/v1/repository-work lists assignments, templates and local options. Query github=true for installation repositories, rid for a diff and file list, or rid and name for an individual UTF-8 file. POST /api/v1/repository-work/{action} requires an Idempotency-Key and a Command envelope. Assign takes source, key, department, mode, brief, criteria, budget in cents and optional project, activate and proposal. Further actions require id, head and revision from the latest read. Commands include assign, save, draft, inspect, approve, merge, pr and close. Save requires path and content. Draft takes instructions and a path for completion or optional context for proposals. Stale revisions return 409. Check result.error for billed model responses that produced no usable file.

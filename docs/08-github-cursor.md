@@ -6,6 +6,24 @@ The owner explicitly selects each upstream repository and the company-controlled
 
 Configure each project independently: upstream, fork, protected branches, allowed branch prefixes, required checks, reviewers, data classification, artifact rules and permitted actions. A repository name mentioned in a document is not enrollment. The template uses OWNER/PROJECT placeholders because actual targets have not been supplied.
 
+## Department repository work
+
+Open **Work → Repositories → Assign a repository**. Pick a GitHub App repository or a local checkout on the API host. Choose a project or let the Desk generate one. Select a staffed department, deliverable, budget, brief and criteria. Activate dormant departments explicitly. Each assignment gets its own work order and private bare Git repository based on committed main.
+
+- **Proposal** saves a Markdown plan. Select a file for context or use the brief alone. After approval, **Assign completion** hands the plan to another department on the same source snapshot. The document stays private unless you merge it separately.
+- **Project completion** adds or replaces UTF-8 files one at a time. Request a department draft or edit manually. Changes accumulate in one candidate. Each private refs/heads/review/<sha> retains a draft. Only the final revision and its base history go to the destination.
+- **Request AI quality review** sends the diff to an independent Quality head. Reserve Quality for review. Both heads must be active and have a model permitted for the project classification. Configure model prices and limits. Zero budget permits manual edits only. Never send confidential material to an unauthorized provider. The filename filter cannot detect secrets in file contents.
+- Inspect the diff and test the exact revision in isolation. AI review runs no code. **Approve this revision** records acceptance for the base, revision, policy and owner. Editing clears review and approval. A changed main, policy or lead requires a fresh assignment.
+- **Merge into main** requests a fast-forward and verifies the result. Local checkouts must be clean and on main. For protected GitHub branches choose **Open GitHub pull request** after approval. Complete required checks and merge on GitHub. The Desk records PR creation separately from a verified merge.
+
+### Configuration and recovery
+
+Install Git on the API host. Place trusted checkouts with real .git directories directly under FS_CORP_LOCAL_REPOS_DIR. Desktop defaults to the local repos folder in the user data directory. Source installs default to local repos in the project root. The demo sees its server folder only. Bind it with FS_CORP_LOCAL_REPOS_HOST on fs-dev. Use an account that owns the checkout. Keep FS_CORP_REVIEW_DIR outside the candidate folder. Desktop defaults to repo-reviews beside the database. The hosted stack uses a dedicated Docker volume. Back up and restore the database and Git storage together while idle. Interrupted operations may leave private snapshots. Check assignment IDs and history before cleanup.
+
+Use the direct owner token or set FS_CORP_REVIEW_OWNER to the exact FS-Tech admin username for SSO and the authenticated proxy. Keep the API private. Require trusted proxy identity headers. Service principals and other admins cannot approve. Restrict the GitHub App to selected repositories. Contents read permits snapshots, contents write allows delivery and pull requests write enables PR creation.
+
+The editor supports UTF-8 files up to 48,000 bytes and cumulative diffs up to 128,000 bytes. Hidden paths, binary editing, submodules, symlinks and workflow edits are outside its scope. Snapshots may include full history. Allocate disk accordingly.
+
 ## GitHub App permissions
 
 Prefer an installed GitHub App scoped to selected repositories. Begin with metadata/read access. Add only required repository permissions: contents write for approved branches, pull requests write for PR creation, checks/status read for validation. Manage repository settings, workflow files, secrets and organization administration separately; ordinary developers do not need these capabilities.
@@ -22,7 +40,7 @@ Fetch and reconcile upstream changes before review. If conflicts occur, create a
 
 `Company.apply_github_effect` is the local entry point:
 
-1. Authorize: enrolled repo IDs only, protected-branch and prefix checks, stale-head, workflow-file scope, merge/deploy as separate capabilities.
+1. Authorize: enrolled repo IDs only, protected-branch and prefix checks, stale-head, workflow-file scope, legacy merge and deploy denied.
 2. Record an idempotent `github_effects` row keyed by repository ID, task ID and operation (`status=recorded`).
 3. Attempt `GitHubAdapter.execute`. Until a GitHub App is installed, this raises `NotImplementedError`; the row becomes `live_unavailable` with `remote_id` null. A retry inspects the existing row and does not insert a duplicate.
 
@@ -44,4 +62,4 @@ Cursor opens the same repositories and branches for human review and editing. An
 
 Use a disposable repository with no production secrets. Have the company create a small file change, run checks and open a PR. Demonstrate denial of a protected-branch push, unauthorized repository access, stale-head approval, workflow-file change without scope and cross-project secret access. Test retry after a simulated ambiguous network response.
 
-Live GitHub connects when `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, and `GITHUB_PRIVATE_KEY_FILE` are set. `apply_github_effect` persists `applied` with a PR number when the App is configured; otherwise `live_unavailable`. Verify with `scripts/verify_github_app.py` and `GET /api/v1/github/status`. Merge is separately enrolled (`permitted_actions` includes `merge`) and resolves the PR number from a prior applied `open_pr` for the same task (or an explicit `pr_number`).
+Live GitHub connects when `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, and `GITHUB_PRIVATE_KEY_FILE` are set. `apply_github_effect` persists `applied` with a PR number when the App is configured; otherwise `live_unavailable`. Verify with `scripts/verify_github_app.py` and `GET /api/v1/github/status`. Pilot writes require a private -corp repository. Legacy merge is disabled.

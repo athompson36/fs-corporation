@@ -1,5 +1,13 @@
 # Current handoff
 
+## 2026-12-22 · 0.3.97 review build
+
+Work → Repositories links each dispatch to private Git storage. Read [setup and recovery](08-github-cursor.md#department-repository-work) and ADR-086. State uses assignment events on schema 0031. Keep private storage and the database together. Only independent Quality inspection followed by specific owner approval permits delivery. No automatic tests run on customer code.
+
+Run the full suite and bundle checks, then exercise proposal → completion → QC → approval → merge on a disposable local checkout. GitHub tests use a local transport and stubbed App metadata. Validate the hosted picker without writing to unassigned projects. Keep this release on its private review branch pending owner acceptance.
+
+**Next task** — Verify protected GitHub PR delivery and branch checks using an owner-designated sandbox. Native Windows x64 installation testing remains open.
+
 ## 2026-12-22 · 0.3.96
 
 See [guided operations and Boardroom](11-user-experience.md#boardroom-and-guided-work) and ADR-085. The API generates task IDs and projects pending queue entries. The Desk uses server-scoped options, request presets and calculated budget totals. The 3D standard plan has corridors and a central executive conference room. Both Desk and Companion support the expanded sprite catalog.

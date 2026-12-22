@@ -18,3 +18,7 @@ companion/dist
 companion-native/node_modules
 examples/*.png
 .cursor
+
+local repos
+deploy/fs-dev/local-repos
+**/repo-reviews

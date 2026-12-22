@@ -251,9 +251,4 @@ def merge_pull_request(
     commit_title: str | None = None,
     merge_method: str = "squash",
 ) -> dict:
-    """Merge an open pull request. Requires App permission to merge on the repo."""
-    body: dict = {"merge_method": merge_method}
-    if commit_title:
-        body["commit_title"] = commit_title
-    return github_request(
-        "PUT", f"/repos/{owner}/{repo}/pulls/{int(pull_number)}/merge", json_body=body)
+    raise PermissionError("Use owner-approved repository work for delivery")

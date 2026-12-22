@@ -26,3 +26,8 @@ examples/*.png
 examples/*.jpg
 .worktrees/
 .superpowers/
+
+# Local checkouts and private assignment history
+/local repos/*/
+/deploy/fs-dev/local-repos/
+repo-reviews/

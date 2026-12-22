@@ -21,6 +21,9 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       FS_CORP_DATA_DIR: /Data/fs-corporation/data
+      FS_CORP_REVIEW_OWNER: ${FS_CORP_REVIEW_OWNER:-}
+      FS_CORP_REVIEW_DIR: /var/lib/fs-corp/reviews
+      FS_CORP_LOCAL_REPOS_DIR: /var/lib/fs-corp/sources
       FS_CORP_DB: /Data/fs-corporation/data/company.db
       FS_CORP_TOKEN_FILE: /etc/fs-corporation/owner.token
       FS_CORP_SECRETS_FILE: /etc/fs-corporation/secrets.env
@@ -34,6 +37,8 @@ services:
       FS_CORP_FSTECH_PUBLIC_URL: ${FS_CORP_FSTECH_PUBLIC_URL:-https://fs-tech.io}
     volumes:
       - /Data/fs-corporation/data:/Data/fs-corporation/data
+      - review-repositories:/var/lib/fs-corp/reviews
+      - ${FS_CORP_LOCAL_REPOS_HOST:-./local-repos}:/var/lib/fs-corp/sources
       - /etc/fs-corporation:/etc/fs-corporation:ro
       - /var/run/docker.sock:/var/run/docker.sock
     extra_hosts:
@@ -44,3 +49,6 @@ services:
       timeout: 5s
       retries: 4
       start_period: 15s
+
+volumes:
+  review-repositories:

@@ -62,14 +62,18 @@ class GitHubAdapter:
         if operation == "open_pr":
             return self._open_pr(order, repo_id, branch)
         if operation == "merge":
-            return self._merge(order, repo_id, branch)
+            raise PermissionError("Merge requires owner-approved repository work")
         if operation in {"push", "prepare_pr"}:
             return self._push(order, repo_id, branch)
         raise ValueError(f"Unsupported GitHub operation: {operation}")
 
     def _repo(self, repo_id: str) -> dict:
         from . import github_app
-        return github_app.repo_by_id(repo_id)
+        repo = github_app.repo_by_id(repo_id)
+        if (str(repo.get("id")) != repo_id or not repo["name"].endswith("-corp")
+                or repo.get("private") is not True):
+            raise PermissionError("Pilot writes require a private -corp repository")
+        return repo
 
     def _worktree_bytes(self, order: WorkOrder) -> tuple[str, bytes]:
         from pathlib import Path
@@ -91,6 +95,8 @@ class GitHubAdapter:
         default = repo.get("default_branch") or "main"
         base_ref = github_app.github_request("GET", f"/repos/{owner}/{name}/git/ref/heads/{default}")
         base_sha = base_ref["object"]["sha"]
+        if branch in ("main", "master", default) or not branch.startswith("company/"):
+            raise PermissionError("Pilot writes require a company branch")
         github_app.ensure_branch(owner, name, branch, base_sha)
         rel_path, content = self._worktree_bytes(order)
         github_app.upsert_file(
@@ -110,26 +116,6 @@ class GitHubAdapter:
             "operation": "open_pr",
         }
 
-    def _merge(self, order: WorkOrder, repo_id: str, branch: str) -> dict:
-        from . import github_app
-        pr_number = order.payload.get("pr_number")
-        if pr_number is None or str(pr_number).strip() == "":
-            raise ValueError("merge requires pr_number from a prior open_pr effect")
-        repo = self._repo(repo_id)
-        owner = repo["owner"]["login"]
-        name = repo["name"]
-        result = github_app.merge_pull_request(
-            owner, name, int(pr_number),
-            commit_title=f"FS-Corporation merge: {order.project_id}/{order.task_id}",
-        )
-        return {
-            "status": "applied",
-            "remote_id": result.get("sha") or str(pr_number),
-            "html_url": result.get("html_url"),
-            "operation": "merge",
-            "merged": bool(result.get("merged")),
-        }
-
     def _push(self, order: WorkOrder, repo_id: str, branch: str) -> dict:
         from . import github_app
         repo = self._repo(repo_id)
@@ -137,6 +123,8 @@ class GitHubAdapter:
         name = repo["name"]
         default = repo.get("default_branch") or "main"
         base_ref = github_app.github_request("GET", f"/repos/{owner}/{name}/git/ref/heads/{default}")
+        if branch in ("main", "master", default) or not branch.startswith("company/"):
+            raise PermissionError("Pilot writes require a company branch")
         github_app.ensure_branch(owner, name, branch, base_ref["object"]["sha"])
         rel_path, content = self._worktree_bytes(order)
         result = github_app.upsert_file(

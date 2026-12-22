@@ -141,6 +141,7 @@
       work: {
         subtabs: [
           { id: 'studio', label: 'Auto-Launch Studio', sections: ['auto-launch-studio'] },
+          { id: 'repositories', label: 'Repositories', sections: ['repository-work'] },
           { id: 'projects', label: 'Projects & Dispatch', sections: ['projects'] },
           { id: 'decisions', label: 'Decisions & Consultant', sections: ['decisions', 'consultant'] },
           { id: 'scorecard', label: 'Scorecard & Goals', sections: ['scorecard'] },
@@ -174,6 +175,7 @@
       departments: { domain: 'people', subtab: 'org' },
       'head-inbox': { domain: 'people', subtab: 'inbox' },
       'auto-launch-studio': { domain: 'work', subtab: 'studio' },
+      'repository-work': { domain: 'work', subtab: 'repositories' },
       projects: { domain: 'work', subtab: 'projects' },
       decisions: { domain: 'work', subtab: 'decisions' },
       consultant: { domain: 'work', subtab: 'decisions' },

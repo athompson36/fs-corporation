@@ -1457,3 +1457,17 @@ details.desk-accordion[open] > summary {
     font-size: 1.2rem;
   }
 }
+
+#repository-work fieldset { border:0; padding:0; margin:0; min-width:0 }
+#repository-work [hidden] { display:none !important }
+#repository-work :is(input,textarea,select) { width:100%; min-width:0; display:block; margin:5px 0 10px }
+#repository-work :is(article,details) { margin:12px 0 }
+#repository-work :is(label,p,h3,summary) { overflow-wrap:anywhere; min-width:0 }
+#repository-work #rw-meta, #repository-work #rw-summary { white-space:pre-line }
+#rw-diff, #rw-content { font:13px/1.6 ui-monospace,monospace; white-space:pre; overflow:auto; max-height:26rem; padding:14px; background:#0a1528; color:#deebfb; border-radius:10px }
+#rw-content { min-height:15rem }
+#rw-phase { text-transform:uppercase; color:#68e4c4; font-size:12px; letter-spacing:.09em }
+#rw-status:not(:empty) { padding:10px 14px; border-left:3px solid #59bdf4; background:#142642 }
+#rw-status[data-error="1"] { border-color:#fdac7c; color:#ffd2ad }
+#rw-diff .added {color:#83e6b8}
+#rw-diff .removed {color:#ffadad}

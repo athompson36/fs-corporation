@@ -87,6 +87,7 @@
 | ADR-083 | 2026-12-21 | AI Recruiting multi-provider failover, bottom sitemap footer & installable mobile web-app UX | Rank stable production models ahead of preview models, automatically fail over across active AI connections on 429/quota/transient errors, map upstream provider failures cleanly to HTTP 429/502 (never raw 500), relocate text sitemap links (`Home · Work · People · Money · More`) to a bottom `<footer>`, add standalone PWA manifest (`/desk-manifest.webmanifest`), mobile bottom-sheet 3D HUD, and two-finger pinch-to-zoom. |
 | ADR-084 | 2026-12-21 | Self-healing department seats on Quick Hire & one-click Quick Hire All Available Seats for minimum operating staffing | Add `Company.ensure_department_seat()` + catalog seat backfill in `bootstrap_starter_workspace()` so `appoint_head()` and Recruiting Quick Hire never fail with `Seat missing; seed catalog first`; fix `list_openings()` filled-head status check (`active`/`filled`) and expose `minimum_operating_openings`; add fail-closed `POST /api/v1/recruiting/quick-hire-all` (`quick_hire_all_operating_seats`) that ranks competing draft applicants by mission/skill fit and AI-generates elite Department Heads for all remaining vacant operating department seats in batches. |
 | ADR-085 | 2026-12-22 | Guided Desk and event-backed boardroom discussions | Preserve policy checks, explicit model invocation and saved Architect coordinates. |
+| ADR-086 | 2026-12-22 | Private assignment repositories and exact owner approval | Keep drafts out of upstream history and enforce separate review and delivery commands. |
 
 ### ADR-010 detail
 
@@ -1821,6 +1822,10 @@ action to hire the best candidates for the minimum operating positions across al
 **Consequences.** Version lockstepped at **0.3.95** (no Alembic revision required). Quick Hire works
 reliably on both fresh and upgraded databases, and a single click staffs all 14 core operating
 department head seats with top-ranked existing applicants and AI-generated Department Heads.
+
+### ADR-086 detail
+
+An upstream branch would expose drafts before approval. Separate bare repositories support GitHub and local sources. Each candidate has one parent at the original main commit so intermediate revisions stay private. Assignment events reference Git objects by SHA. Idempotent commands and target reconciliation recover interrupted deliveries. The legacy merge path is disabled. Back up the separate Git volume with the database.
 
 ### ADR-085 detail
 

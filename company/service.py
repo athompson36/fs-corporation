@@ -442,6 +442,66 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </div>
 </details>
 </section>
+<section class="glass" id="repository-work" data-domain="work">
+<div class="row"><h2>Repository work</h2><button id="rw-refresh" class="chip">Refresh</button></div>
+<p class="muted">Each assignment gets a private Git repository. Only your separate merge action can update main.</p>
+<p id="rw-status" role="status" aria-live="polite"></p>
+<fieldset id="rw-controls" hidden>
+<details class="desk-accordion" id="rw-new">
+<summary>Assign a repository</summary>
+<form id="rw-form" class="compact desk-accordion-body">
+<div class="cfg-grid-2">
+<label>Source<select id="rw-source"><option value="local">Local Git</option><option value="github">GitHub App</option></select></label>
+<label>Repository on main<select id="rw-key" required></select></label>
+<label>Project<select id="rw-project"></select></label>
+<label>Department<select id="rw-department" required></select></label>
+<label>Deliverable<select id="rw-mode"><option value="proposal">Proposal</option><option value="completion">Project completion</option></select></label>
+<label>Model budget<select id="rw-budget"><option value="0">Manual editing only</option><option value="100" selected>$1</option><option value="500">$5</option><option value="1000">$10</option><option value="5000">$50</option></select></label>
+</div>
+<p class="muted" id="rw-source-note"></p>
+<label id="rw-activation" hidden><input type="checkbox" id="rw-activate"/> Activate this department for this project if needed</label>
+<label>Brief<select id="rw-brief-preset"></select></label>
+<textarea id="rw-brief" aria-label="Assignment brief" maxlength="2500" required></textarea>
+<label>Acceptance criteria<select id="rw-criteria-preset"></select></label>
+<textarea id="rw-criteria" aria-label="Assignment acceptance criteria" maxlength="2500" required></textarea>
+<p id="rw-linked" hidden></p>
+<div class="row"><button class="chip active" id="rw-assign">Assign to department</button><button class="chip" type="button" id="rw-reset">Start over</button></div>
+</form>
+</details>
+<label>Assignments<select id="rw-items"></select></label>
+<article id="rw-detail" hidden>
+<h3 id="rw-title"></h3>
+<p class="muted" id="rw-meta"></p>
+<p id="rw-summary"></p>
+<details class="desk-accordion" id="rw-edit">
+<summary>Prepare changes</summary>
+<div class="desk-accordion-body">
+<label id="rw-file-label" for="rw-file">File</label><select id="rw-file"></select>
+<label id="rw-new-file">New file path<input id="rw-path" placeholder="src/example.py"/></label>
+<label>Instructions for the department head<textarea id="rw-instructions" maxlength="2500"></textarea></label>
+<button class="chip active" id="rw-draft">Request AI draft</button>
+<p class="muted">Drafting sends the brief, criteria, selected file and any linked proposal to the department model. QC sends the diff to the Quality model. Only send material these models may process.</p>
+<details id="rw-manual"><summary>Edit a file manually</summary>
+<textarea id="rw-content" spellcheck="false" aria-label="File content"></textarea>
+<button class="chip" id="rw-save">Save private revision</button></details>
+</div>
+</details>
+<div class="row"><h3>Changes against main</h3><span id="rw-phase"></span></div>
+<pre id="rw-diff" tabindex="0"></pre>
+<p id="rw-findings"></p>
+<div class="row">
+<button class="chip" id="rw-inspect">Request AI quality review</button>
+<button class="chip active" id="rw-approve">Approve this revision</button>
+<button class="chip active" id="rw-implement">Assign completion</button>
+<button class="chip" id="rw-pr">Open GitHub pull request</button>
+<a id="rw-link" target="_blank" rel="noopener noreferrer" hidden>View pull request ↗</a>
+<button class="chip chip-success" id="rw-merge">Merge into main</button>
+<button class="chip" id="rw-close">Close without merging</button>
+</div>
+<p class="muted">Quality review inspects the diff. Run the relevant tests separately before approving. Editing clears review and approval.</p>
+</article>
+</fieldset>
+</section>
 <section class="glass" id="projects" data-domain="work">
 <h2>Projects</h2>
 <ul id="project-list"></ul>
@@ -1169,6 +1229,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <script src="/static/hq/settings-ui.js"></script>
 <script src="/static/hq/recruiting-ui.js"></script>
 <script src="/static/hq/desk-features.js"></script>
+<script src="/static/hq/repository-work.js"></script>
 <script src="/static/hq/guided-desk.js"></script>
 <script src="/static/hq/boardroom.js"></script>
 <script>
@@ -1224,6 +1285,7 @@ document.getElementById('owner-token-save').addEventListener('click', () => {
   const value = document.getElementById('owner-token-input').value.trim();
   if (!value) { alert('Paste the owner token first'); return; }
   localStorage.setItem('ownerToken', value);
+  if (repoWork.loaded()) { location.reload(); return; }
   headers = {Authorization: 'Bearer ' + value};
   window.__FS_CORP_AUTH_READY__ = true;
   refreshOwnerTokenStatus();
@@ -1279,6 +1341,7 @@ document.getElementById('ceo-signout-btn').addEventListener('click', async () =>
     await fetch('/api/v1/auth/fstech-logout', {method: 'POST', credentials: 'same-origin'});
   } catch (e) {}
   localStorage.removeItem('ownerToken');
+  if (repoWork.loaded()) { location.reload(); return; }
   headers = {};
   window.__FS_CORP_AUTH_READY__ = false;
   applyAuthModeUi({
@@ -1408,6 +1471,16 @@ let worldEngine = null;
 let settingsUi = null;
 let deskFeatures = null;
 let recruitingUi = null;
+const repoWork = window.createRepositoryWork(() => headers, async () => {
+  const [projects, org, inbox] = await Promise.all(['projects', 'org', 'inbox/head'].map(async path => {
+    const res = await fetch('/api/v1/' + path, {headers});
+    if (!res.ok) throw Error('Refresh the Desk to update project lists.');
+    return res.json();
+  }));
+  repoWork.populate(projects.projects || [], org.departments || []);
+  if (deskFeatures) deskFeatures.renderProjects(projects.projects || []);
+  renderHeadInbox(inbox.items || []);
+});
 const guidedDesk = window.createGuidedDesk(() => headers);
 const boardroom = window.createBoardroom(() => headers, () => worldEngine, loadActivity);
 function setOrgMutateEnabled(enabled) {
@@ -3251,6 +3324,7 @@ async function load() {
     ? await (await fetch('/api/v1/hr/development', {headers})).json()
     : {employees: headquartersRooms.flatMap(r => r.workers || [])};
   const peopleList = peoplej.employees || peoplej.assignments || [];
+  repoWork.populate(pj.projects || [], oj.departments || []);
   guidedDesk.populate(pj.projects || [], oj.departments || [], packsj.industry_packs || [], divisionsj.divisions || [], peopleList);
   if (deskFeatures) deskFeatures.renderPeopleCards(peopleList);
   else fill('people-list', peopleList, p => (p.display_name || p.employee_id || p.id) + ' — ' + (p.position_id || p.status || ''));
@@ -4823,6 +4897,56 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         ident = principal(authorization)
         scoped(ident, "company.read")
         return {"projects": company.list_projects()}
+
+    def repository_owner(request, authorization):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        if ident["kind"] != "owner" or ident["principal_id"] != company.ceo:
+            raise HTTPException(403, "Human owner required")
+        username = None
+        if ident.get("auth_provider") == "fs-tech.io":
+            username = (ident.get("fstech_user") or {}).get("username", "")
+        elif "x-fstech-demo-role" in request.headers or "x-fstech-demo-user" in request.headers:
+            if request.headers.get("x-fstech-demo-role") != "admin":
+                raise HTTPException(403, "Human owner required")
+            username = request.headers.get("x-fstech-demo-user", "")
+        if username is not None and (not username or username != os.getenv("FS_CORP_REVIEW_OWNER")):
+            raise HTTPException(403, "Only the configured owner may access repository work")
+        return ident
+
+    @app.get("/api/v1/repository-work")
+    def repository_work_read(request: Request, rid: str | None = None, name: str | None = None,
+                             github: bool = False, authorization: str | None = Header(default=None)):
+        repository_owner(request, authorization)
+        from company import repository_work as work, repo_gateway
+        from company.local_repos import local_repos_root
+        try:
+            if github:
+                data = {"repositories": work.installations()}
+            elif rid:
+                data = work.detail(company, rid, name)
+            else:
+                from company.dispatch_recommend import BRIEF_TEMPLATES, CRITERIA_TEMPLATES
+                data = {"items": work.latest(company), "root": str(local_repos_root()),
+                        "briefs": BRIEF_TEMPLATES, "criteria": CRITERIA_TEMPLATES,
+                        "local": sorted(repo_gateway.local_sources())}
+            return JSONResponse(data, headers={"Cache-Control": "no-store"})
+        except (ValueError, PermissionError, OSError, httpx.HTTPError, NotImplementedError) as exc:
+            raise HTTPException(422, str(exc) if isinstance(exc, ValueError)
+                                else "Check GitHub App access and repository storage") from exc
+
+    @app.post("/api/v1/repository-work/{action}")
+    def repository_work_command(action: str, body: Command, request: Request,
+                                authorization: str | None = Header(default=None),
+                                idempotency_key: str = Header(alias="Idempotency-Key")):
+        from company import repository_work as work
+        ident = repository_owner(request, authorization)
+        payload = envelope(ident, body)
+        if not idempotency_key.strip():
+            raise HTTPException(422, "Idempotency key required")
+        return run(ident, "repository:" + digest([ident["principal_id"], idempotency_key]),
+                   {"repository_action": action, "payload": payload},
+                   lambda: (work.command(company, ident["principal_id"], action, payload), 200))
 
     @app.get("/api/v1/local-repos")
     def local_repos(authorization: str | None = Header(default=None)):

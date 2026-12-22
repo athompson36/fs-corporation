@@ -1,6 +1,7 @@
 """Scan local repos/ for company project enroll candidates."""
 from __future__ import annotations
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def _git_remote(path: Path) -> str | None:
         if out.returncode != 0:
             return None
         url = (out.stdout or "").strip()
-        return url or None
+        return url if re.fullmatch(r"(?:https://|git@)[\w.-]+[:/][\w./-]+", url) else None
     except (OSError, subprocess.TimeoutExpired):
         return None
 
@@ -37,7 +38,7 @@ def scan_local_repos(root: Path | None = None, enrolled_ids: set[str] | None = N
         return {"root": str(base), "present": False, "candidates": []}
     candidates = []
     for child in sorted(base.iterdir(), key=lambda p: p.name.lower()):
-        if not child.is_dir() or child.name.startswith("."):
+        if child.is_symlink() or (child / ".git").is_symlink() or not child.is_dir() or child.name.startswith("."):
             continue
         has_git = (child / ".git").exists()
         remote = _git_remote(child) if has_git else None
