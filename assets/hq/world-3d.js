@@ -163,6 +163,7 @@
       hoveredWorkerId: null,
       hoveredCell: null,
       selectedWorkerId: null,
+      activeSpeakerId: null,
       zoomedRoomId: null,
       showFurniture: true,
       showWorkers: true,
@@ -1142,6 +1143,13 @@
               if (trip.home !== r.id) return;
               const point = global.FSCampus.position(trip.points, trip.distance);
               const seatedAtTable = !point.moving && !trip.returning;
+              if (point.moving) {
+                trip._wasMoving = true;
+                if (global.FSHqAudio) global.FSHqAudio.playEffect('footstep');
+              } else if (trip._wasMoving && seatedAtTable) {
+                trip._wasMoving = false;
+                if (global.FSHqAudio) global.FSHqAudio.playEffect('seat_arrive');
+              }
               add3DWorker(polys, worker, point.x, 0.14, point.z, basis, trip.returning ? null : 'meeting', state.time, {
                 isZoomedRoom: state.zoomedRoomId === trip.table,
                 isMoving: point.moving,
@@ -1151,6 +1159,9 @@
               return;
             }
             const actKind = state.activityByWorker.get(worker.employee_id) || (hasWork ? 'work' : null);
+            if ((actKind === 'work' || actKind === 'review') && global.FSHqAudio) {
+              global.FSHqAudio.playEffect('typing');
+            }
             const seat = roomSeats[idx];
             if (seat) {
               add3DWorker(polys, worker, seat.x, 0.14, seat.z, basis, actKind, state.time, {
@@ -1377,14 +1388,17 @@
         ctx.textBaseline = 'middle';
         const sortedTags = state.workerTags.slice().sort((a, b) => b.depth - a.depth);
         for (const wt of sortedTags) {
+          const isSpeakingNow = Boolean(state.activeSpeakerId && state.activeSpeakerId === wt.worker.employee_id);
           const bubble = state.workerBubbles.get(wt.worker.employee_id);
           const hasBubble = Boolean(bubble && bubble.expiresAt > nowMs);
           if (bubble && !hasBubble) state.workerBubbles.delete(wt.worker.employee_id);
-          if (!wt.isZoomedRoom && !wt.isHovered && !wt.isSelected && !hasBubble) continue;
+          if (!wt.isZoomedRoom && !wt.isHovered && !wt.isSelected && !hasBubble && !isSpeakingNow) continue;
 
           const name = String(wt.worker.display_name || wt.worker.employee_id || 'Staff');
           const shortNm = name.length > 22 ? name.slice(0, 21) + '…' : name;
-          const statusDot = wt.activeKind === 'meeting' || wt.activeKind === 'cross_department'
+          const statusDot = isSpeakingNow
+            ? '🔊 '
+            : wt.activeKind === 'meeting' || wt.activeKind === 'cross_department'
             ? '● '
             : wt.activeKind === 'work' || wt.activeKind === 'review'
             ? '◆ '
@@ -1395,9 +1409,24 @@
           const px = Math.max(tw * 0.5 + 8, Math.min(w - tw * 0.5 - 8, wt.x));
           const py = Math.max(36, Math.min(h - 32, wt.y - 6));
 
-          ctx.fillStyle = wt.isSelected ? 'rgba(14, 165, 233, 0.94)' : 'rgba(8, 13, 28, 0.88)';
-          ctx.strokeStyle = wt.isSelected ? '#ffffff' : (wt.activeKind ? '#34d399' : 'rgba(148,163,184,0.55)');
-          ctx.lineWidth = wt.isSelected ? 1.5 : 1;
+          if (isSpeakingNow) {
+            const pulseR = state.reducedMotion ? 16 : (14 + 5 * Math.abs(Math.sin(state.time * 6)));
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(px, py + 12, pulseR, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(52, 211, 153, 0.78)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.fillStyle = isSpeakingNow
+            ? 'rgba(5, 150, 105, 0.94)'
+            : wt.isSelected
+            ? 'rgba(14, 165, 233, 0.94)'
+            : 'rgba(8, 13, 28, 0.88)';
+          ctx.strokeStyle = isSpeakingNow ? '#6ee7b7' : wt.isSelected ? '#ffffff' : (wt.activeKind ? '#34d399' : 'rgba(148,163,184,0.55)');
+          ctx.lineWidth = (wt.isSelected || isSpeakingNow) ? 1.6 : 1;
           ctx.beginPath();
           if (ctx.roundRect) ctx.roundRect(px - tw * 0.5, py - th * 0.5, tw, th, 9);
           else ctx.rect(px - tw * 0.5, py - th * 0.5, tw, th);
@@ -1796,6 +1825,9 @@
       exitZoom,
       setSelectedWorker(id) {
         state.selectedWorkerId = id || null;
+      },
+      setActiveSpeaker(id) {
+        state.activeSpeakerId = id || null;
       },
       setWorkerBubble(employeeId, text, durationMs, meeting = false) {
         if (meeting) {

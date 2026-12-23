@@ -1,5 +1,19 @@
 # Verification record
 
+## 0.4.3 · 2026-12-23
+
+- **702 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 in `.venv` (including new `tests/test_hq_audio_and_voices.py` verifying 3D Campus audio controls, `/static/hq/hq-audio.js` bundle delivery, and `node --check` syntax validation across all updated HQ JS modules).
+- **Bundle link & JSON check**: `.venv/bin/python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `.venv/bin/python -m company.consultant` → 0 findings.
+- **Companion PWA build**: `npm --prefix companion run build` (version lockstep **0.4.3**) built cleanly (`16` precached entries).
+- **Real Headless Chromium Playwright E2E (`e2e_v043_audio_voices.mjs`)** against live `ManagedServer` + loopback mock Gemini server + multi-voice system `SpeechSynthesis` roster:
+  - Verified **Mute / Unmute button (`#hq-audio-toggle`)** directly inside the 3D Campus HUD toggles cleanly (`🔊 Sound On` ↔ `🔇 Muted`), persists state, and strictly silences SFX and speech when muted.
+  - Verified **Campus Audio & Voices Mixer (`#hq-audio-popover`)** assigns **6 distinct register-matched voices across 6 staffed employees** (zero collisions), supports SFX/Voice toggles, master volume, skip/stop controls, and per-employee **▶ Test** voice playback.
+  - Verified **Worker Action SFX** (`footstep`, `typing`, `seat_arrive`, `meeting_chime`, `deliverable`, `qc_pass`, `hire_fanfare`, `chat_pop`, `ui_click`) fire cleanly on confirmed 3D worker animations and SSE events.
+  - Verified **Real-Time Multi-Voice Boardroom Conversation**: 3 employees (`Marcus Lin`, `Nadia Kowalczyk`, `Priya Nair`) spoke their live turns sequentially in 3 distinct register-matched voices (`Rishi`, `Tessa`, `Karen`) with Markdown stripped cleanly, animated 3D speaking halo rendered, and per-turn **🔊** replay working.
+  - Verified **Direct 3D Employee HUD** displays the employee's voice picker + **▶ Test Voice** and speaks live AI replies aloud in that employee's unique voice (`Rishi` for `Marcus Lin`).
+  - Confirmed **`0px`** horizontal overflow at desktop `1440×900` and mobile `390×844`, and **`0`** console, page, or HTTP errors (`ok: true`).
+
 ## 0.4.2 · 2026-12-23
 
 - **700 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 in `.venv` (including 4 new comprehensive tests in `tests/test_ota_updates.py` covering SemVer 2.0 comparison, HTTPS/same-origin URL enforcement, OS platform artifact selection, full desktop OTA lifecycle with `fs-tech.io` device-code auth + `0600` token vault + SHA-256 streaming download + TOCTOU pre-install verification + automatic SQLite backup inside idempotent transactions + append-only `ota.*` audit events, tampered SHA-256/redirect/TOCTOU/Zip-Slip fail-closed defenses, hosted container `403` fail-closed enforcement on auth/download/apply, and `fs-corporation update check` CLI).

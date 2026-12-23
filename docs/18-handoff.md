@@ -1,5 +1,16 @@
 # Current handoff
 
+## 2026-12-23 · 0.4.3 (ADR-092)
+
+- **3D Campus Audio Controls & Procedural Worker Action SFX (`assets/hq/hq-audio.js`, `assets/hq/world-3d.js`, `assets/hq/world-engine.js`, `assets/hq/world.css`, `company/service.py`):**
+  - Added a prominent **Mute / Unmute** pill (`#hq-audio-toggle`) and **Campus Audio & Voices** mixer button/popover (`#hq-audio-mixer-btn` / `#hq-audio-popover`) directly inside `#hq-stage`'s top HUD bar (persisting `muted`, `sfx`, `voice`, `volume`, and custom voices in `localStorage`, working in normal, expanded, and Full Screen 3D modes).
+  - Built procedural Web Audio API sound effects (zero external media files, cooldown-throttled, master-gain controlled) driven strictly by confirmed 3D worker animations and SSE events: `footstep` (hallway journeys), `seat_arrive` (taking a Conference Room seat), `typing` (confirmed active work/review sessions & task dispatches), `meeting_chime` / `meeting_end`, `deliverable`, `qc_pass`, `hire_fanfare`, `chat_pop`, `alert_warn`, and `ui_click`.
+- **Real-Time Multi-Voice Employee Speech (`assets/hq/hq-audio.js`, `assets/hq/boardroom.js`, `assets/hq/world-3d.js`, `assets/hq/world-engine.js`):**
+  - Implemented deterministic, collision-avoiding, register-aware per-employee voice casting over OS `SpeechSynthesis` voices (filtering out novelty voices and differentiating pitch/rate) so every employee speaks in their own recognizable voice.
+  - Wired live real-time speech into Boardroom/Brainstorming turns (including when Boardroom panel is minimized/hidden via `hq-meeting` SSE refresh, smooth `waitUntilIdle()` turn pacing when unmuted, and per-turn **🔊** replay buttons) and Direct 3D Employee HUD interactions (with inline voice selector, **▶ Test Voice**, per-message replay, and animated 3D speaking halo + `🔊` nameplate over the active speaker).
+
+**Next task** — Perform native Windows x64 Setup/Portable installation & OTA upgrade verification on a clean Windows host and verify live private GitHub PAT pull/inspection against an owner-designated private repository.
+
 ## 2026-12-23 · 0.4.2 (ADR-091)
 
 - **Over-The-Air (OTA) Update Engine & Security Boundaries (`company/ota.py`, `company/settings_catalog.py`, `company/service.py`):**

@@ -483,6 +483,29 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
             + (turn.department_id ? ` · ${turn.department_id}` : '')
             + (turn.is_ceo ? ' · Owner prompt' : ` · ${turn.model || turn.resolved_model || turn.profile_id || 'AI'}`);
           head.append(label, meta);
+          if (!turn.is_ceo && window.FSHqAudio) {
+            const vp = window.FSHqAudio.getVoiceProfile({ employee_id: turn.employee_id, display_name: turn.name, department_id: turn.department_id }, turn.name);
+            const spBtn = document.createElement('button');
+            spBtn.type = 'button';
+            spBtn.className = 'meet-turn-speak-btn';
+            spBtn.textContent = '🔊';
+            spBtn.title = `Listen to ${turn.name} (${vp.voiceName})`;
+            spBtn.setAttribute('aria-label', `Listen to ${turn.name}`);
+            spBtn.onclick = () => {
+              if (window.FSHqAudio.getState().muted) window.FSHqAudio.setMuted(false);
+              window.FSHqAudio.speakEmployee({
+                employeeId: turn.employee_id,
+                name: turn.name,
+                departmentId: turn.department_id,
+                text: turn.text,
+                turnKey: `${m.id}:${turn.index}:replay`,
+                force: true,
+                interrupt: true,
+                meeting: true,
+              });
+            };
+            head.appendChild(spBtn);
+          }
           const text = document.createElement('p');
           text.textContent = turn.text;
           row.append(head, text);
@@ -532,7 +555,14 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
       const turn = open?.turns.at(-1);
       if (turn && !turn.is_ceo && lastTurn !== open.id + ':' + turn.index) {
         lastTurn = open.id + ':' + turn.index;
-        if (!firstLoad) world()?.speak(turn.employee_id, turn.text);
+        if (!firstLoad) {
+          world()?.speak(turn.employee_id, turn.text, {
+            name: turn.name,
+            departmentId: turn.department_id,
+            turnKey: open.id + ':' + turn.index,
+            meeting: true,
+          });
+        }
       }
       draw();
     } catch (e) {
@@ -573,7 +603,14 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
         taken += 1;
         await refresh();
         if (running !== m.id) return;
-        await new Promise((resolve) => setTimeout(resolve, 1200));
+        const audioSt = window.FSHqAudio ? window.FSHqAudio.getState() : null;
+        if (audioSt && !audioSt.muted && audioSt.voiceEnabled) {
+          await window.FSHqAudio.waitUntilIdle(9500);
+          if (running !== m.id) return;
+          await new Promise((resolve) => setTimeout(resolve, 350));
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
       }
       if (running === m.id) {
         status.textContent = 'Round complete. Share your thoughts below, continue, or click Synthesize Plan & Dependencies.';
@@ -846,7 +883,10 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
   el('hide').onclick = () => show(false);
   el('focus').onclick = () => world()?.viewTable();
   window.addEventListener('hq-hide-meeting', () => show(false));
-  window.addEventListener('hq-meeting', loadActivity);
+  window.addEventListener('hq-meeting', () => {
+    loadActivity();
+    if (!running) refresh();
+  });
 
   async function invite(item) {
     show(true);
@@ -875,6 +915,9 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
   function setRoster(employees, departments) {
     allEmployees = Array.isArray(employees) ? employees : [];
     allDepartments = Array.isArray(departments) ? departments : [];
+    if (window.FSHqAudio && allEmployees.length) {
+      window.FSHqAudio.registerEmployees(allEmployees);
+    }
     renderAttendeePicker();
   }
 

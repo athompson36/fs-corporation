@@ -113,6 +113,121 @@
     const liveFeedEl = document.getElementById('hq-3d-live-feed');
     const liveFeedListEl = document.getElementById('hq-3d-live-feed-list');
 
+    const audioToggleBtn = document.getElementById('hq-audio-toggle');
+    const audioMixerBtn = document.getElementById('hq-audio-mixer-btn');
+    const audioPopoverEl = document.getElementById('hq-audio-popover');
+    const audioPopoverCloseBtn = document.getElementById('hq-audio-popover-close');
+    const audioSfxChk = document.getElementById('hq-sfx-enabled');
+    const audioVoiceChk = document.getElementById('hq-voice-enabled');
+    const audioVolRange = document.getElementById('hq-audio-volume');
+    const audioVolVal = document.getElementById('hq-audio-volume-val');
+    const audioSkipBtn = document.getElementById('hq-voice-skip-btn');
+    const audioStopBtn = document.getElementById('hq-voice-stop-btn');
+    const audioCastListEl = document.getElementById('hq-audio-cast-list');
+
+    function renderAudioControls(aState) {
+      const st = aState || (global.FSHqAudio && global.FSHqAudio.getState());
+      if (!st) return;
+      if (audioToggleBtn) {
+        audioToggleBtn.classList.toggle('is-muted', Boolean(st.muted));
+        audioToggleBtn.classList.toggle('is-speaking', Boolean(!st.muted && st.speaking));
+        audioToggleBtn.setAttribute('aria-pressed', String(Boolean(st.muted)));
+        if (st.muted) {
+          audioToggleBtn.textContent = '🔇 Muted';
+        } else if (st.speaking) {
+          const shortSpeaker = String(st.speaking.name || 'Staff').split(' ')[0];
+          audioToggleBtn.textContent = `🔊 ${shortSpeaker}…`;
+        } else {
+          audioToggleBtn.textContent = '🔊 Sound On';
+        }
+      }
+      if (audioSfxChk) audioSfxChk.checked = Boolean(st.sfxEnabled);
+      if (audioVoiceChk) audioVoiceChk.checked = Boolean(st.voiceEnabled);
+      if (audioVolRange) audioVolRange.value = String(Math.round((st.volume ?? 0.75) * 100));
+      if (audioVolVal) audioVolVal.textContent = `${Math.round((st.volume ?? 0.75) * 100)}%`;
+      if (audioSkipBtn) audioSkipBtn.disabled = !st.speaking && !st.queueLength;
+      if (audioStopBtn) audioStopBtn.disabled = !st.speaking && !st.queueLength;
+
+      if (audioCastListEl && audioPopoverEl && !audioPopoverEl.hidden) {
+        const cast = st.cast || [];
+        const sysVoices = (global.FSHqAudio && global.FSHqAudio.getAvailableVoices()) || [];
+        audioCastListEl.innerHTML = '';
+        if (!cast.length) {
+          const empty = document.createElement('span');
+          empty.className = 'muted';
+          empty.textContent = 'Hire or staff employees to assign unique voices.';
+          audioCastListEl.appendChild(empty);
+        } else {
+          cast.forEach((p) => {
+            const row = document.createElement('div');
+            row.className = 'hq-voice-cast-row' + (st.speaking && st.speaking.employeeId === p.employeeId ? ' is-speaking' : '');
+            const meta = document.createElement('div');
+            meta.className = 'hq-voice-cast-meta';
+            const nm = document.createElement('strong');
+            nm.textContent = (st.speaking && st.speaking.employeeId === p.employeeId ? '🔊 ' : '') + p.displayName;
+            const sub = document.createElement('small');
+            sub.textContent = `${p.voiceName} · pitch ${p.pitch.toFixed(2)} · rate ${p.rate.toFixed(2)}`;
+            meta.append(nm, sub);
+
+            const testBtn = document.createElement('button');
+            testBtn.type = 'button';
+            testBtn.className = 'chip';
+            testBtn.style.padding = '0.16rem 0.48rem';
+            testBtn.style.fontSize = '0.7rem';
+            testBtn.textContent = '▶ Test';
+            testBtn.addEventListener('click', () => {
+              if (!global.FSHqAudio) return;
+              if (global.FSHqAudio.getState().muted) global.FSHqAudio.setMuted(false);
+              global.FSHqAudio.speakEmployee({
+                employeeId: p.employeeId,
+                name: p.displayName,
+                departmentId: p.departmentId,
+                text: `Hello, this is ${p.displayName}. Ready to collaborate in the 3D campus.`,
+                force: true,
+                interrupt: true,
+              });
+            });
+            row.append(meta, testBtn);
+
+            if (sysVoices.length > 1) {
+              const sel = document.createElement('select');
+              sel.className = 'hq-voice-cast-select';
+              sel.setAttribute('aria-label', `Voice for ${p.displayName}`);
+              const autoOpt = document.createElement('option');
+              autoOpt.value = '';
+              autoOpt.textContent = `Auto (${p.voiceName})`;
+              sel.appendChild(autoOpt);
+              sysVoices.forEach((v) => {
+                const o = document.createElement('option');
+                o.value = v.voiceURI;
+                o.textContent = `${v.name} (${v.lang})`;
+                if (p.customized && p.voiceURI === v.voiceURI) o.selected = true;
+                sel.appendChild(o);
+              });
+              sel.addEventListener('change', () => {
+                global.FSHqAudio.setCustomVoice(p.employeeId, sel.value);
+              });
+              row.appendChild(sel);
+            }
+            audioCastListEl.appendChild(row);
+          });
+        }
+      }
+    }
+
+    if (global.FSHqAudio) {
+      global.FSHqAudio.subscribe(renderAudioControls);
+      global.FSHqAudio.onSpeakStart((entry) => {
+        if (world3d && world3d.setActiveSpeaker) world3d.setActiveSpeaker(entry.employeeId);
+        if (world3d && world3d.setWorkerBubble && entry.employeeId && entry.text) {
+          world3d.setWorkerBubble(entry.employeeId, entry.text, Math.max(9000, entry.spokenText.length * 75), Boolean(entry.meeting));
+        }
+      });
+      global.FSHqAudio.onSpeakEnd(() => {
+        if (world3d && world3d.setActiveSpeaker) world3d.setActiveSpeaker(null);
+      });
+    }
+
     let world3d = null;
     if (canvas3d && global.FSWorld3D) {
       world3d = global.FSWorld3D.create({
@@ -204,6 +319,7 @@
     }
 
     async function open3DRoomHud(roomId) {
+      if (global.FSHqAudio) global.FSHqAudio.playEffect('ui_click');
       if (!roomHudEl) {
         onOpenRoom(roomId);
         return;
@@ -449,6 +565,7 @@
     }
 
     async function open3DWorkerHud(employeeId) {
+      if (global.FSHqAudio) global.FSHqAudio.playEffect('ui_click');
       if (!workerHudEl) {
         onOpenWorker(employeeId);
         return;
@@ -543,6 +660,58 @@
       // Model badge + traits + skills
       const traitsWrap = document.createElement('div');
       traitsWrap.className = 'hq-trait-row';
+      if (global.FSHqAudio) {
+        const vp = global.FSHqAudio.getVoiceProfile(
+          { employee_id: employeeId, display_name: idObj.display_name, department_id: card.department_id },
+          idObj.display_name
+        );
+        const voiceBar = document.createElement('div');
+        voiceBar.className = 'hq-worker-voice-bar';
+        const vLbl = document.createElement('span');
+        vLbl.textContent = `🎙 ${vp.voiceName}`;
+        voiceBar.appendChild(vLbl);
+        const sysVoices = global.FSHqAudio.getAvailableVoices();
+        if (sysVoices.length > 1) {
+          const vSel = document.createElement('select');
+          vSel.setAttribute('aria-label', 'Select employee voice');
+          const autoO = document.createElement('option');
+          autoO.value = '';
+          autoO.textContent = `Auto (${vp.voiceName})`;
+          vSel.appendChild(autoO);
+          sysVoices.forEach((sv) => {
+            const o = document.createElement('option');
+            o.value = sv.voiceURI;
+            o.textContent = `${sv.name} (${sv.lang})`;
+            if (vp.customized && vp.voiceURI === sv.voiceURI) o.selected = true;
+            vSel.appendChild(o);
+          });
+          vSel.addEventListener('change', () => {
+            global.FSHqAudio.setCustomVoice(employeeId, vSel.value);
+            const nextVp = global.FSHqAudio.getVoiceProfile(employeeId, idObj.display_name);
+            vLbl.textContent = `🎙 ${nextVp.voiceName}`;
+          });
+          voiceBar.appendChild(vSel);
+        }
+        const vTest = document.createElement('button');
+        vTest.type = 'button';
+        vTest.className = 'chip';
+        vTest.style.padding = '0.14rem 0.45rem';
+        vTest.style.fontSize = '0.7rem';
+        vTest.textContent = '▶ Test Voice';
+        vTest.addEventListener('click', () => {
+          if (global.FSHqAudio.getState().muted) global.FSHqAudio.setMuted(false);
+          global.FSHqAudio.speakEmployee({
+            employeeId,
+            name: idObj.display_name || employeeId,
+            departmentId: card.department_id,
+            text: `Hi, I'm ${idObj.display_name || employeeId}. How can I help right now?`,
+            force: true,
+            interrupt: true,
+          });
+        });
+        voiceBar.appendChild(vTest);
+        body.appendChild(voiceBar);
+      }
       if (card.assigned_model) {
         const mp = document.createElement('span');
         mp.className = 'hq-trait-pill';
@@ -668,8 +837,32 @@
         eMsg.appendChild(txt);
         const meta = document.createElement('div');
         meta.className = 'hq-chat-meta';
+        meta.style.display = 'flex';
+        meta.style.alignItems = 'center';
+        meta.style.gap = '0.4rem';
         const tsStr = item.created_at || item.at || '';
-        meta.textContent = `${item.profile_id || item.model_profile_id || 'model'} · ${item.usage_tokens || item.tokens_used || 0} tok · ${tsStr ? String(tsStr).slice(11, 19) : 'just now'}`;
+        const metaTxt = document.createElement('span');
+        metaTxt.textContent = `${item.profile_id || item.model_profile_id || 'model'} · ${item.usage_tokens || item.tokens_used || 0} tok · ${tsStr ? String(tsStr).slice(11, 19) : 'just now'}`;
+        meta.appendChild(metaTxt);
+        if (global.FSHqAudio && (item.response || item.reply)) {
+          const spkBtn = document.createElement('button');
+          spkBtn.type = 'button';
+          spkBtn.className = 'meet-turn-speak-btn';
+          spkBtn.textContent = '🔊';
+          spkBtn.title = `Listen to ${idObj.display_name || employeeId}`;
+          spkBtn.addEventListener('click', () => {
+            if (global.FSHqAudio.getState().muted) global.FSHqAudio.setMuted(false);
+            global.FSHqAudio.speakEmployee({
+              employeeId,
+              name: idObj.display_name || employeeId,
+              departmentId: card.department_id,
+              text: item.response || item.reply,
+              force: true,
+              interrupt: true,
+            });
+          });
+          meta.appendChild(spkBtn);
+        }
         eMsg.appendChild(meta);
         chatLog.appendChild(eMsg);
       }
@@ -778,6 +971,16 @@
           statusLine.textContent = `Replied via ${profId} (${tokUsed} tok).`;
           if (world3d && world3d.setWorkerBubble) {
             world3d.setWorkerBubble(employeeId, replyText, 16000);
+          }
+          if (global.FSHqAudio && replyText) {
+            global.FSHqAudio.speakEmployee({
+              employeeId,
+              name: idObj.display_name || employeeId,
+              departmentId: card.department_id,
+              text: replyText,
+              turnKey: 'hud-reply-' + employeeId + '-' + Date.now(),
+              interrupt: true,
+            });
           }
           pushLiveEvent({ kind: 'employee.interaction', room_id: state.hudRoomId, at: new Date().toISOString() });
         } catch (err) {
@@ -2060,6 +2263,7 @@
                 tickerEl.textContent = `Event #${ev.seq}: ${ev.kind}` + (ev.room_id ? ` · room ${ev.room_id.slice(0, 8)}` : '') + ` @ ${ev.at}`;
               }
               pushLiveEvent(ev);
+              if (global.FSHqAudio) global.FSHqAudio.playForEvent(ev);
               if (ev.kind?.startsWith('meeting.')) window.dispatchEvent(new Event('hq-meeting'));
               if (
                 ev.kind && (
@@ -2166,6 +2370,43 @@
           const collapsed = liveFeedEl.classList.toggle('is-collapsed');
           liveFeedToggle.textContent = collapsed ? 'Expand' : 'Hide';
         });
+      }
+      if (global.FSHqAudio) {
+        if (audioToggleBtn) {
+          audioToggleBtn.addEventListener('click', () => {
+            global.FSHqAudio.toggleMuted();
+          });
+        }
+        if (audioMixerBtn && audioPopoverEl) {
+          audioMixerBtn.addEventListener('click', () => {
+            const nextHidden = !audioPopoverEl.hidden;
+            audioPopoverEl.hidden = nextHidden;
+            audioMixerBtn.setAttribute('aria-expanded', String(!nextHidden));
+            if (!nextHidden) renderAudioControls();
+          });
+        }
+        if (audioPopoverCloseBtn && audioPopoverEl) {
+          audioPopoverCloseBtn.addEventListener('click', () => {
+            audioPopoverEl.hidden = true;
+            if (audioMixerBtn) audioMixerBtn.setAttribute('aria-expanded', 'false');
+          });
+        }
+        if (audioSfxChk) {
+          audioSfxChk.addEventListener('change', () => global.FSHqAudio.setSfxEnabled(audioSfxChk.checked));
+        }
+        if (audioVoiceChk) {
+          audioVoiceChk.addEventListener('change', () => global.FSHqAudio.setVoiceEnabled(audioVoiceChk.checked));
+        }
+        if (audioVolRange) {
+          audioVolRange.addEventListener('input', () => global.FSHqAudio.setVolume(Number(audioVolRange.value) / 100));
+        }
+        if (audioSkipBtn) {
+          audioSkipBtn.addEventListener('click', () => global.FSHqAudio.skipCurrent());
+        }
+        if (audioStopBtn) {
+          audioStopBtn.addEventListener('click', () => global.FSHqAudio.stopSpeech(true));
+        }
+        renderAudioControls();
       }
       if (stageResizer && stageEl) {
         let resizing = false;
@@ -2580,6 +2821,20 @@
         state.data = data;
         state.lastDataAt = Date.now();
         populateArchitectDepartments((data && data.departments) || []);
+        if (global.FSHqAudio && data && Array.isArray(data.rooms)) {
+          const allWorkers = [];
+          data.rooms.forEach((rm) => {
+            (rm.workers || []).forEach((w) => {
+              allWorkers.push({
+                employee_id: w.employee_id || w.id,
+                display_name: w.display_name || w.name || w.employee_id,
+                department_id: rm.department_id || w.department_id || '',
+                position_id: w.position_id || '',
+              });
+            });
+          });
+          if (allWorkers.length) global.FSHqAudio.registerEmployees(allWorkers);
+        }
         render();
       },
       setActivity(items) {
@@ -2633,7 +2888,19 @@
         const table = (state.data?.rooms || []).find(r => r.room_type === 'boardroom' && r.status === 'active');
         if (table && world3d) world3d.zoomIntoRoom(table);
       },
-      speak(id, text) { world3d?.setWorkerBubble(id, text, 9000, true); },
+      speak(id, text, meta) {
+        world3d?.setWorkerBubble(id, text, 10000, true);
+        if (global.FSHqAudio && id && text) {
+          global.FSHqAudio.speakEmployee({
+            employeeId: id,
+            name: (meta && meta.name) || id,
+            departmentId: (meta && meta.departmentId) || '',
+            text,
+            turnKey: (meta && meta.turnKey) || undefined,
+            meeting: meta ? Boolean(meta.meeting) : true,
+          });
+        }
+      },
       open3DRoomHud,
       open3DWorkerHud,
       close3DHuds,

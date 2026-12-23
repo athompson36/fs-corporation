@@ -1823,6 +1823,17 @@ action to hire the best candidates for the minimum operating positions across al
 reliably on both fresh and upgraded databases, and a single click staffs all 14 core operating
 department head seats with top-ranked existing applicants and AI-generated Department Heads.
 
+### ADR-092 — 3D Campus Audio Controls, Procedural Worker Action SFX & Real-Time Multi-Voice Employee Speech (v0.4.3)
+
+**Context.** Operators observing the 3D Corporate Campus, running live Collaborative Brainstorming meetings, or chatting directly with employees inside the 3D window had no audio feedback for worker actions and had to read every employee's message silently instead of listening to conversations unfold in real time with distinct employee voices.
+
+**Decision.**
+- Create a zero-dependency client-side audio & speech module (`assets/hq/hq-audio.js`, `window.FSHqAudio`) using the browser's Web Audio API for warm, cooldown-throttled procedural sound effects (`footstep`, `seat_arrive`, `typing`, `meeting_chime`, `meeting_end`, `deliverable`, `qc_pass`, `hire_fanfare`, `chat_pop`, `alert_warn`, `ui_click`) triggered strictly by confirmed 3D worker actions and persisted SSE events (never inventing operational state).
+- Implement deterministic, collision-avoiding, register-aware per-employee voice casting across local `window.speechSynthesis` voices (filtering novelty voices, assigning unique voices + natural pitch/rate offsets, and allowing per-employee overrides in `localStorage`) with a sequential playback queue, Markdown speech sanitizer, and stall-prevention watchdog.
+- Add `#hq-audio-toggle` (Mute/Unmute) and `#hq-audio-popover` (SFX toggle, Voices toggle, volume slider, Skip/Stop, and Employee Voice Cast with per-employee voice selectors & Test buttons) directly inside `#hq-stage`, animate a pulsing 3D speaking halo over the active speaker (`world3d.setActiveSpeaker`), pace real-time Boardroom turns smoothly via `waitUntilIdle()` when unmuted, add **🔊** replay buttons on Boardroom turns & Direct 3D Employee Chat replies, and trigger `refresh()` on `hq-meeting` SSE events so live conversations play even when the Boardroom panel is hidden.
+
+**Consequences.** Version lockstepped at **0.4.3** (Alembic stays at `0031`). Works 100% offline with zero external audio assets or third-party TTS API keys/spend, respects browser autoplay policies cleanly, and strictly silences all sound effects and speech immediately when muted.
+
 ### ADR-091 — Fail-Closed SHA-256 Over-The-Air (OTA) Software Updates (v0.4.2)
 
 **Context.** Desktop operators running installed macOS (`.app`/`.dmg`/`.pkg`) and Windows (`Setup.exe`/`Portable`) builds had no in-app mechanism to discover newer FS-Corporation releases published to `https://fs-tech.io/api/v1/updates/fs-corporation/latest.json`, authenticate to the protected FS-Tech Downloads Vault without exposing credentials to the browser, verify cryptographic SHA-256 checksums, back up `company.db` before upgrading, or launch the platform installer cleanly. Meanwhile, hosted Docker deployments (`fs-dev`) must never self-mutate container binaries at runtime.

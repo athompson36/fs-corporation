@@ -224,12 +224,31 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="hq-hud-top">
 <span class="hq-hud-pill"><span class="hq-live-dot is-polling" id="hq-live-dot"></span><span id="hq-live-text">Polling (10s)</span></span>
 <button type="button" class="hq-hud-pill" id="meeting-toggle" aria-controls="meeting-panel" aria-expanded="false">Boardroom</button>
+<div class="hq-audio-controls" role="group" aria-label="3D campus audio and employee voices">
+<button type="button" class="hq-hud-pill hq-audio-btn" id="hq-audio-toggle" aria-pressed="false" title="Mute or unmute worker action sound effects and real-time employee voices">🔊 Sound On</button>
+<button type="button" class="hq-cam-btn hq-audio-mixer-btn" id="hq-audio-mixer-btn" aria-controls="hq-audio-popover" aria-expanded="false" title="Audio mixer &amp; employee voice cast">🎚</button>
+</div>
 <div class="hq-camera-controls" role="group" aria-label="Camera controls">
 <button type="button" class="hq-cam-btn" id="hq-zoom-in" title="Zoom in (+)">+</button>
 <button type="button" class="hq-cam-btn" id="hq-zoom-out" title="Zoom out (-)">−</button>
 <button type="button" class="hq-cam-btn" id="hq-zoom-fit" title="Reset camera (0)">Fit</button>
 <button type="button" class="hq-cam-btn" id="hq-expand-btn" title="Toggle expanded view">Expand</button>
 </div>
+</div>
+<div class="hq-audio-popover" id="hq-audio-popover" hidden role="dialog" aria-label="3D Campus Audio and Employee Voices">
+<div class="hq-audio-pop-head">
+<strong>Campus Audio &amp; Voices</strong>
+<button type="button" class="hq-cam-btn" id="hq-audio-popover-close" aria-label="Close audio mixer">×</button>
+</div>
+<label class="hq-audio-toggle-row"><input type="checkbox" id="hq-sfx-enabled" checked/><span>Worker action sound effects (footsteps, typing, chimes)</span></label>
+<label class="hq-audio-toggle-row"><input type="checkbox" id="hq-voice-enabled" checked/><span>Real-time employee voices (Boardroom &amp; 3D chat)</span></label>
+<label class="hq-audio-vol-row"><span>Volume <strong id="hq-audio-volume-val">75%</strong></span><input type="range" id="hq-audio-volume" min="0" max="100" value="75"/></label>
+<div class="row" style="gap:0.35rem;margin-top:0.35rem;flex-wrap:wrap">
+<button type="button" class="chip" id="hq-voice-skip-btn" disabled>Skip speaker</button>
+<button type="button" class="chip" id="hq-voice-stop-btn" disabled>Stop speech</button>
+</div>
+<div class="hq-audio-cast-title">Employee Voice Cast</div>
+<div id="hq-audio-cast-list" class="hq-audio-cast-list"><span class="muted">Staff employees to assign unique voices…</span></div>
 </div>
 <canvas id="hq-3d-canvas" class="hq-3d-canvas" aria-label="Interactive 3D corporate campus"></canvas>
 <svg id="iso" viewBox="0 0 820 460" role="img" aria-label="isometric projection of provisioned rooms" hidden></svg>
@@ -1444,6 +1463,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <script src="/static/hq/sprites.js"></script>
 <script src="/static/hq/furniture.js"></script>
 <script src="/static/hq/campus.js"></script>
+<script src="/static/hq/hq-audio.js"></script>
 <script src="/static/hq/world-3d.js"></script>
 <script src="/static/hq/world-engine.js"></script>
 <script src="/static/hq/settings-ui.js"></script>
@@ -3564,6 +3584,7 @@ async function load() {
       });
       worldEngine.setMode(window.FSWorld3D ? '3d' : 'iso');
       worldEngine.connectEventStream();
+      window.__worldEngine = worldEngine;
     }
     worldEngine.setOrgWriteEnabled(orgWriteEnabled);
     if (data) worldEngine.setData(data);
