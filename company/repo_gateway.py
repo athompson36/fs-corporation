@@ -6,20 +6,30 @@ import re
 import subprocess
 import tempfile
 
-from . import github_app
+from . import github_app, github_pat
+from .local_drive import get_registered_local_project
 from .local_repos import local_repos_root
 
 MAIN = "refs/heads/main"
 LIMIT = 48_000
+_SKIP_FOLDER_DIRS = frozenset({
+    ".git", "node_modules", ".venv", "venv", "__pycache__",
+    "dist", "build", "target", ".next", ".nuxt", ".cache",
+})
 
 
-def git(directory, *args, data=b"", github=False):
+def git(directory, *args, data=b"", github=False, github_token=None):
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "DEVELOPER_DIR", "TMPDIR") if k in os.environ}
+    use_https = bool(github or github_token)
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
-               GIT_ALLOW_PROTOCOL="https" if github else "file", GIT_NO_REPLACE_OBJECTS="1",
+               GIT_ALLOW_PROTOCOL="https" if use_https else "file", GIT_NO_REPLACE_OBJECTS="1",
                GIT_AUTHOR_NAME="FS-Corporation", GIT_AUTHOR_EMAIL="review@fs-corporation.invalid",
                GIT_COMMITTER_NAME="FS-Corporation", GIT_COMMITTER_EMAIL="review@fs-corporation.invalid")
-    if github:
+    if github_token:
+        token = base64.b64encode(("x-access-token:" + github_token).encode()).decode()
+        env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+                   GIT_CONFIG_VALUE_0="Authorization: Basic " + token)
+    elif github:
         token = base64.b64encode(("x-access-token:" + github_app.installation_token()).encode()).decode()
         env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
                    GIT_CONFIG_VALUE_0="Authorization: Basic " + token)
@@ -50,10 +60,23 @@ def local_sources():
             and (p / ".git").is_dir() and not (p / ".git").is_symlink()}
 
 
-def source(kind, key):
+def source(kind, key, company=None):
     if kind == "local" and (path := local_sources().get(key)):
         info = (path / ".git").stat()
         return str(path), key, f"{info.st_dev}:{info.st_ino}"
+    if kind == "local_path" and company is not None:
+        reg_path = get_registered_local_project(company, key)
+        if reg_path is not None:
+            stat_target = (reg_path / ".git") if (reg_path / ".git").exists() else reg_path
+            info = stat_target.stat()
+            return str(reg_path), reg_path.name or str(reg_path), f"{info.st_dev}:{info.st_ino}"
+    if kind == "github_pat":
+        data_dir = company.data_dir if company is not None else None
+        tok, _ = github_pat.get_github_pat(data_dir)
+        if tok:
+            meta = github_pat.inspect_pat_repo(key, data_dir=data_dir)
+            full_name = meta["full_name"]
+            return "https://github.com/" + full_name + ".git", full_name, str(meta["id"])
     if kind == "github" and re.fullmatch("[0-9]+", key) and github_app.github_configured():
         repo = github_app.repo_by_id(key)
         name = repo.get("full_name", "")
@@ -61,6 +84,44 @@ def source(kind, key):
                 and name.split("/")[1] not in (".", "..")):
             return "https://github.com/" + name + ".git", name, key
     raise PermissionError("Select a configured GitHub or local repository")
+
+
+def _snapshot_plain_folder(bare_path: Path, folder: Path) -> str:
+    """Create a read-only initial commit in bare_path from allowed text files in folder."""
+    added = 0
+    for root_dir, dirnames, filenames in os.walk(folder):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if not d.startswith(".") and d not in _SKIP_FOLDER_DIRS and not (Path(root_dir) / d).is_symlink()
+        )
+        for fname in sorted(filenames):
+            if added >= 150:
+                break
+            fp = Path(root_dir) / fname
+            if fp.is_symlink() or not fp.is_file():
+                continue
+            rel = fp.relative_to(folder).as_posix()
+            if not allowed(rel):
+                continue
+            try:
+                raw = fp.read_bytes()
+            except OSError:
+                continue
+            if not raw or len(raw) > LIMIT or b"\x00" in raw:
+                continue
+            blob = git(bare_path, "hash-object", "-w", "--stdin", data=raw).strip()
+            git(bare_path, "update-index", "--add", "--cacheinfo", "100644", blob, rel)
+            added += 1
+        if added >= 150:
+            break
+    if added == 0:
+        seed = f"# {folder.name}\n\nLocal project folder attached to FS-Corporation.\n".encode("utf-8")
+        blob = git(bare_path, "hash-object", "-w", "--stdin", data=seed).strip()
+        git(bare_path, "update-index", "--add", "--cacheinfo", "100644", blob, "PROJECT_NOTES.md")
+    tree = git(bare_path, "write-tree").strip()
+    sha = git(bare_path, "commit-tree", tree, "-m", f"Snapshot local folder {folder.name}").strip()
+    git(bare_path, "update-ref", "refs/heads/base", sha)
+    return sha
 
 
 def directory(company, rid):
@@ -79,10 +140,37 @@ def directory(company, rid):
 
 
 def snapshot(company, item):
-    address, name, identity = source(item["source"], item["key"])
+    address, name, identity = source(item["source"], item["key"], company=company)
     path = directory(company, item["id"])
     path.mkdir(mode=0o700, parents=True)
     git(path, "init", "--bare", "--template=", "-q")
+    if item["source"] == "local_path" and not (Path(address) / ".git").exists():
+        sha = _snapshot_plain_folder(path, Path(address))
+        git(path, "symbolic-ref", "HEAD", "refs/heads/base")
+        item.update(name=name, identity=identity, base=sha, head=sha, branch="local-folder", plain_folder=True)
+        return
+    if item["source"] == "github_pat":
+        tok, _ = github_pat.get_github_pat(company.data_dir)
+        meta = github_pat.inspect_pat_repo(item["key"], data_dir=company.data_dir)
+        branch = meta.get("default_branch") or "main"
+        ref = f"refs/heads/{branch}"
+        git(path, "fetch", "--no-tags", "--no-recurse-submodules", address, ref + ":refs/heads/base",
+            github_token=tok)
+        sha = git(path, "rev-parse", "refs/heads/base").strip()
+        git(path, "symbolic-ref", "HEAD", "refs/heads/base")
+        item.update(name=name, identity=identity, base=sha, head=sha, branch=branch)
+        return
+    if item["source"] == "local_path":
+        # Fetch active branch or main from owner's local git folder
+        try:
+            ref_name = git(Path(address), "symbolic-ref", "HEAD").strip()
+        except ValueError:
+            ref_name = MAIN
+        git(path, "fetch", "--no-tags", "--no-recurse-submodules", address, ref_name + ":refs/heads/base")
+        sha = git(path, "rev-parse", "refs/heads/base").strip()
+        git(path, "symbolic-ref", "HEAD", "refs/heads/base")
+        item.update(name=name, identity=identity, base=sha, head=sha, branch=ref_name.removeprefix("refs/heads/"))
+        return
     git(path, "fetch", "--no-tags", "--no-recurse-submodules", address, MAIN + ":refs/heads/base",
         github=item["source"] == "github")
     sha = git(path, "rev-parse", "refs/heads/base").strip()
@@ -150,15 +238,20 @@ def commit(path, item, name, content):
     return revision
 
 
-def target(path, item):
-    address, name, identity = source(item["source"], item["key"])
+def target(path, item, company=None):
+    address, name, identity = source(item["source"], item["key"], company=company)
     if (name, identity) != (item["name"], item["identity"]):
         raise PermissionError("Repository identity changed")
-    remote = item["source"] == "github"
-    refs = git(path, "ls-remote", "--refs", address, MAIN, github=remote).split()
+    if item.get("plain_folder"):
+        return address, False, item["base"]
+    remote_app = item["source"] == "github"
+    remote_pat = item["source"] == "github_pat"
+    tok = github_pat.get_github_pat(company.data_dir if company is not None else None)[0] if remote_pat else None
+    ref = f"refs/heads/{item['branch']}" if item.get("branch") else MAIN
+    refs = git(path, "ls-remote", "--refs", address, ref, github=remote_app, github_token=tok).split()
     if not refs or refs[0] not in (item["base"], item["head"]):
         raise ValueError("Stale main. Create a fresh assignment and review the new diff.")
-    return address, remote, refs[0]
+    return address, (remote_app or remote_pat), refs[0]
 
 
 def deliver(company, actor, item, *, pull_request=False):
@@ -170,7 +263,11 @@ def deliver(company, actor, item, *, pull_request=False):
         raise PermissionError("Current independent review and owner approval required")
     path = directory(company, item["id"])
     git(path, "merge-base", "--is-ancestor", item["base"], head)
-    address, remote, current = target(path, item)
+    address, remote, current = target(path, item, company=company)
+    if item.get("plain_folder"):
+        raise PermissionError("Plain non-Git local folders are read-only snapshots; initialize Git in the folder to merge changes.")
+    if item["source"] == "github_pat":
+        raise PermissionError("GitHub PAT mode is read-only for repository delivery; pull to a local folder or configure the GitHub App for write delivery.")
     if pull_request:
         if not remote or current == head:
             raise PermissionError("An unmerged GitHub revision is required")
@@ -188,17 +285,18 @@ def deliver(company, actor, item, *, pull_request=False):
         return f"https://github.com/{owner}/{repo}/pull/{int(pr['number'])}"
     if current == head:  # reconcile an interrupted delivery without a second write
         return
+    dest_ref = f"refs/heads/{item['branch']}" if item.get("branch") else MAIN
     if not remote:
         # Reject user-defined filters rather than executing repo commands during checkout.
         if re.search(r"(?im)^(filter\.|core\.worktree|include|receive\.proc|core\.sshcommand)",
                      git(address, "config", "--local", "--name-only", "--list")):
             raise PermissionError("Custom checkout configuration is unsupported")
-        if (git(address, "symbolic-ref", "HEAD").strip() != MAIN
+        if (git(address, "symbolic-ref", "HEAD").strip() != dest_ref
                 or git(address, "status", "--porcelain", "--ignore-submodules=all")):
-            raise PermissionError("Local checkout must be clean and on main")
+            raise PermissionError(f"Local checkout must be clean and on {dest_ref.removeprefix('refs/heads/')}")
     receiver = [] if remote else [
         "--receive-pack=git -c core.hooksPath=/dev/null -c core.fsmonitor=false "
         "-c receive.denyCurrentBranch=updateInstead receive-pack"]
-    git(path, "push", *receiver, address, head + ":" + MAIN, github=remote)
-    if target(path, item)[2] != head:
+    git(path, "push", *receiver, address, head + ":" + dest_ref, github=remote)
+    if target(path, item, company=company)[2] != head:
         raise ValueError("Stale delivery. Verify main before retrying.")

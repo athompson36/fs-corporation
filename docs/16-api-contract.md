@@ -17,6 +17,22 @@ listed scope can still receive 403 from those routes.
 | GET /dashboard | CEO dashboard: stats, projects, decisions, queues, inbox count | company.read |
 | GET /projects | List enrolled projects with summary stats | company.read |
 | GET /local-repos | List `local repos/` folder candidates (enrolled flag) | company.read |
+| GET /local-drive/status | Check whether owner local-drive browsing is permitted (`desktop_mode` only; `allowed: false` on hosted) | company.read |
+| GET /local-drive/browse | Browse directories on owner local drive (`path` query; fails closed `403` on hosted or sensitive OS/credential dirs) | company.read (desktop only) |
+| GET /local-drive/inspect | Inspect local folder files, tech stack, Git metadata, and parsed manifest dependencies (untrusted task data) | company.read (desktop only) |
+| POST /local-drive/native-pick | Open native OS folder chooser dialog (macOS/Windows/Linux) and inspect selected folder | project.enroll (desktop only) |
+| POST /local-drive/register | Explicitly record owner authorization for a selected local folder path in audit history | project.enroll (desktop only) |
+| GET /github-pat/status | Check whether `GITHUB_TOKEN`/`GH_TOKEN` is configured in API Manager local vault/env (no secret returned) | company.read |
+| GET /github-pat/repos | List private and public GitHub repositories readable by `GITHUB_TOKEN` (no GitHub App needed) | company.read |
+| GET /github-pat/inspect | Inspect a private/public GitHub repo's root files, README excerpt, and parsed dependencies (`repo=owner/name`) | company.read |
+| POST /github-pat/pull | Shallow clone/pull a private or public GitHub repo to local drive using ephemeral auth header (never stored in `.git/config`) | project.enroll |
+| POST /projects/wizard/preflight | Read-only check of all project start dependencies (active company, policy grants, seats, onboarding compliance, API routing, integer-cent budget headroom, acyclic DAG, repo access) | project.enroll |
+| POST /projects/wizard/launch | Atomic launch fulfilling owner-approved dependencies, transitioning dispatches to `assigned`, queueing & executing ready worker tasks with SHA-256 deliverables and independent QC | project.enroll |
+| POST /meetings/ceo-message | Post an interactive CEO prompt mid-brainstorming meeting and auto-extend turn cap for team replies | project.enroll |
+| POST /meetings/synthesize | Synthesize collaborative brainstorming transcript into an editable project kickoff plan + live preflight dependencies | project.enroll |
+| POST /meetings/approve-plan | 1-click approve & start project directly from the editable Meeting Summary Sidebar | project.enroll |
+| POST /meetings/queue-decisions | Queue the synthesized brainstorming plan & start dependencies into CEO Pending Decisions Inbox | project.enroll |
+| POST /meetings/decisions/{id}/decide | Approve (with optional edited `$ USD` budgets) or dismiss a queued `project_kickoff` decision | project.enroll |
 | GET /projects/{id} | Project detail, tasks, timeline, dispatches | company.read |
 | GET /decisions/inbox | Unified pending policy, consultant, expansion items | company.read |
 | GET /owner-inbox | Owner feedback/escalation requests (optional `status` query filter) | company.read |

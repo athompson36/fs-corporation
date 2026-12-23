@@ -206,7 +206,7 @@ def command(company, actor, action, payload):
                         or item["reviewer"] != lead(company, "quality") or item["reviewer"] == item["lead"]):
                     raise PermissionError("Independent review required for this exact revision")
                 if action == "approve":
-                    if item["status"] != "inspected" or gateway.target(path, item)[2] != item["base"]:
+                    if item["status"] != "inspected" or gateway.target(path, item, company=company)[2] != item["base"]:
                         raise ValueError("Stale approval")
                     item.update(status="approved", approval=[actor, item["base"], item["head"], item["policy"]])
                 elif action == "pr":

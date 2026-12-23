@@ -88,8 +88,11 @@ window.createGuidedDesk = function (headers) {
       const staff = people.filter(e => e.status !== 'inactive').map(e => ({
         id:e.employee_id || e.id, department:e.position_id?.split(':')[0], name:[e.display_name || e.employee_id || e.id,e.position_id].filter(Boolean).join(' · ')
       }));
-      for (const id of ['dispatch-project','xd-project','esc-project','brief-project-id','meeting-project']) {
+      for (const id of ['dispatch-project','xd-project','esc-project','brief-project-id']) {
         options(el(id), projects, projects.length ? 'Choose project…' : 'Enroll a project first');
+      }
+      if (el('meeting-project')) {
+        options(el('meeting-project'), projects, 'New Project Brainstorm (no existing project needed)');
       }
       for (const id of ['xd-requesting','esc-dept','desk-appoint-department','desk-create-pos-dept']) options(el(id), departments);
       delivery();

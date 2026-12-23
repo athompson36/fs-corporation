@@ -186,6 +186,20 @@ class ApiManagerBackend:
 
     def test_api_key(self, env_name: str, *, provider: str | None = None, base_url: str | None = None) -> dict:
         load_local_secrets_into_env(self.data_dir)
+        upper = (env_name or "").strip().upper()
+        if upper in ("GITHUB_TOKEN", "GH_TOKEN") or (provider or "").strip().lower() == "github":
+            from company.github_pat import github_pat_status
+
+            st = github_pat_status(self.data_dir, probe_live=True)
+            return {
+                "ok": bool(st.get("connected")),
+                "provider": "github",
+                "detail": st.get("detail") or "GitHub token check complete",
+                "models_count": int(st.get("private_repo_count") or 0) + int(st.get("public_repo_count") or 0),
+                "login": st.get("login"),
+                "private_repo_count": st.get("private_repo_count", 0),
+                "public_repo_count": st.get("public_repo_count", 0),
+            }
         return provider_test_api_key(env_name, provider=provider, base_url=base_url)
 
     def discover_models(

@@ -1,5 +1,18 @@
 # Verification record
 
+## 0.4.0 · 2026-12-22
+
+- **695 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 in `.venv` (including 4 new comprehensive tests in `tests/test_v040_workflow_browser_brainstorm.py` covering Project Wizard full dependency fulfillment + onboarding certification + active worker execution + SHA-256 deliverables + independent QC, owner-authorized Local Drive browsing + hosted fail-closed `403` enforcement, GitHub PAT private/public repository listing & dependency inspection without GitHub App, and project-optional Collaborative Brainstorming with live CEO interjections, editable Meeting Summary Sidebar budgets, 1-click sidebar approval, and CEO Pending Decisions Inbox approval).
+- **Bundle link & JSON check**: `.venv/bin/python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `.venv/bin/python -m company.consultant` → 0 findings.
+- **JavaScript syntax & Companion PWA build**: `node --check` passed on all `assets/hq/*.js` (including new `assets/hq/repo-browser.js`) and `DESK_HTML` inline scripts; `npm --prefix companion run build` (version lockstep **0.4.0**) built cleanly (`16` precached entries).
+- **Real Headless Chromium E2E (`e2e_v040_full.mjs`)** against live `ManagedServer` (native zero-sign-in desktop mode) + loopback mock Gemini & mock GitHub PAT servers:
+  - Verified **Local Drive Browser** (`#repo-browser-modal`) browsing directories, inspecting a non-Git project folder, and parsing `package.json` dependencies (`express`, `zod`, `sqlite3`, `vitest`).
+  - Verified **GitHub PAT Private Repo Browser** listing private repo `andrew-fs/private-robotics-core` (`GITHUB · PRIVATE`), parsing `requirements.txt` dependencies (`fastapi`, `httpx`, `pydantic`, `numpy`), and offering `Pull / Clone to Local Drive` with zero GitHub App setup.
+  - Verified **Project Wizard** fulfilling all dependencies (auto-staffing vacant leads, certifying onboarding via official HR review, amending scoped policy grants, attaching the local folder without modifying it), transitioning dispatches to `assigned`, executing live AI worker deliverables with SHA-256 hashes, and passing independent QC.
+  - Verified **Collaborative Brainstorming Meeting** (project-optional, multi-employee checkboxes, live CEO interjection, live right-hand **Meeting Summary & Dependencies Sidebar** with editable `$ USD` budgets, **Send to Pending Decisions**, and 1-click **✓ Approve & Start Project** from the Decisions Inbox advancing Projects `01 → 02` and Pending Decisions `01 → 00`).
+  - Confirmed **`0px`** horizontal overflow at desktop `1440×900` and mobile `390×844`, and **`0`** console, page, or HTTP errors.
+
 ## 0.3.99 · 2026-12-22
 
 - **691 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 in `.venv` (including 4 new tests in `tests/test_desktop_local_auth.py` covering zero-sign-in loopback desktop session cookies, immediate API Manager key detection, unauthenticated raw API `401` enforcement, `Sec-Fetch-Site` / `Origin` CSRF `403` protection, anti-proxy `X-Forwarded-*` fail-closed denial, owner token rotation invalidation, hosted/`fs-tech.io` non-issuance, and real `ManagedServer` + `ApiManagerBackend` end-to-end verification).

@@ -27,8 +27,8 @@ class DeskFinancePolishTests(unittest.TestCase):
     def test_version_0_3_80(self):
         init = (ROOT / "company" / "__init__.py").read_text()
         pkg = (ROOT / "companion" / "package.json").read_text()
-        self.assertRegex(init, r'__version__ = "0\.3\.\d+"')
-        self.assertRegex(pkg, r'"version": "0\.3\.\d+"')
+        self.assertRegex(init, r'__version__ = "\d+\.\d+\.\d+"')
+        self.assertRegex(pkg, r'"version": "\d+\.\d+\.\d+"')
 
 
 if __name__ == "__main__":

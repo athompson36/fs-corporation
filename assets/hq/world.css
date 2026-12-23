@@ -1003,3 +1003,250 @@
     max-height: none;
   }
 }
+
+
+/* === v0.4.0 Collaborative 2-Column Brainstorming Boardroom & Editable Summary Sidebar === */
+#meeting-panel.hq-meeting-wide {
+  width: min(64rem, calc(100% - 1.4rem));
+  max-height: calc(100% - 2.2rem);
+  display: flex;
+  flex-direction: column;
+}
+#meeting-panel.hq-meeting-wide[hidden] {
+  display: none !important;
+}
+.meet-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(290px, 0.95fr);
+  gap: 0.85rem;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0.75rem 0.85rem;
+}
+.meet-left-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-height: 0;
+  max-height: 35rem;
+  overflow-y: auto;
+  padding: 0;
+}
+.meet-right-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-height: 0;
+  max-height: 35rem;
+  padding: 0.75rem;
+  border-radius: 12px;
+  background: rgba(7, 13, 28, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+}
+.meet-sidebar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+.meet-sidebar-head h4 {
+  margin: 0;
+  color: #7dd3fc;
+  font-size: 0.92rem;
+}
+.meet-plan-editor {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding-right: 0.2rem;
+}
+.meet-sidebar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+}
+.meet-attendees-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  margin-top: 0.25rem;
+}
+.meet-attendees-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-height: 8.5rem;
+  overflow-y: auto;
+  padding: 0.35rem;
+  border-radius: 9px;
+  background: rgba(7, 12, 24, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+.meet-emp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.75);
+  color: #cbd5e1;
+  font-size: 0.76rem;
+  cursor: pointer;
+  text-align: left;
+}
+.meet-emp-chip small {
+  display: block;
+  font-size: 0.66rem;
+  color: #94a3b8;
+}
+.meet-emp-chip.is-selected {
+  border-color: rgba(52, 211, 153, 0.72);
+  background: rgba(16, 185, 129, 0.18);
+  color: #ecfdf5;
+}
+.meet-emp-check {
+  font-weight: 800;
+  color: #34d399;
+}
+.meet-repo-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.2rem 0;
+}
+.meet-repo-banner {
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+  font-size: 0.77rem;
+  margin-bottom: 0.45rem;
+}
+.meet-turns-scroll {
+  flex: 1 1 auto;
+  min-height: 7rem;
+  max-height: 20rem;
+  overflow-y: auto;
+}
+#meeting-turns article.meet-turn-ceo {
+  border-left-color: #fbbf24;
+  background: rgba(245, 158, 11, 0.13);
+}
+.meet-turn-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.meet-ceo-bar {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+.meet-ceo-bar input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.meet-summary-bullets {
+  padding: 0.55rem 0.65rem;
+  border-radius: 9px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  font-size: 0.78rem;
+}
+.meet-summary-bullets ul {
+  margin: 0.3rem 0 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+.meet-plan-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.55rem;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+.meet-plan-section textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+}
+.meet-sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+}
+.meet-dep-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.32rem 0.45rem;
+  border-radius: 7px;
+  font-size: 0.75rem;
+  border-left: 3px solid #34d399;
+  background: rgba(16, 185, 129, 0.08);
+}
+.meet-dep-item.is-bad {
+  border-left-color: #f87171;
+  background: rgba(239, 68, 68, 0.1);
+}
+.meet-budget-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.79rem;
+}
+.meet-budget-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: 6.4rem;
+  flex-shrink: 0;
+}
+.meet-budget-input-wrap input {
+  width: 100%;
+  padding: 0.25rem 0.4rem;
+  font-size: 0.8rem;
+}
+.meet-task-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.meet-task-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.78rem;
+  padding: 0.28rem 0.45rem;
+}
+@media (max-width: 920px) {
+  .meet-two-col {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .meet-left-col,
+  .meet-right-sidebar {
+    max-height: none;
+    overflow: visible;
+  }
+}

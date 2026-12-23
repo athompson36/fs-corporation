@@ -36,7 +36,7 @@ class HqWorldGraphicsTests(unittest.TestCase):
         companion_pkg = json.loads((ROOT / "companion" / "package.json").read_text())
         self.assertIn(f'version = "{__version__}"', pyproject)
         self.assertEqual(companion_pkg["version"], __version__)
-        self.assertRegex(__version__, r"^0\.3\.\d+$")
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
 
     def test_sprite_sets_catalog_api_and_validation(self):
         self.assertEqual(self.client.get("/api/v1/sprite-sets").status_code, 401)

@@ -297,13 +297,37 @@
       ],
     },
     'meeting-topic': {
-      title: 'Custom Boardroom Agenda',
-      badge: 'MEETING',
-      desc: 'Focused discussion prompt (up to 300 chars) that attendees debate around the central 3D Conference Room table.',
+      title: 'Brainstorming Agenda / Idea Prompt',
+      badge: 'BRAINSTORM',
+      desc: 'Describe a new product idea, repository plan, or delivery question (up to 300 chars) to discuss with any selected employees — no existing project required.',
       examples: [
-        'Agree on API schema, budget split, and QC acceptance criteria before starting implementation.',
-        'Identify top 3 delivery risks for next week’s release and assign mitigation owners.',
+        'Brainstorm our next telemetry SaaS product: architecture, milestones, dependencies, and realistic department budgets.',
+        'Review our attached repo dependencies and propose an engineering + QC roadmap we can approve in one click.',
       ],
+    },
+    'meeting-ceo-input': {
+      title: 'CEO Live Brainstorming Prompt',
+      badge: 'INTERACTIVE',
+      desc: 'Jump into the live brainstorming session at any time to steer the conversation, ask follow-ups, or refine scope before synthesizing the kickoff plan.',
+      examples: [
+        'Let’s keep the v1 scope focused on read-only repo inspection and keep total budget under $10.',
+        'Engineering and QC: what concrete dependencies must be satisfied before we start sprint 1?',
+      ],
+    },
+    'rb-local-path-input': {
+      title: 'Local Folder Path',
+      badge: 'LOCAL DRIVE',
+      desc: 'Absolute path to any Git or non-Git project folder on your machine (native desktop mode only). Click Inspect to preview stack & dependencies.',
+      examples: [
+        '~/Documents/my-project',
+        '/Users/andrew/Documents/fs-tech/fs-corporation',
+      ],
+    },
+    'rb-gh-search': {
+      title: 'Filter GitHub Repositories',
+      badge: 'GITHUB PAT',
+      desc: 'Filter your private and public GitHub repositories fetched read-only via GITHUB_TOKEN in API Manager (no GitHub App needed).',
+      examples: ['fs-corporation', 'api', 'private'],
     },
     'hq-arch-label': {
       title: 'Room Display Label',

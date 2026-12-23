@@ -43,8 +43,14 @@
         due_days: 7,
         auto_activate_departments: true,
         auto_add_policy_grant: true,
+        auto_staff_vacant_heads: true,
+        auto_wire_models: true,
+        auto_certify_onboarding: true,
+        start_workers: true,
         repo_source: '',
         repo_key: '',
+        repo_name: '',
+        repo_deps_count: 0,
         repo_dept: '',
         department_budgets: { engineering: 500, quality: 200 },
         tasks: [],
@@ -72,8 +78,14 @@
         due_days: 7,
         auto_activate_departments: true,
         auto_add_policy_grant: true,
+        auto_staff_vacant_heads: true,
+        auto_wire_models: true,
+        auto_certify_onboarding: true,
+        start_workers: true,
         repo_source: '',
         repo_key: '',
+        repo_name: '',
+        repo_deps_count: 0,
         repo_dept: '',
         department_budgets: { engineering: 500, quality: 200 },
         tasks: [
@@ -122,6 +134,10 @@
         due_at: due.toISOString(),
         auto_activate_departments: state.draft.auto_activate_departments,
         auto_add_policy_grant: state.draft.auto_add_policy_grant,
+        auto_staff_vacant_heads: state.draft.auto_staff_vacant_heads,
+        auto_wire_models: state.draft.auto_wire_models,
+        auto_certify_onboarding: state.draft.auto_certify_onboarding,
+        start_workers: state.draft.start_workers,
         department_budgets: state.draft.department_budgets,
         tasks: state.draft.tasks,
         repository: repo,
@@ -233,15 +249,29 @@
         nextBtn.hidden = true;
         launchBtn.hidden = true;
         const r = state.launchedResult;
+        const tasksList = r.tasks || [];
+        const delivList = r.deliverables || [];
+        const staffedList = r.staffed_heads || [];
         body.innerHTML = `
           <div class="wiz-success-card">
-            <h3>✓ Project Launched &amp; Delegated</h3>
-            <p><strong>${r.project_id}</strong> is enrolled, budgeted ($${((r.total_budget_cents || 0) / 100).toFixed(2)}), and delegated across <strong>${(r.dispatches || []).length} department(s)</strong> with <strong>${(r.cross_department_requests || []).length} dependency handoff(s)</strong>.</p>
+            <h3>✓ Project Launched &amp; Workers Started</h3>
+            <p>${r.detail || `<strong>${r.project_id}</strong> is enrolled, budgeted ($${((r.total_budget_cents || 0) / 100).toFixed(2)}), and delegated across ${(r.dispatches || []).length} department(s).`}</p>
             <ul class="wiz-summary-list">
-              <li>Policy version: <strong>v${r.policy_version}</strong></li>
+              <li>Policy version: <strong>v${r.policy_version}</strong> · Budget allocated: <strong>$${((r.total_budget_cents || 0) / 100).toFixed(2)}</strong></li>
+              ${staffedList.length ? `<li>Auto-staffed head seats: <strong>${staffedList.map((s) => `${s.display_name} (${s.department_id})`).join(', ')}</strong></li>` : ''}
               ${(r.activated_departments || []).length ? `<li>Auto-activated dormant departments: <strong>${r.activated_departments.join(', ')}</strong></li>` : ''}
-              ${r.repository_assignment ? `<li>Private repository assignment created: <strong>${r.repository_assignment.id}</strong></li>` : ''}
+              ${r.wired_models_count ? `<li>Auto-wired active API models: <strong>${r.wired_models_count} role(s)</strong></li>` : ''}
+              ${r.repository_assignment ? `<li>Attached repository: <strong>${r.repository_assignment.name || r.repository_assignment.key}</strong> (${r.repository_assignment.source})</li>` : ''}
+              <li>Tasks assigned to workers: <strong>${tasksList.length}</strong> · Initial deliverables produced: <strong>${delivList.length}</strong>${r.qc_inspections && r.qc_inspections.length ? ` · Independent QC passes: <strong>${r.qc_inspections.length}</strong>` : ''}</li>
             </ul>
+            ${tasksList.length ? `
+              <div style="margin-top:0.65rem">
+                <strong>Assigned Worker Tasks</strong>
+                <ul class="wiz-summary-list">
+                  ${tasksList.map((t) => `<li><strong>[${t.department_id}]</strong> ${t.title} — <code>${t.assigned_to}</code> · <span class="desk-badge ${t.status === 'completed' ? 'ok' : 'neutral'}">${t.status}</span>${t.artifact_hash ? ` · sha256 <code>${String(t.artifact_hash).slice(0, 12)}</code>` : ''}</li>`).join('')}
+                </ul>
+              </div>
+            ` : ''}
             <div class="row" style="margin-top:0.85rem">
               <button type="button" class="chip active" id="wiz-done-boardroom">Convene Boardroom Kickoff</button>
               <button type="button" class="chip" id="wiz-done-close">Done — View Projects</button>
@@ -284,7 +314,13 @@
           <textarea id="wiz-criteria" rows="2"></textarea>
           <div class="cfg-grid-2" style="margin-top:0.35rem">
             <div><label for="wiz-due-days">Target Due Window</label><select id="wiz-due-days"><option value="3">In 3 days</option><option value="7">In 7 days</option><option value="14">In 14 days</option><option value="30">In 30 days</option></select></div>
-            <div><label for="wiz-repo-key">Link Local Repository (optional)</label><select id="wiz-repo-key"></select></div>
+            <div><label for="wiz-repo-key">Link Local / GitHub Project (optional)</label><select id="wiz-repo-key"></select></div>
+          </div>
+          <div class="wiz-repo-picker-bar" style="margin-top:0.45rem">
+            <button type="button" class="chip active" id="wiz-browse-local-btn">📁 Browse Local Drive…</button>
+            <button type="button" class="chip" id="wiz-browse-github-btn">🔒 Private / Public GitHub (PAT)…</button>
+            <span id="wiz-repo-selected-badge" class="muted" style="font-size:0.8rem"></span>
+            <button type="button" class="chip" id="wiz-repo-clear-btn" hidden>Clear</button>
           </div>
         `;
         body.appendChild(div);
@@ -302,7 +338,65 @@
           new Option('None — manage deliverables in CEO Desk', ''),
           ...state.localRepos.map((r) => new Option(`local: ${r.name || r.id}`, r.name || r.id))
         );
-        repoSel.value = state.draft.repo_key;
+        if (state.draft.repo_source === 'local') {
+          repoSel.value = state.draft.repo_key;
+        } else {
+          repoSel.value = '';
+        }
+
+        const updateRepoBadge = () => {
+          const b = el('wiz-repo-selected-badge');
+          const clr = el('wiz-repo-clear-btn');
+          if (!b) return;
+          if (state.draft.repo_key) {
+            const kind = state.draft.repo_source === 'github_pat' ? 'GitHub PAT' : (state.draft.repo_source === 'local_path' ? 'Local Drive' : 'Local Repo');
+            const depsNote = state.draft.repo_deps_count ? ` · ${state.draft.repo_deps_count} deps detected` : '';
+            b.textContent = `Attached (${kind}): ${state.draft.repo_name || state.draft.repo_key}${depsNote}`;
+            b.style.color = '#6ee7b7';
+            if (clr) clr.hidden = false;
+          } else {
+            b.textContent = 'No folder or GitHub repository linked (no GitHub App needed).';
+            b.style.color = '';
+            if (clr) clr.hidden = true;
+          }
+        };
+        updateRepoBadge();
+
+        const openBrowser = (initialTab) => {
+          if (!global.__repoBrowser) return;
+          global.__repoBrowser.open({
+            initialTab,
+            onSelect: (info) => {
+              state.draft.repo_source = info.source || 'local_path';
+              state.draft.repo_key = info.key || info.path || info.full_name || '';
+              state.draft.repo_name = info.full_name || info.name || state.draft.repo_key;
+              state.draft.repo_deps_count = (info.dependencies || []).length;
+              state.draft.repo_dept = 'engineering';
+              if (!state.draft.title && state.draft.repo_name) {
+                const cleanName = state.draft.repo_name.split('/').pop();
+                state.draft.title = cleanName;
+                if (!state.idTouched) state.draft.project_id = slugify(cleanName);
+                el('wiz-title').value = state.draft.title;
+                el('wiz-project-id').value = state.draft.project_id;
+              }
+              repoSel.value = '';
+              updateRepoBadge();
+              runPreflight();
+            },
+          });
+        };
+        el('wiz-browse-local-btn')?.addEventListener('click', () => openBrowser('local'));
+        el('wiz-browse-github-btn')?.addEventListener('click', () => openBrowser('github'));
+        el('wiz-repo-clear-btn')?.addEventListener('click', () => {
+          state.draft.repo_source = '';
+          state.draft.repo_key = '';
+          state.draft.repo_name = '';
+          state.draft.repo_deps_count = 0;
+          state.draft.repo_dept = '';
+          repoSel.value = '';
+          updateRepoBadge();
+          runPreflight();
+        });
 
         el('wiz-title').addEventListener('input', (e) => {
           state.draft.title = e.target.value;
@@ -326,23 +420,38 @@
         el('wiz-due-days').addEventListener('change', (e) => { state.draft.due_days = Number(e.target.value); });
         repoSel.addEventListener('change', (e) => {
           state.draft.repo_key = e.target.value;
+          state.draft.repo_name = e.target.value;
           state.draft.repo_source = e.target.value ? 'local' : '';
           state.draft.repo_dept = e.target.value ? 'engineering' : '';
+          state.draft.repo_deps_count = 0;
+          updateRepoBadge();
         });
       } else if (state.step === 2) {
         const div = document.createElement('div');
         div.className = 'wiz-step-pane';
         div.innerHTML = `
-          <h3>Step 2 — Governance &amp; Dependency Readiness</h3>
-          <p class="muted">Ensure policy grants, dormant department activations, and project constraints are automatically satisfied before budgeting.</p>
+          <h3>Step 2 — Start Dependencies &amp; Auto-Fulfillment</h3>
+          <p class="muted">The wizard automatically fulfills every required start dependency below so your workers can begin immediately upon launch.</p>
           <div class="wiz-toggle-list">
             <label class="wiz-toggle-card">
               <input type="checkbox" id="wiz-auto-grant"/>
-              <div><strong>Automatically add scoped Policy Grant on launch</strong><div class="muted">Proposes &amp; approves a versioned policy grant covering <code>${state.draft.project_id || 'this project'}</code> (${state.draft.classification}) if not already covered.</div></div>
+              <div><strong>Automatically add scoped Policy Grants (owner &amp; department leads)</strong><div class="muted">Proposes &amp; approves versioned non-wildcard grants covering <code>${state.draft.project_id || 'this project'}</code> so workers can execute tasks.</div></div>
             </label>
             <label class="wiz-toggle-card">
               <input type="checkbox" id="wiz-auto-activate"/>
-              <div><strong>Automatically activate dormant departments on launch</strong><div class="muted">Enables selected dormant departments (e.g. Product, Sales, Legal, Support, Custom Depts) for this project without leaving the wizard.</div></div>
+              <div><strong>Automatically activate dormant selected departments</strong><div class="muted">Enables selected dormant departments (e.g. Product, Sales, Legal, Support, Custom Depts) for this project.</div></div>
+            </label>
+            <label class="wiz-toggle-card">
+              <input type="checkbox" id="wiz-auto-staff"/>
+              <div><strong>Automatically staff vacant department head seats</strong><div class="muted">Hires &amp; appoints department leads for any vacant selected seats so dispatches start immediately instead of blocking.</div></div>
+            </label>
+            <label class="wiz-toggle-card">
+              <input type="checkbox" id="wiz-auto-wire"/>
+              <div><strong>Automatically wire active API Manager models to departments</strong><div class="muted">Connects your active API Manager key (Gemini / OpenAI / Anthropic) to every selected department.</div></div>
+            </label>
+            <label class="wiz-toggle-card">
+              <input type="checkbox" id="wiz-auto-certify"/>
+              <div><strong>Complete &amp; certify required onboarding training for assigned leads</strong><div class="muted">Records auditable onboarding compliance study &amp; HR certification so seated leads can accept queued tasks immediately.</div></div>
             </label>
           </div>
           <div class="row" style="margin-top:0.75rem">
@@ -352,12 +461,27 @@
         body.appendChild(div);
         el('wiz-auto-grant').checked = state.draft.auto_add_policy_grant;
         el('wiz-auto-activate').checked = state.draft.auto_activate_departments;
+        el('wiz-auto-staff').checked = state.draft.auto_staff_vacant_heads;
+        el('wiz-auto-wire').checked = state.draft.auto_wire_models;
+        el('wiz-auto-certify').checked = state.draft.auto_certify_onboarding;
         el('wiz-auto-grant').addEventListener('change', (e) => {
           state.draft.auto_add_policy_grant = e.target.checked;
           runPreflight();
         });
         el('wiz-auto-activate').addEventListener('change', (e) => {
           state.draft.auto_activate_departments = e.target.checked;
+          runPreflight();
+        });
+        el('wiz-auto-staff').addEventListener('change', (e) => {
+          state.draft.auto_staff_vacant_heads = e.target.checked;
+          runPreflight();
+        });
+        el('wiz-auto-wire').addEventListener('change', (e) => {
+          state.draft.auto_wire_models = e.target.checked;
+          runPreflight();
+        });
+        el('wiz-auto-certify').addEventListener('change', (e) => {
+          state.draft.auto_certify_onboarding = e.target.checked;
           runPreflight();
         });
         el('wiz-recheck-btn').addEventListener('click', runPreflight);
@@ -490,19 +614,26 @@
         const div = document.createElement('div');
         div.className = 'wiz-step-pane';
         div.innerHTML = `
-          <h3>Step 5 — Final Review &amp; Atomic Launch</h3>
+          <h3>Step 5 — Final Review, Dependencies &amp; Worker Launch</h3>
           <div class="wiz-review-box">
             <div><strong>Project:</strong> ${p.title || p.project_id} (<code>${p.project_id}</code>) · ${p.domain} · ${p.classification}</div>
             <div><strong>Total Budget:</strong> $${(totalCents / 100).toFixed(2)} across ${Object.keys(p.department_budgets).length} department(s)</div>
+            ${p.repository ? `<div><strong>Repository:</strong> ${p.repository.source} — <code>${p.repository.key}</code></div>` : ''}
             <div><strong>Brief:</strong> ${(p.brief || '').slice(0, 260)}</div>
             <div><strong>Tasks (${p.tasks.length}):</strong></div>
             <ul class="wiz-summary-list">
               ${p.tasks.map((t) => `<li><strong>[${t.department_id}]</strong> ${t.title}${t.depends_on?.length ? ` <span class="muted">(depends on ${t.depends_on.join(', ')})</span>` : ''}</li>`).join('')}
             </ul>
           </div>
+          <label class="wiz-toggle-card" style="margin-top:0.65rem">
+            <input type="checkbox" id="wiz-start-workers"/>
+            <div><strong>Assign tasks &amp; start initial worker execution immediately</strong><div class="muted">Queues all tasks to seated department leads and executes ready root deliverables via your active AI models with SHA-256 artifacts &amp; QC inspection.</div></div>
+          </label>
           <p id="wiz-launch-status" class="muted" style="margin-top:0.6rem"></p>
         `;
         body.appendChild(div);
+        el('wiz-start-workers').checked = state.draft.start_workers;
+        el('wiz-start-workers').addEventListener('change', (e) => { state.draft.start_workers = e.target.checked; });
       }
 
       if (global.FSFieldHelp) global.FSFieldHelp.scan(body);

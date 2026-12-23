@@ -512,7 +512,18 @@ class Company:
         raise PermissionError("CEO authority required")
 
     def _is_qc(self,actor):
-        return actor=="qc" or str(actor).startswith("quality:")
+        if actor=="qc" or str(actor).startswith("quality:"):
+            return True
+        row=self.db.execute(
+            "SELECT position_id FROM employees WHERE id=? AND status='active'",
+            (str(actor),),
+        ).fetchone()
+        if row and str(row["position_id"]).startswith("quality:"):
+            return True
+        seat=self.db.execute(
+            "SELECT principal_id FROM department_seats WHERE department_id='quality' AND status='active'",
+        ).fetchone()
+        return bool(seat and seat["principal_id"]==str(actor))
 
     def _hr_or_ceo(self,actor):
         if self._is_ceo_actor(actor):return
@@ -6621,6 +6632,8 @@ class Company:
                 "summary": e["status"], "project_id": e["source_project"],
                 "created_at": None, "evidence_refs": [],
             })
+        from .meetings import pending_meeting_decisions
+        items.extend(pending_meeting_decisions(self))
         return {"items": items}
 
     def ceo_dashboard(self):

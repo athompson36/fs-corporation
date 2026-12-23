@@ -1974,3 +1974,220 @@ details.desk-accordion[open] > summary {
     align-items: flex-start;
   }
 }
+
+
+/* === v0.4.0 Local Drive & GitHub PAT Browser Modal, Wizard Repo Picker & Kickoff Decisions === */
+.rb-modal {
+  width: min(1040px, 100%);
+}
+.rb-body-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.85fr);
+  gap: 0.9rem;
+  min-height: 22rem;
+  max-height: 62dvh;
+  overflow: hidden;
+}
+.rb-browser-col,
+.rb-inspector-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+  overflow-y: auto;
+}
+.rb-inspector-col {
+  padding: 0.8rem;
+  border-radius: 12px;
+  background: rgba(7, 13, 28, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+.rb-quick-roots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.rb-path-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+.rb-path-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rb-dir-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 21rem;
+  overflow-y: auto;
+  padding: 0.3rem;
+  border-radius: 10px;
+  background: rgba(5, 10, 22, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+.rb-dir-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.42rem 0.55rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.rb-dir-row:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+.rb-dir-open {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  background: transparent;
+  border: 0;
+  color: #e2e8f0;
+  cursor: pointer;
+  text-align: left;
+  font-size: 0.83rem;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0;
+}
+.rb-gh-info {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.rb-dir-actions {
+  display: flex;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+.rb-tag {
+  display: inline-block;
+  font-size: 0.67rem;
+  font-weight: 700;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+  margin-left: 0.25rem;
+}
+.rb-tag-git {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.38);
+  color: #a7f3d0;
+}
+.rb-tag-manifest {
+  background: rgba(168, 85, 247, 0.15);
+  border-color: rgba(192, 132, 252, 0.38);
+  color: #e9d5ff;
+}
+.rb-insp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.rb-subhead {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  margin-top: 0.45rem;
+}
+.rb-tag-row,
+.rb-dep-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.rb-dep-chip {
+  font-size: 0.72rem;
+  padding: 0.14rem 0.45rem;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+}
+.rb-file-list {
+  font-family: ui-monospace, monospace;
+  font-size: 0.73rem;
+  color: #94a3b8;
+  word-break: break-word;
+}
+.rb-pat-banner {
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.1);
+}
+.rb-pat-banner.is-ok {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+}
+.rb-pat-banner.is-warn {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+}
+.wiz-repo-picker-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px dashed rgba(56, 189, 248, 0.32);
+}
+.decision-dep-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+}
+.decision-budget-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+}
+.decision-budget-chip {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  width: auto;
+  margin: 0;
+  gap: 0.4rem;
+  padding: 0.28rem 0.6rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.decision-budget-chip span {
+  white-space: nowrap;
+  flex-shrink: 0;
+  text-transform: capitalize;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+.decision-budget-chip input {
+  width: 5.2rem;
+  margin: 0;
+  padding: 0.2rem 0.35rem;
+  font-size: 0.78rem;
+}
+@media (max-width: 900px) {
+  .rb-body-grid {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: none;
+    overflow-y: auto;
+  }
+}

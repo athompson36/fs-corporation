@@ -2,6 +2,13 @@
 
 A milestone is complete only when its acceptance conditions are met and the handoff reflects actual behavior. Continue locally through unblocked tasks; obtain missing live configuration only when needed. This file is the authoritative nested backlog. Do not invent a parallel product.
 
+## 0.4.0 · Worker-executing Project Wizard, Local Drive & GitHub PAT Repo Browser, Collaborative Brainstorming & Editable Kickoff Sidebar
+
+- [x] Fulfill all project start dependencies in `company/project_wizard.py` (auto-wire active API Manager models, auto-staff vacant department heads, certify due onboarding via official auditable study + HR certification, amend scoped non-wildcard grants, attach local/GitHub PAT repo context, transition dispatches to `assigned`, queue tasks, execute ready worker deliverables with SHA-256 hashes, and run independent QC inspection; ADR-089).
+- [x] Add desktop-only Local Drive Project Browser (`company/local_drive.py`, `/api/v1/local-drive/*`) supporting Git and non-Git folders, native OS folder picker, dependency manifest inspection, and strict fail-closed denial on hosted/remote servers.
+- [x] Add GitHub PAT private & public repository reader (`company/github_pat.py`, `/api/v1/github-pat/*`, `GITHUB_TOKEN` in API Manager) supporting read access to private repos, manifest dependency parsing, and credential-free ephemeral pull/clone without requiring a GitHub App.
+- [x] Upgrade Boardroom into a project-optional Collaborative Brainstorming Room (`company/meetings.py`, `assets/hq/boardroom.js`) supporting 1–6 employees from any department, live CEO mid-meeting messages, right-hand editable Meeting Summary & Start Dependencies Sidebar (`$ USD` budgets + 1-click Approve & Start Project), and CEO Pending Decisions Inbox (`project_kickoff` items with inline budget editing and 1-click approval).
+
 ## 0.3.99 · Zero-sign-in native desktop loopback session & immediate API Manager detection
 
 - [x] Issue an `HttpOnly; SameSite=Strict` HMAC-signed loopback desktop session cookie (`fscorp_desktop_session`, bound to current owner identity hash, never exposing `owner.token`) on `GET /` & `GET /desk` strictly when `desktop_mode=True` on direct loopback without proxy headers or `fs-tech.io` SSO (ADR-088).

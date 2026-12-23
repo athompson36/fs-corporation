@@ -501,6 +501,71 @@
               } catch (e) { alert(e.message); }
             },
           }));
+        } else if (item.kind === 'project_kickoff') {
+          const editedPlan = item.plan ? JSON.parse(JSON.stringify(item.plan)) : {};
+          const budgets = editedPlan.department_budgets || {};
+          const checks = (item.preflight && item.preflight.checks) || [];
+          if (checks.length) {
+            const depWrap = document.createElement('div');
+            depWrap.className = 'decision-dep-pills';
+            checks.forEach((c) => {
+              const sp = document.createElement('span');
+              sp.className = 'desk-badge ' + (c.ok ? 'ok' : 'warn');
+              sp.textContent = `${c.ok ? (c.auto_fixable ? '⚡' : '✓') : '✕'} ${c.label}`;
+              sp.title = c.detail || '';
+              depWrap.appendChild(sp);
+            });
+            main.appendChild(depWrap);
+          }
+          const deptKeys = Object.keys(budgets);
+          if (deptKeys.length) {
+            const budGrid = document.createElement('div');
+            budGrid.className = 'decision-budget-edit';
+            deptKeys.forEach((did) => {
+              const chip = document.createElement('label');
+              chip.className = 'decision-budget-chip';
+              chip.innerHTML = `<span>${esc(did)} $</span>`;
+              const inp = document.createElement('input');
+              inp.type = 'number';
+              inp.min = '0';
+              inp.step = '0.50';
+              inp.value = ((Number(budgets[did] || 0)) / 100).toFixed(2);
+              inp.oninput = () => {
+                editedPlan.department_budgets[did] = Math.max(0, Math.round((parseFloat(inp.value) || 0) * 100));
+              };
+              chip.appendChild(inp);
+              budGrid.appendChild(chip);
+            });
+            main.appendChild(budGrid);
+          }
+          actions.appendChild(makeBtn('✓ Approve & Start Project', {
+            variant: 'chip-success',
+            disabled: !hasScope('project.enroll'),
+            onClick: async () => {
+              try {
+                await postCmd(
+                  '/api/v1/meetings/decisions/' + encodeURIComponent(item.id) + '/decide',
+                  { decision: 'approved', plan: editedPlan },
+                  'desk-kickoff-app'
+                );
+                await onReloadAll();
+              } catch (e) { alert(e.message); }
+            },
+          }));
+          actions.appendChild(makeBtn('Dismiss', {
+            variant: 'chip-danger',
+            disabled: !hasScope('project.enroll'),
+            onClick: async () => {
+              try {
+                await postCmd(
+                  '/api/v1/meetings/decisions/' + encodeURIComponent(item.id) + '/decide',
+                  { decision: 'rejected', reason: 'Dismissed from CEO Pending Decisions' },
+                  'desk-kickoff-rej'
+                );
+                await onReloadAll();
+              } catch (e) { alert(e.message); }
+            },
+          }));
         }
 
         row.appendChild(actions);

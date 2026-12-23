@@ -80,4 +80,4 @@ class DeskIaFiveDomainsTests(unittest.TestCase):
             / "company"
             / "__init__.py"
         ).read_text()
-        self.assertRegex(init, r'__version__ = "0\.3\.\d+"')
+        self.assertRegex(init, r'__version__ = "\d+\.\d+\.\d+"')

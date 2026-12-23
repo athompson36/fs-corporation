@@ -1,5 +1,20 @@
 # Current handoff
 
+## 2026-12-22 · 0.4.0 (ADR-089)
+
+- **Project Wizard Full Start-Dependency Fulfillment & Worker Execution (`company/project_wizard.py`, `company/core.py`, `assets/hq/project-wizard.js`):**
+  - `preflight_project_wizard()` and `launch_project_wizard()` now evaluate and fulfill EVERY start dependency: active API Manager model routing (`auto_wire_models`), vacant department head staffing (`auto_staff_vacant_heads`), official auditable onboarding study + HR certification (`auto_certify_onboarding`), scoped non-wildcard policy grants for owner and implementing leads (`auto_add_policy_grant`), dormant department activation (`auto_activate_departments`), and optional local/GitHub PAT repo attachment.
+  - Dispatches transition cleanly from `queued_for_head` → `assigned` via `assign_dispatch()`, ready root tasks execute immediately via active AI models (or offline starter fallback), SHA-256 deliverables are persisted, and independent Quality Control inspects each deliverable (`_is_qc()` now recognizes active hired/seated Quality Control staff while keeping producer != inspector strictly enforced).
+- **Local Drive Project Browser — No GitHub App Required (`company/local_drive.py`, `company/repo_gateway.py`, `company/repository_work.py`, `assets/hq/repo-browser.js`):**
+  - Native desktop builds (`desktop_mode=True`) can browse drives/folders, trigger the native OS folder picker, inspect tech stack & manifest dependencies (`package.json`, `pyproject.toml`, `requirements.txt`, `go.mod`, `Cargo.toml`), and attach both Git repos and plain non-Git folders (snapshotted read-only into isolated bare review repos without modifying user folders). Strictly fail-closed (`403` / `allowed: false`) on hosted/remote deployments (`fs-dev`, `fs-tech.io`) and sensitive OS/credential directories.
+- **GitHub PAT Private & Public Repo Reader (`company/github_pat.py`, `company/local_secrets.py`, `company/api_manager_app.py`):**
+  - Added `GITHUB_TOKEN` to API Manager's local `0600` vault with live `/user` connection testing. Owners can list private & public repos, inspect parsed project dependencies, attach private repos read-only (`source="github_pat"`), or pull/clone locally via ephemeral `GIT_CONFIG_COUNT=1` headers (never persisted to `.git/config`, SQLite, browser state, or logs).
+- **Collaborative Brainstorming Meetings, Editable Summary Sidebar & Pending Decisions (`company/meetings.py`, `company/core.py`, `assets/hq/boardroom.js`, `assets/hq/desk-features.js`):**
+  - Upgraded Boardroom to support 1–6 employees across any departments with optional `project_id` (`mode="brainstorm"`), optional local/GitHub repo context, and interactive mid-meeting CEO interjections (`POST /api/v1/meetings/ceo-message`).
+  - Added a right-hand **Meeting Summary & Dependencies Sidebar** (`synthesize` → editable `$ USD` projected budgets & kickoff tasks → 1-click **✓ Approve & Start Project** or **Send to Pending Decisions**) and wired `project_kickoff` items into `GET /api/v1/decisions/inbox` + `POST /api/v1/meetings/decisions/{id}/decide` with inline budget editing.
+
+**Next task** — Perform native Windows x64 Setup/Portable installation verification on a clean Windows host and verify live private GitHub PAT pull/inspection against an owner-designated private repository on the installed desktop build.
+
 ## 2026-12-22 · 0.3.99 (ADR-088)
 
 - **Native Desktop Zero-Sign-In Loopback Session (`company/service.py`, `company/desktop_launcher.py`, `company/api_manager_app.py`, `assets/hq/desk-features.js`):**

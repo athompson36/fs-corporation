@@ -59,12 +59,27 @@ window.createRepositoryWork = function (headers, reload) {
       'Deliver the requested changes with reproducible verification steps and an independent review.');
   }
   async function sources(choice) {
-    const local = el('source').value === 'local';
+    const src = el('source').value;
     options('key', [], 'Loading…');
-    el('source-note').textContent = local ? 'Server folder · ' + data.root :
-      'Only repositories accessible to the installed GitHub App are listed.';
-    const rows = local ? data.local.map(id => ({id})) : (await request('?github=true')).repositories;
-    options('key', rows, rows.length ? 'Choose a repository' : 'No repositories found', choice || '');
+    if (src === 'local') {
+      el('source-note').textContent = 'Server folder · ' + data.root;
+      const rows = (data.local || []).map(id => ({id}));
+      options('key', rows, rows.length ? 'Choose a repository' : 'No repositories found', choice || '');
+    } else if (src === 'local_path') {
+      el('source-note').textContent = data.local_drive_allowed
+        ? 'Owner-selected folders anywhere on your local drive (Git or non-Git) — click Browse Local Drive / GitHub below.'
+        : 'Local drive browsing is available in the native desktop app.';
+      const rows = (data.registered_local || []).map(r => ({id: r.path, name: `${r.name} (${r.path})`}));
+      options('key', rows, rows.length ? 'Choose a local folder' : 'Click Browse Local Drive to add a folder', choice || '');
+    } else if (src === 'github_pat') {
+      el('source-note').textContent = 'Private & public GitHub repositories via GITHUB_TOKEN in API Manager (no GitHub App needed).';
+      const rows = (await request('?github_pat=true')).repositories;
+      options('key', rows, rows.length ? 'Choose a GitHub repository' : 'Add GITHUB_TOKEN in API Manager first', choice || '');
+    } else {
+      el('source-note').textContent = 'Only repositories accessible to the installed GitHub App are listed.';
+      const rows = (await request('?github=true')).repositories;
+      options('key', rows, rows.length ? 'Choose a repository' : 'No repositories found', choice || '');
+    }
     message('');
   }
   function unlink() {
@@ -192,6 +207,23 @@ window.createRepositoryWork = function (headers, reload) {
   el('reset').onclick = () => run(reset);
   el('refresh').onclick = () => run(() => refresh());
   el('source').onchange = () => run(() => sources());
+  if (el('browse-btn')) {
+    el('browse-btn').onclick = () => {
+      if (!window.__repoBrowser) return;
+      const srcVal = el('source').value;
+      window.__repoBrowser.open({
+        initialTab: srcVal === 'github_pat' ? 'github' : 'local',
+        onSelect: async (info) => {
+          await run(async () => {
+            await refresh();
+            el('source').value = info.source === 'github_pat' ? 'github_pat' : 'local_path';
+            await sources(info.key || info.path || info.full_name);
+            el('new').open = true;
+          });
+        },
+      });
+    };
+  }
   el('department').onchange = activate;
   el('mode').onchange = defaults;
   el('items').onchange = () => run(() => open(el('items').value));

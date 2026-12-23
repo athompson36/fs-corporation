@@ -52,6 +52,7 @@ KNOWN_PROVIDER_KEYS: tuple[tuple[str, str, str], ...] = (
     ("TOGETHER_API_KEY", "Together AI", "together"),
     ("MODEL_PROVIDER_API_KEY", "Generic OpenAI-Compatible", "openai"),
     ("CUSTOM_AGENT_API_KEY", "Custom Agent HTTP", "custom-agent"),
+    ("GITHUB_TOKEN", "GitHub Personal Access Token (Private & Public Repos)", "github"),
 )
 
 _LOCK = threading.RLock()

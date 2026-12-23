@@ -237,33 +237,68 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="hq-tooltip" id="hq-tooltip" hidden></div>
 <div class="hq-3d-hud-panel" id="hq-3d-room-hud" hidden aria-label="Zoomed room details"></div>
 <div class="hq-3d-hud-panel" id="hq-3d-worker-hud" hidden aria-label="Direct employee interaction"></div>
-<aside class="hq-3d-hud-panel" id="meeting-panel" hidden aria-label="Boardroom discussions">
-<div class="hq-3d-hud-head"><h3>Boardroom</h3><button class="chip" id="meeting-focus">View table</button><button class="chip" id="meeting-hide">Hide</button></div>
-<div class="hq-3d-hud-body">
-<label>Discussion history<select id="meeting-history"></select></label>
-<form id="meeting-form" class="compact" hidden>
-<label>Project<select id="meeting-project" required></select></label>
-<label>Agenda<select id="meeting-agenda">
-<option>Review the project brief and agree on next steps</option>
-<option>Challenge the plan and identify delivery risks</option>
-<option>Define test coverage and acceptance criteria</option>
-<option>Compare implementation options and tradeoffs</option>
-<option value="">Custom agenda</option></select></label>
-<input id="meeting-topic" aria-label="Custom agenda" maxlength="300" hidden/>
-<div class="cfg-grid-2">
-<label>First speaker<select class="attendee" required></select></label>
-<label>Second speaker<select class="attendee" required></select></label>
-<label>Third speaker<select class="attendee"></select></label>
-<label>Fourth speaker<select class="attendee"></select></label>
+<aside class="hq-3d-hud-panel hq-meeting-wide" id="meeting-panel" hidden aria-label="Collaborative Boardroom Brainstorming">
+<div class="hq-3d-hud-head">
+<h3>Boardroom · Collaborative Brainstorming</h3>
+<div class="row" style="gap:0.35rem">
+<button type="button" class="chip" id="meeting-focus">View table</button>
+<button type="button" class="chip" id="meeting-hide">Hide</button>
 </div>
-<label>Discussion length<select id="meeting-limit"><option value="4">4 turns</option><option value="6">6 turns</option><option value="8">8 turns</option></select></label>
-<p class="muted">One model call per turn. Provider charges may apply. Keep this tab open to run the discussion. Watching is free.</p>
-<button class="chip active" type="submit" id="meeting-start" disabled>Start discussion</button>
+</div>
+<div class="meet-two-col">
+<div class="hq-3d-hud-body meet-left-col">
+<label>Session history<select id="meeting-history"></select></label>
+<form id="meeting-form" class="compact" hidden>
+<label>Project context (optional — leave blank to brainstorm a new project)<select id="meeting-project"></select></label>
+<label>Brainstorming focus / agenda<select id="meeting-agenda">
+<option value="">Custom topic or new project idea…</option>
+<option>Brainstorm a new project concept, scope, architecture &amp; budget</option>
+<option>Review repository dependencies &amp; propose implementation roadmap</option>
+<option>Challenge the plan and identify delivery risks &amp; dependencies</option>
+<option>Define test coverage, QA gates and acceptance criteria</option>
+</select></label>
+<input id="meeting-topic" aria-label="Brainstorming topic or project idea" maxlength="300" placeholder="e.g. Build a local-first analytics dashboard with Gemini insights" required/>
+<div class="meet-repo-picker-row">
+<button type="button" class="chip" id="meeting-browse-repo-btn">📁 Attach Local Folder / 🔒 GitHub Repo…</button>
+<span id="meeting-repo-badge" class="muted" style="font-size:0.78rem"></span>
+</div>
+<div class="meet-attendees-head">
+<span>Invite any employees (<span id="meeting-attendee-count">0 / 6 selected</span>)</span>
+<div class="row" style="gap:0.3rem">
+<button type="button" class="chip" id="meeting-preset-core">Core Team</button>
+<button type="button" class="chip" id="meeting-preset-all">Up to 6</button>
+<button type="button" class="chip" id="meeting-preset-clear">Clear</button>
+</div>
+</div>
+<div id="meeting-attendees-grid" class="meet-attendees-grid"></div>
+<label>Max employee turns<select id="meeting-limit"><option value="4">4 turns</option><option value="6" selected>6 turns</option><option value="8">8 turns</option><option value="12">12 turns</option><option value="16">16 turns</option></select></label>
+<p class="muted" style="margin:0.15rem 0">Invited employees walk to the 6-seat Conference Room table and respond to you and each other. Jump in as CEO anytime!</p>
+<button class="chip active" type="submit" id="meeting-start" disabled>Call Brainstorming Meeting</button>
 </form>
-<p id="meeting-summary"></p>
-<div id="meeting-turns" role="log" aria-live="polite"></div>
+<p id="meeting-summary" class="muted"></p>
+<div id="meeting-turns" class="meet-turns-scroll" role="log" aria-live="polite"></div>
+<form id="meeting-ceo-form" class="meet-ceo-bar" hidden>
+<input id="meeting-ceo-input" type="text" maxlength="3000" placeholder="Share your thoughts, ask a question, or steer the brainstorm as CEO…" required/>
+<button type="submit" class="chip active" id="meeting-ceo-send">Send &amp; Hear Team</button>
+</form>
 <p id="meeting-status" class="muted" role="status"></p>
-<div class="row"><button class="chip active" id="meeting-resume" hidden>Continue discussion</button><button class="chip" id="meeting-end" hidden>End meeting</button></div>
+<div class="row" style="gap:0.4rem;flex-wrap:wrap">
+<button type="button" class="chip active" id="meeting-resume" hidden>Continue discussion</button>
+<button type="button" class="chip chip-success" id="meeting-synthesize-btn" disabled>Synthesize Plan &amp; Dependencies</button>
+<button type="button" class="chip" id="meeting-end" hidden>End meeting</button>
+</div>
+</div>
+<div class="meet-right-sidebar" id="meeting-plan-sidebar" aria-label="Meeting summary and start dependencies">
+<div class="meet-sidebar-head">
+<h4>Meeting Summary &amp; Dependencies</h4>
+<span class="muted" style="font-size:0.74rem">Edit budgets &amp; approve in 1 click</span>
+</div>
+<div id="meeting-plan-editor" class="meet-plan-editor"></div>
+<div class="meet-sidebar-actions">
+<button type="button" class="chip chip-success" id="meeting-approve-plan-btn" disabled>✓ Approve &amp; Start Project</button>
+<button type="button" class="chip active" id="meeting-queue-decisions-btn" disabled>Send to Pending Decisions</button>
+</div>
+</div>
 </div>
 </aside>
 <div class="hq-3d-live-feed" id="hq-3d-live-feed" aria-label="Real-time business events">
@@ -479,13 +514,14 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <summary>Assign a repository</summary>
 <form id="rw-form" class="compact desk-accordion-body">
 <div class="cfg-grid-2">
-<label>Source<select id="rw-source"><option value="local">Local Git</option><option value="github">GitHub App</option></select></label>
-<label>Repository on main<select id="rw-key" required></select></label>
+<label>Source<select id="rw-source"><option value="local_path">Local Drive Folder</option><option value="github_pat">GitHub Private &amp; Public (PAT)</option><option value="local">Server Local Git</option><option value="github">GitHub App</option></select></label>
+<label>Repository / Folder<select id="rw-key" required></select></label>
 <label>Project<select id="rw-project"></select></label>
 <label>Department<select id="rw-department" required></select></label>
 <label>Deliverable<select id="rw-mode"><option value="proposal">Proposal</option><option value="completion">Project completion</option></select></label>
 <label>Model budget<select id="rw-budget"><option value="0">Manual editing only</option><option value="100" selected>$1</option><option value="500">$5</option><option value="1000">$10</option><option value="5000">$50</option></select></label>
 </div>
+<div class="row" style="margin:0.35rem 0"><button type="button" class="chip active" id="rw-browse-btn">📁 Browse Local Drive / 🔒 GitHub Repos…</button></div>
 <p class="muted" id="rw-source-note"></p>
 <label id="rw-activation" hidden><input type="checkbox" id="rw-activate"/> Activate this department for this project if needed</label>
 <label>Brief<select id="rw-brief-preset"></select></label>
@@ -1352,6 +1388,29 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </div>
 </div>
 </div>
+<div id="repo-browser-modal" class="wiz-modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Browse Local Drive and GitHub Repositories">
+<div class="wiz-modal glass rb-modal">
+<div class="wiz-modal-head">
+<div>
+<h2>Browse Local Drive &amp; GitHub Repositories</h2>
+<p class="muted" style="margin:0;font-size:0.82rem">Attach any local project folder or private/public GitHub repository (via GITHUB_TOKEN in API Manager) — no GitHub App required.</p>
+</div>
+<button type="button" class="chip" id="rb-close-btn">Close ×</button>
+</div>
+<div class="row" style="gap:0.45rem">
+<button type="button" class="chip active" data-rb-tab="local">📁 Local Drive Folders</button>
+<button type="button" class="chip" data-rb-tab="github">🔒 GitHub Repos (Private &amp; Public via PAT)</button>
+<span id="rb-status" class="muted" style="font-size:0.8rem;margin-left:auto"></span>
+</div>
+<div class="rb-body-grid">
+<div class="rb-browser-col">
+<div id="rb-pane-local"></div>
+<div id="rb-pane-github" hidden></div>
+</div>
+<aside class="rb-inspector-col" id="rb-inspector"></aside>
+</div>
+</div>
+</div>
 <script src="/static/hq/sprites.js"></script>
 <script src="/static/hq/furniture.js"></script>
 <script src="/static/hq/campus.js"></script>
@@ -1362,6 +1421,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <script src="/static/hq/desk-features.js"></script>
 <script src="/static/hq/repository-work.js"></script>
 <script src="/static/hq/guided-desk.js"></script>
+<script src="/static/hq/repo-browser.js"></script>
 <script src="/static/hq/boardroom.js"></script>
 <script src="/static/hq/field-help.js"></script>
 <script src="/static/hq/metrics-ui.js"></script>
@@ -1631,7 +1691,8 @@ const repoWork = window.createRepositoryWork(() => headers, async () => {
   renderHeadInbox(inbox.items || []);
 });
 const guidedDesk = window.createGuidedDesk(() => headers);
-const boardroom = window.createBoardroom(() => headers, () => worldEngine, loadActivity);
+window.__repoBrowser = window.createRepoBrowser ? window.createRepoBrowser({ getHeaders: () => headers }) : null;
+const boardroom = window.createBoardroom(() => headers, () => worldEngine, loadActivity, () => load());
 function setOrgMutateEnabled(enabled) {
   orgWriteEnabled = !!enabled;
   boardroom.setWrite(orgWriteEnabled);
@@ -3646,6 +3707,7 @@ async function load() {
   const peopleList = peoplej.employees || peoplej.assignments || [];
   repoWork.populate(pj.projects || [], oj.departments || []);
   guidedDesk.populate(pj.projects || [], oj.departments || [], packsj.industry_packs || [], divisionsj.divisions || [], peopleList);
+  if (boardroom && boardroom.setRoster) boardroom.setRoster(peopleList, oj.departments || []);
   if (deskFeatures) deskFeatures.renderPeopleCards(peopleList);
   else fill('people-list', peopleList, p => (p.display_name || p.employee_id || p.id) + ' — ' + (p.position_id || p.status || ''));
   const promotions = await fetch('/api/v1/promotions?status=pending', {headers});
@@ -4662,6 +4724,205 @@ def create_app(
         return run(ident, idempotency_key, {"meeting": action, "principal": actor, "body": payload},
                    lambda: (meetings.command(company, actor, action, payload), 200))
 
+    @app.post("/api/v1/meetings/decisions/{decision_id}/decide")
+    def meeting_decision_decide(
+        decision_id: str,
+        body: Command,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        actor = ident["principal_id"]
+        return run(
+            ident,
+            idempotency_key,
+            {"meeting_decision": decision_id, **payload},
+            lambda: (
+                meetings.decide_meeting_decision(
+                    company,
+                    actor,
+                    decision_id,
+                    str(payload.get("decision") or "approved"),
+                    plan_override=payload.get("plan") if isinstance(payload.get("plan"), dict) else None,
+                    reason=str(payload.get("reason") or ""),
+                ),
+                200,
+            ),
+        )
+
+    def _require_local_drive_access(ident: dict):
+        from company import local_drive
+
+        scoped(ident, "project.enroll")
+        if not local_drive.is_local_drive_browse_allowed(desktop_mode=desktop_session_enabled):
+            raise HTTPException(
+                status_code=403,
+                detail="Local drive browsing is available only in the native local desktop app (or when FS_CORP_ALLOW_LOCAL_DRIVE_BROWSE=1).",
+            )
+
+    @app.get("/api/v1/local-drive/status")
+    def local_drive_status(authorization: str | None = Header(default=None)):
+        from company import local_drive
+
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        allowed = local_drive.is_local_drive_browse_allowed(desktop_mode=desktop_session_enabled)
+        return {
+            "allowed": allowed,
+            "desktop_mode": desktop_session_enabled,
+            "registered": local_drive.list_registered_local_projects(company) if allowed else [],
+            "quick_roots": local_drive.quick_roots() if allowed else [],
+        }
+
+    @app.get("/api/v1/local-drive/browse")
+    def local_drive_browse(
+        path: str | None = Query(default=None),
+        show_hidden: bool = Query(default=False),
+        authorization: str | None = Header(default=None),
+    ):
+        from company import local_drive
+
+        ident = principal(authorization)
+        _require_local_drive_access(ident)
+        try:
+            return local_drive.browse_directory(path, show_hidden=show_hidden)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/v1/local-drive/inspect")
+    def local_drive_inspect(
+        path: str = Query(...),
+        authorization: str | None = Header(default=None),
+    ):
+        from company import local_drive
+
+        ident = principal(authorization)
+        _require_local_drive_access(ident)
+        try:
+            return local_drive.inspect_local_folder(path)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/local-drive/native-pick")
+    def local_drive_native_pick(
+        body: Command,
+        authorization: str | None = Header(default=None),
+    ):
+        from company import local_drive
+
+        ident = principal(authorization)
+        _require_local_drive_access(ident)
+        payload = envelope(ident, body)
+        try:
+            return local_drive.native_pick_folder(payload.get("initial_dir"))
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/local-drive/register")
+    def local_drive_register(
+        body: Command,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        from company import local_drive
+
+        ident = principal(authorization)
+        _require_local_drive_access(ident)
+        payload = envelope(ident, body)
+        return run(
+            ident,
+            idempotency_key,
+            {"local_drive_register": True, **payload},
+            lambda: (
+                local_drive.register_local_project(
+                    company, ident["principal_id"], str(payload.get("path") or "")
+                ),
+                200,
+            ),
+        )
+
+    @app.get("/api/v1/github-pat/status")
+    def github_pat_status_route(
+        probe: bool = Query(default=True),
+        authorization: str | None = Header(default=None),
+    ):
+        from company import github_pat
+
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        return github_pat.github_pat_status(company.data_dir, probe_live=probe)
+
+    @app.get("/api/v1/github-pat/repos")
+    def github_pat_repos_route(
+        q: str = Query(default=""),
+        visibility: str = Query(default="all"),
+        per_page: int = Query(default=80),
+        authorization: str | None = Header(default=None),
+    ):
+        from company import github_pat
+
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        try:
+            return github_pat.list_pat_repos(
+                query=q, visibility=visibility, per_page=per_page, data_dir=company.data_dir
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/v1/github-pat/inspect")
+    def github_pat_inspect_route(
+        repo: str = Query(...),
+        ref: str | None = Query(default=None),
+        authorization: str | None = Header(default=None),
+    ):
+        from company import github_pat
+
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        try:
+            return github_pat.inspect_pat_repo(repo, ref=ref, data_dir=company.data_dir)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/github-pat/pull")
+    def github_pat_pull_route(
+        body: Command,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        from company import github_pat
+
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        return run(
+            ident,
+            idempotency_key,
+            {"github_pat_pull": True, **payload},
+            lambda: (
+                github_pat.pull_pat_repo_to_local(
+                    company,
+                    ident["principal_id"],
+                    str(payload.get("repo") or ""),
+                    branch=payload.get("branch"),
+                ),
+                200,
+            ),
+        )
+
     @app.get("/api/v1/activity")
     def activity(status: str = "open",
                  authorization: str | None = Header(default=None)):
@@ -5502,24 +5763,41 @@ def create_app(
 
     @app.get("/api/v1/repository-work")
     def repository_work_read(request: Request, rid: str | None = None, name: str | None = None,
-                             github: bool = False, authorization: str | None = Header(default=None)):
+                             github: bool = False, github_pat_list: bool = Query(default=False, alias="github_pat"),
+                             authorization: str | None = Header(default=None)):
         repository_owner(request, authorization)
-        from company import repository_work as work, repo_gateway
+        from company import github_pat, local_drive, repository_work as work, repo_gateway
         from company.local_repos import local_repos_root
         try:
             if github:
                 data = {"repositories": work.installations()}
+            elif github_pat_list:
+                res = github_pat.list_pat_repos(data_dir=company.data_dir)
+                data = {
+                    "repositories": [
+                        {"id": r["full_name"], "name": f"{r['full_name']}{' (Private)' if r['private'] else ''}"}
+                        for r in res.get("repositories") or []
+                    ]
+                }
             elif rid:
                 data = work.detail(company, rid, name)
             else:
                 from company.dispatch_recommend import BRIEF_TEMPLATES, CRITERIA_TEMPLATES
-                data = {"items": work.latest(company), "root": str(local_repos_root()),
-                        "briefs": BRIEF_TEMPLATES, "criteria": CRITERIA_TEMPLATES,
-                        "local": sorted(repo_gateway.local_sources())}
+                pat_tok, _ = github_pat.get_github_pat(company.data_dir)
+                data = {
+                    "items": work.latest(company),
+                    "root": str(local_repos_root()),
+                    "briefs": BRIEF_TEMPLATES,
+                    "criteria": CRITERIA_TEMPLATES,
+                    "local": sorted(repo_gateway.local_sources()),
+                    "registered_local": local_drive.list_registered_local_projects(company),
+                    "local_drive_allowed": local_drive.is_local_drive_browse_allowed(desktop_mode=desktop_session_enabled),
+                    "github_pat_configured": bool(pat_tok),
+                }
             return JSONResponse(data, headers={"Cache-Control": "no-store"})
         except (ValueError, PermissionError, OSError, httpx.HTTPError, NotImplementedError) as exc:
-            raise HTTPException(422, str(exc) if isinstance(exc, ValueError)
-                                else "Check GitHub App access and repository storage") from exc
+            raise HTTPException(422, str(exc) if isinstance(exc, (ValueError, PermissionError))
+                                else "Check GitHub access and repository storage") from exc
 
     @app.post("/api/v1/repository-work/{action}")
     def repository_work_command(action: str, body: Command, request: Request,
