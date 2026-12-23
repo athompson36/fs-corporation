@@ -1,5 +1,23 @@
 # Current handoff
 
+## 2026-12-22 · 0.4.1 (ADR-090)
+
+- **Multi-Wave Project Wizard Execution & Auto-Opening Deliverables Drawer (`company/project_wizard.py`, `company/core.py`, `assets/hq/project-wizard.js`, `assets/hq/desk-features.js`):**
+  - `launch_project_wizard()` now resolves topological dependency waves (up to 8 tasks per launch) and passes upstream deliverables into downstream dependent tasks (so Wave 2/3 dependent tasks like Quality Control execute instead of staying stuck in `queued`), strips stale `"departments"` constraints / refreshes expiring policy grants, and emits `repository.assign` via `repo_work.command("assign")`.
+  - Added `POST /api/v1/projects/{project_id}/run-queued` (`run_queued_project_tasks()`) and enriched `project_detail()` with safe `deliverable_text` (matched by `hash` or `task_id` from `artifacts.storage_uri`), `qc_verdict`, and `repository_assignments`.
+  - Wizard completion button (`View Project Deliverables →`) now switches to Projects and automatically opens the upgraded Project Detail Drawer displaying Attached Repositories, Department Dispatches, `▶ Run N Queued Tasks Now`, and expandable readable Markdown deliverables.
+- **Effortless Brainstorming Employee Assignment & Live Mid-Meeting Editing (`company/meetings.py`, `company/core.py`, `assets/hq/boardroom.js`, `assets/hq/world.css`):**
+  - Fixed the `Clear` snap-back bug (`userCustomizedAttendees`), normalized employee IDs (`emp.id || emp.employee_id`), added `#meeting-attendee-search`, added `+ End & New Brainstorming` (`close_existing: true`) to dismiss stale open meetings immediately, and added live mid-meeting `Edit Attendees` (`POST /api/v1/meetings/update_participants`, replayed cleanly into 3D HQ `activity_sessions`).
+  - Tightened `.meet-two-col` / `.meet-left-col` flex sizing so `Synthesize Plan & Dependencies` and `End meeting` buttons remain 100% unclipped at all viewport sizes.
+- **Universal Local Folder & GitHub Repo Assignment on BOTH Desktop and Hosted Web (`company/local_drive.py`, `company/github_pat.py`, `company/local_secrets.py`, `company/repo_gateway.py`, `assets/hq/repo-browser.js`, `assets/hq/repository-work.js`):**
+  - Added browser-native `webkitdirectory` folder upload (`POST /api/v1/local-drive/upload-folder`) safely stored under `<data_dir>/uploaded-projects/<slug>` with `repo_gateway.allowed()` secret/binary filtering, allowing hosted `fs-tech.io/corp-demo/desk` users to attach local folders while keeping server-side `/api/v1/local-drive/browse` strictly `403` fail-closed.
+  - Enabled direct public GitHub URL (`https://github.com/owner/repo`) inspection with ZERO token and added inline **Connect / Disconnect `GITHUB_TOKEN`** (`POST/DELETE /api/v1/github-pat/connect`) right inside `#repo-browser-modal`, with writable `<data_dir>/secrets.env` (`0600`) fallback when the host `/etc/fs-corporation/secrets.env` mount is read-only.
+  - Added an always-visible `#rw-browse-top-btn` in **Work → Repositories** that auto-populates brief/criteria defaults and selects a staffed department so **Assign to department** succeeds on the first click.
+- **Rate-Limit Ergonomics (`company/rate_limit.py`, `company/settings_catalog.py`, `deploy/fs-dev/docker-compose.api.yml`):**
+  - Raised default `FS_CORP_RATE_LIMIT_AUTH` from `360` → `1200/min` (keeping unauthenticated limits at `60/min`) so rapid multi-tab Desk workflows and SSE refreshes never trigger spurious `429` responses.
+
+**Next task** — Perform native Windows x64 Setup/Portable installation verification on a clean Windows host and verify live private GitHub PAT pull/inspection against an owner-designated private repository on the installed desktop build.
+
 ## 2026-12-22 · 0.4.0 (ADR-089)
 
 - **Project Wizard Full Start-Dependency Fulfillment & Worker Execution (`company/project_wizard.py`, `company/core.py`, `assets/hq/project-wizard.js`):**

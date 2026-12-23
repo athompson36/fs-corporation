@@ -32,7 +32,7 @@ services:
       FS_CORP_WORKER_SCRATCH_HOST: /Data/fs-corporation/data/worker-scratch
       FS_CORP_WORKER_IMAGE: fs-corporation-worker:local
       FS_CORP_DEFAULT_WORKER_RUNTIME: container
-      FS_CORP_RATE_LIMIT_AUTH: "600"
+      FS_CORP_RATE_LIMIT_AUTH: "1200"
       FS_CORP_FSTECH_AUTH_URL: ${FS_CORP_FSTECH_AUTH_URL:-http://fs-tech-website:4100}
       FS_CORP_FSTECH_PUBLIC_URL: ${FS_CORP_FSTECH_PUBLIC_URL:-https://fs-tech.io}
     volumes:

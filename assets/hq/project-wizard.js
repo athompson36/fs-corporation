@@ -18,6 +18,7 @@
   function createProjectWizard(opts) {
     const getHeaders = opts.getHeaders || (() => ({}));
     const onLaunched = opts.onLaunched || (() => {});
+    const onViewProject = opts.onViewProject || null;
     const onKickoffBoardroom = opts.onKickoffBoardroom || (() => {});
 
     const el = (id) => document.getElementById(id);
@@ -113,14 +114,19 @@
       const due = new Date();
       due.setDate(due.getDate() + (Number(state.draft.due_days) || 7));
       due.setHours(17, 0, 0, 0);
+      const selectedDeptKeys = Object.keys(state.draft.department_budgets || {});
+      const resolvedRepoDept =
+        (state.draft.repo_dept && selectedDeptKeys.includes(state.draft.repo_dept))
+          ? state.draft.repo_dept
+          : (selectedDeptKeys.includes('engineering') ? 'engineering' : (selectedDeptKeys[0] || 'engineering'));
       const repo =
-        state.draft.repo_source && state.draft.repo_key && state.draft.repo_dept
+        state.draft.repo_source && state.draft.repo_key
           ? {
               source: state.draft.repo_source,
               key: state.draft.repo_key,
-              department_id: state.draft.repo_dept,
+              department_id: resolvedRepoDept,
               mode: 'proposal',
-              budget: Math.max(100, Number(state.draft.department_budgets[state.draft.repo_dept] || 100)),
+              budget: Math.max(100, Number(state.draft.department_budgets[resolvedRepoDept] || 100)),
             }
           : null;
       return {
@@ -264,17 +270,17 @@
               ${r.repository_assignment ? `<li>Attached repository: <strong>${r.repository_assignment.name || r.repository_assignment.key}</strong> (${r.repository_assignment.source})</li>` : ''}
               <li>Tasks assigned to workers: <strong>${tasksList.length}</strong> · Initial deliverables produced: <strong>${delivList.length}</strong>${r.qc_inspections && r.qc_inspections.length ? ` · Independent QC passes: <strong>${r.qc_inspections.length}</strong>` : ''}</li>
             </ul>
-            ${tasksList.length ? `
+              ${tasksList.length ? `
               <div style="margin-top:0.65rem">
-                <strong>Assigned Worker Tasks</strong>
+                <strong>Assigned Worker Tasks (${tasksList.length})</strong>
                 <ul class="wiz-summary-list">
-                  ${tasksList.map((t) => `<li><strong>[${t.department_id}]</strong> ${t.title} — <code>${t.assigned_to}</code> · <span class="desk-badge ${t.status === 'completed' ? 'ok' : 'neutral'}">${t.status}</span>${t.artifact_hash ? ` · sha256 <code>${String(t.artifact_hash).slice(0, 12)}</code>` : ''}</li>`).join('')}
+                  ${tasksList.map((t) => `<li><strong>[${t.department_id}]</strong> ${t.title} — <code>${t.assigned_to}</code> · <span class="desk-badge ${t.status === 'produced' || t.status === 'completed' || t.status === 'accepted' ? 'ok' : 'neutral'}">${t.status}</span>${t.qc_verdict ? ` · <span class="desk-badge ok">QC ${t.qc_verdict}</span>` : ''}${t.artifact_hash ? ` · sha256 <code>${String(t.artifact_hash).slice(0, 12)}</code>` : ''}</li>`).join('')}
                 </ul>
               </div>
             ` : ''}
             <div class="row" style="margin-top:0.85rem">
+              <button type="button" class="chip chip-success" id="wiz-done-close">View Project Deliverables →</button>
               <button type="button" class="chip active" id="wiz-done-boardroom">Convene Boardroom Kickoff</button>
-              <button type="button" class="chip" id="wiz-done-close">Done — View Projects</button>
             </div>
           </div>
         `;
@@ -282,7 +288,10 @@
           close();
           onKickoffBoardroom(r.project_id, state.draft.brief);
         });
-        el('wiz-done-close')?.addEventListener('click', close);
+        el('wiz-done-close')?.addEventListener('click', () => {
+          close();
+          if (typeof onViewProject === 'function') onViewProject(r.project_id);
+        });
         return;
       }
 

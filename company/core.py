@@ -329,6 +329,22 @@ class Company:
             self._start_activity(event_row, "meeting", department_id=body["department_id"],
                                  participants=body["participants"], room_id=body["room_id"])
             return
+        if kind == "meeting.participants_updated":
+            mid = body.get("id")
+            parts = canonical(sorted({str(p) for p in (body.get("participants") or []) if p}))
+            for session in self.db.execute(
+                """SELECT activity_sessions.id, events.body AS event_body
+                   FROM activity_sessions
+                   JOIN events ON events.seq=activity_sessions.started_event_id
+                   WHERE activity_sessions.status='open' AND events.kind='meeting.started'"""
+            ):
+                source = self._activity_body(session)
+                if source.get("id") == mid:
+                    self.db.execute(
+                        "UPDATE activity_sessions SET participants=? WHERE id=?",
+                        (parts, session["id"]),
+                    )
+            return
         if kind == "meeting.ended":
             self._close_activity_for_source("meeting.started", body["id"], event_row)
             return
@@ -6543,6 +6559,14 @@ class Company:
         open_queue = self.db.execute(
             "SELECT COUNT(*) FROM queue WHERE project=? AND status IN ('queued','leased')",
             (project_id,)).fetchone()[0]
+        produced_count = self.db.execute(
+            "SELECT COUNT(*) FROM tasks WHERE project=?", (project_id,)
+        ).fetchone()[0]
+        qc_pass_count = self.db.execute(
+            """SELECT COUNT(DISTINCT q.task_id) FROM qc_inspections q
+               JOIN tasks t ON t.id=q.task_id WHERE t.project=? AND q.verdict='pass'""",
+            (project_id,),
+        ).fetchone()[0]
         departments = [r[0] for r in self.db.execute(
             "SELECT department_id FROM project_dispatches WHERE project_id=? ORDER BY created_at",
             (project_id,))]
@@ -6558,6 +6582,10 @@ class Company:
             "platform": cap["platform"] if cap else None,
             "completed": completion is not None,
             "open_queue_count": open_queue,
+            "produced_count": produced_count,
+            "task_count": open_queue + produced_count,
+            "qc_pass_count": qc_pass_count,
+            "dispatch_count": len(departments),
             "blockers": self._project_blockers(project_id),
             "departments": departments,
         }
@@ -6601,8 +6629,45 @@ class Company:
                WHERE project=? AND status IN ('queued','leased')
                AND NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.id=queue.task_id)
                ORDER BY rowid""", (project_id,))]
-        return {**summary, "tasks": pending + tasks, "timeline": timeline,
+        # Attach readable deliverable excerpts & latest QC verdict per task
+        qc_by_task = {}
+        for q in qc:
+            qc_by_task.setdefault(q["task_id"], q["verdict"])
+        art_by_hash = {}
+        art_by_task = {}
+        for r in self.db.execute(
+            "SELECT task_id, hash, storage_uri FROM artifacts WHERE project=? ORDER BY created_at DESC",
+            (project_id,),
+        ):
+            art_by_hash.setdefault(r["hash"], r["storage_uri"])
+            art_by_task.setdefault(r["task_id"], r["storage_uri"])
+        enriched_tasks = []
+        for t in tasks:
+            td = dict(t)
+            td["cost_cents"] = td.get("cost_cents", td.get("cost", 0))
+            td["qc_verdict"] = qc_by_task.get(td["id"])
+            ah = td.get("artifact_hash")
+            apath = (art_by_hash.get(ah) if ah else None) or art_by_task.get(td["id"])
+            if apath:
+                try:
+                    raw = Path(apath).read_bytes()[:4096]
+                    if b"\x00" not in raw:
+                        td["deliverable_text"] = raw.decode("utf-8", errors="replace")
+                except OSError:
+                    pass
+            enriched_tasks.append(td)
+        # Include repository assignments linked to this project
+        repo_assignments = []
+        try:
+            from company import repository_work as _rw
+            repo_assignments = [
+                item for item in _rw.latest(self) if item.get("project_id") == project_id
+            ]
+        except Exception:
+            repo_assignments = []
+        return {**summary, "tasks": pending + enriched_tasks, "timeline": timeline,
                 "qc_inspections": qc, "dispatches": dispatches,
+                "repository_assignments": repo_assignments,
                 "github": github,
                 "skill_gaps": self.project_skill_gaps(project_id)}
 

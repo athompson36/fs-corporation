@@ -950,6 +950,15 @@
         const sp = document.createElement('span');
         sp.textContent = esc(p.id);
         title.appendChild(sp);
+        if (Number(p.produced_count || 0) > 0) {
+          title.appendChild(makeBadge(`${p.produced_count} deliverable${p.produced_count === 1 ? '' : 's'}`, 'ok'));
+        }
+        if (Number(p.open_queue_count || 0) > 0) {
+          title.appendChild(makeBadge(`${p.open_queue_count} queued`, 'warn'));
+        }
+        if (Number(p.qc_pass_count || 0) > 0) {
+          title.appendChild(makeBadge(`${p.qc_pass_count} QC pass`, 'ok'));
+        }
         main.appendChild(title);
 
         const meta = document.createElement('div');
@@ -1084,10 +1093,56 @@
           drawer.appendChild(sList);
         }
 
+        // Attached Repositories & Department Dispatches
+        if ((detail.repository_assignments || []).length) {
+          const rTitle = document.createElement('h3');
+          rTitle.textContent = `Attached Repositories (${detail.repository_assignments.length})`;
+          drawer.appendChild(rTitle);
+          const rList = document.createElement('ul');
+          detail.repository_assignments.forEach((ra) => {
+            const li = document.createElement('li');
+            li.innerHTML = `<div class="desk-item-row"><div class="desk-item-main"><div class="desk-item-title"><span class="desk-badge ok">${esc(ra.source || 'repo')}</span> <strong>${esc(ra.name || ra.key)}</strong> <span class="desk-badge neutral">${esc(ra.status || 'assigned')}</span></div><div class="desk-item-meta">Dept: ${esc(ra.department)} · Lead: ${esc(ra.lead)} · Mode: ${esc(ra.mode)} · Base: <code>${esc(String(ra.base || '').slice(0, 10))}</code></div></div></div>`;
+            rList.appendChild(li);
+          });
+          drawer.appendChild(rList);
+        }
+
+        if ((detail.dispatches || []).length) {
+          const dTitle = document.createElement('h3');
+          dTitle.textContent = `Department Dispatches (${detail.dispatches.length})`;
+          drawer.appendChild(dTitle);
+          const dList = document.createElement('ul');
+          detail.dispatches.forEach((disp) => {
+            const li = document.createElement('li');
+            li.innerHTML = `<div class="desk-item-row"><div class="desk-item-main"><div class="desk-item-title"><span class="desk-badge ${disp.status === 'assigned' ? 'ok' : (disp.status === 'blocked_vacant_head' ? 'warn' : 'neutral')}">${esc(disp.status)}</span> <strong>${esc(disp.department_id)}</strong></div><div class="desk-item-meta">Head: ${esc(disp.head_principal_id || 'vacant')} · Budget: ${fmtUsd(disp.budget_cents || 0)}</div></div></div>`;
+            dList.appendChild(li);
+          });
+          drawer.appendChild(dList);
+        }
+
         // Tasks Pipeline
+        const queuedCount = (detail.tasks || []).filter((tk) => tk.status === 'queued').length;
+        const tHead = document.createElement('div');
+        tHead.className = 'row';
+        tHead.style.cssText = 'justify-content:space-between;align-items:center;margin-top:0.5rem';
         const tTitle = document.createElement('h3');
-        tTitle.textContent = `Tasks (${(detail.tasks || []).length})`;
-        drawer.appendChild(tTitle);
+        tTitle.style.margin = '0';
+        tTitle.textContent = `Worker Tasks & Deliverables (${(detail.tasks || []).length})`;
+        tHead.appendChild(tTitle);
+        if (queuedCount > 0) {
+          tHead.appendChild(makeBtn(`▶ Run ${queuedCount} Queued Task${queuedCount === 1 ? '' : 's'} Now`, {
+            variant: 'chip-success',
+            disabled: !hasScope('task.dispatch'),
+            onClick: async () => {
+              try {
+                await postCmd('/api/v1/projects/' + encodeURIComponent(projectId) + '/run-queued', { use_live_model: true }, 'desk-runq');
+                await onReloadAll();
+                await openProjectDrawer(projectId);
+              } catch (e) { alert(e.message); }
+            },
+          }));
+        }
+        drawer.appendChild(tHead);
 
         const tList = document.createElement('ul');
         if (!(detail.tasks || []).length) {
@@ -1101,15 +1156,29 @@
             m.className = 'desk-item-main';
             const t = document.createElement('div');
             t.className = 'desk-item-title';
-            t.appendChild(makeBadge(task.status || 'queued'));
+            t.appendChild(makeBadge(task.status || 'queued', (task.status === 'produced' || task.status === 'accepted') ? 'ok' : 'neutral'));
+            if (task.qc_verdict) {
+              t.appendChild(makeBadge('QC ' + task.qc_verdict, task.qc_verdict === 'pass' ? 'ok' : 'warn'));
+            }
             const sp = document.createElement('span');
             sp.textContent = `${esc(task.id)} · ${esc(task.action)}`;
             t.appendChild(sp);
             m.appendChild(t);
             const meta = document.createElement('div');
             meta.className = 'desk-item-meta';
-            meta.textContent = `Actor: ${esc(task.actor)} · Est cost: ${fmtUsd(task.cost_cents || 0)}` + (task.artifact_hash ? ` · Artifact: ${String(task.artifact_hash).slice(0, 14)}…` : '');
+            meta.textContent = `Worker: ${esc(task.actor)} · Est cost: ${fmtUsd(task.cost_cents || 0)}` + (task.artifact_hash ? ` · Artifact: ${String(task.artifact_hash).slice(0, 14)}…` : '');
             m.appendChild(meta);
+            if (task.deliverable_text) {
+              const det = document.createElement('details');
+              det.className = 'desk-deliverable-preview';
+              det.open = true;
+              const sum = document.createElement('summary');
+              sum.textContent = 'Worker Deliverable Output';
+              const pre = document.createElement('pre');
+              pre.textContent = task.deliverable_text;
+              det.append(sum, pre);
+              m.appendChild(det);
+            }
             r.appendChild(m);
 
             const act = document.createElement('div');
@@ -2162,6 +2231,7 @@
       renderDecisionsInbox,
       renderConsultantProposals,
       renderProjects,
+      openProjectDrawer,
       renderPeopleCards,
       renderExpansions,
       async refreshExtraPanels() {

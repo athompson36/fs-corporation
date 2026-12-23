@@ -20,11 +20,32 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
   let allEmployees = [];
   let allDepartments = [];
   let selectedAttendees = new Set();
+  let userCustomizedAttendees = false;
+  let attendeeFilter = '';
+  let editingLiveAttendees = false;
+  let liveAttendeeDraft = new Set();
   let attachedRepo = null;
   let editablePlan = null;
   let editablePreflight = null;
 
   const selected = () => items.find((m) => m.id === history.value);
+
+  function empIdOf(emp) {
+    return String((emp && (emp.id || emp.employee_id)) || '').trim();
+  }
+
+  function activeRoster() {
+    const seen = new Set();
+    const out = [];
+    for (const e of allEmployees) {
+      const eid = empIdOf(e);
+      if (!eid || seen.has(eid)) continue;
+      if ((e.status || 'active') !== 'active') continue;
+      seen.add(eid);
+      out.push(Object.assign({}, e, { id: eid }));
+    }
+    return out;
+  }
 
   function empTurnCount(m) {
     if (!m || !Array.isArray(m.turns)) return 0;
@@ -35,13 +56,21 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
     const grid = el('attendees-grid');
     if (!grid) return;
     grid.replaceChildren();
-    if (!allEmployees.length) {
+    const activeEmps = activeRoster();
+    if (!activeEmps.length) {
       grid.innerHTML = '<p class="muted" style="margin:0">No active employees staffed yet. Hire staff in AI Recruiting Office or Auto-Generate Workforce first.</p>';
+      const cnt0 = el('attendee-count');
+      if (cnt0) cnt0.textContent = '0 / 6 selected';
       return;
     }
-    const activeEmps = allEmployees.filter((e) => (e.status || 'active') === 'active');
-    if (!selectedAttendees.size) {
-      // Pre-select up to 3 diverse employees (engineering, product/art, quality) by default
+    // Drop any IDs no longer in active roster
+    const activeIds = new Set(activeEmps.map((e) => e.id));
+    for (const id of Array.from(selectedAttendees)) {
+      if (!activeIds.has(id)) selectedAttendees.delete(id);
+    }
+
+    // Auto-select sensible defaults ONCE before the user explicitly customizes selection
+    if (!userCustomizedAttendees && !selectedAttendees.size) {
       const preferredDepts = ['engineering', 'product', 'quality', 'executive', 'art'];
       for (const did of preferredDepts) {
         const hit = activeEmps.find((e) => String(e.position_id || '').startsWith(did + ':') && !selectedAttendees.has(e.id));
@@ -53,32 +82,136 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
       }
     }
 
-    activeEmps.forEach((emp) => {
-      const deptId = String(emp.position_id || '').split(':')[0] || 'general';
-      const checked = selectedAttendees.has(emp.id);
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'meet-emp-chip' + (checked ? ' is-selected' : '');
-      chip.dataset.empId = emp.id;
-      chip.dataset.deptId = deptId;
-      chip.innerHTML = `<span class="meet-emp-check">${checked ? '✓' : '+'}</span><span><strong>${emp.display_name || emp.id}</strong><small>${deptId}</small></span>`;
-      chip.onclick = () => {
-        if (selectedAttendees.has(emp.id)) {
-          selectedAttendees.delete(emp.id);
-        } else {
-          if (selectedAttendees.size >= 6) {
-            status.textContent = 'Up to 6 employees can sit around the Conference Room table.';
-            return;
+    const q = attendeeFilter.trim().toLowerCase();
+    const visible = q
+      ? activeEmps.filter((e) => {
+          const hay = `${e.display_name || ''} ${e.id} ${e.position_id || ''}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : activeEmps;
+
+    if (!visible.length) {
+      grid.innerHTML = '<p class="muted" style="margin:0">No matching employees. Clear the filter to see all staff.</p>';
+    } else {
+      visible.forEach((emp) => {
+        const parts = String(emp.position_id || '').split(':');
+        const deptId = parts[0] || 'general';
+        const roleTitle = parts[1] || '';
+        const checked = selectedAttendees.has(emp.id);
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'meet-emp-chip' + (checked ? ' is-selected' : '');
+        chip.dataset.empId = emp.id;
+        chip.dataset.deptId = deptId;
+        chip.setAttribute('aria-pressed', checked ? 'true' : 'false');
+        const checkSpan = document.createElement('span');
+        checkSpan.className = 'meet-emp-check';
+        checkSpan.textContent = checked ? '✓' : '+';
+        const infoSpan = document.createElement('span');
+        const nameEl = document.createElement('strong');
+        nameEl.textContent = emp.display_name || emp.id;
+        const metaEl = document.createElement('small');
+        metaEl.textContent = roleTitle ? `${roleTitle} · ${deptId}` : deptId;
+        infoSpan.append(nameEl, metaEl);
+        chip.append(checkSpan, infoSpan);
+        chip.onclick = () => {
+          userCustomizedAttendees = true;
+          if (selectedAttendees.has(emp.id)) {
+            selectedAttendees.delete(emp.id);
+          } else {
+            if (selectedAttendees.size >= 6) {
+              status.textContent = 'Up to 6 employees can sit around the Conference Room table.';
+              return;
+            }
+            selectedAttendees.add(emp.id);
           }
-          selectedAttendees.add(emp.id);
-        }
-        renderAttendeePicker();
-      };
-      grid.appendChild(chip);
-    });
+          status.textContent = '';
+          renderAttendeePicker();
+        };
+        grid.appendChild(chip);
+      });
+    }
 
     const cnt = el('attendee-count');
     if (cnt) cnt.textContent = `${selectedAttendees.size} / 6 selected`;
+  }
+
+  function renderLiveAttendeeEditor(m) {
+    const box = el('live-attendees');
+    if (!box) return;
+    if (!editingLiveAttendees || !m || m.status !== 'open' || !writable) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    box.replaceChildren();
+    const activeEmps = activeRoster();
+    const hdr = document.createElement('div');
+    hdr.className = 'meet-attendees-head';
+    hdr.innerHTML = `<strong>Edit Live Meeting Attendees (${liveAttendeeDraft.size} / 6)</strong><small class="muted">Changes apply immediately at the 3D Conference Room table.</small>`;
+    box.appendChild(hdr);
+
+    const grid = document.createElement('div');
+    grid.className = 'meet-attendees-grid';
+    activeEmps.forEach((emp) => {
+      const deptId = String(emp.position_id || '').split(':')[0] || 'general';
+      const checked = liveAttendeeDraft.has(emp.id);
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'meet-emp-chip' + (checked ? ' is-selected' : '');
+      chip.dataset.liveEmpId = emp.id;
+      chip.setAttribute('aria-pressed', checked ? 'true' : 'false');
+      chip.innerHTML = `<span class="meet-emp-check">${checked ? '✓' : '+'}</span><span><strong>${emp.display_name || emp.id}</strong><small>${deptId}</small></span>`;
+      chip.onclick = () => {
+        if (liveAttendeeDraft.has(emp.id)) {
+          liveAttendeeDraft.delete(emp.id);
+        } else {
+          if (liveAttendeeDraft.size >= 6) {
+            status.textContent = 'Up to 6 employees can attend at once.';
+            return;
+          }
+          liveAttendeeDraft.add(emp.id);
+        }
+        renderLiveAttendeeEditor(m);
+      };
+      grid.appendChild(chip);
+    });
+    box.appendChild(grid);
+
+    const actions = document.createElement('div');
+    actions.className = 'row';
+    actions.style.marginTop = '0.45rem';
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'chip chip-success';
+    saveBtn.id = 'meeting-save-attendees-btn';
+    saveBtn.textContent = '✓ Save Attendees';
+    saveBtn.disabled = busy || liveAttendeeDraft.size < 1;
+    saveBtn.onclick = async () => {
+      if (liveAttendeeDraft.size < 1) return;
+      busy = true;
+      draw();
+      status.textContent = 'Updating Boardroom attendees…';
+      try {
+        await post('update_participants', { id: m.id, participants: Array.from(liveAttendeeDraft) });
+        editingLiveAttendees = false;
+        await loadActivity();
+        await refresh();
+        status.textContent = 'Boardroom attendees updated.';
+      } catch (e) {
+        status.textContent = e.message;
+      } finally {
+        busy = false;
+        draw();
+      }
+    };
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'chip';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.onclick = () => { editingLiveAttendees = false; draw(); };
+    actions.append(saveBtn, cancelBtn);
+    box.appendChild(actions);
   }
 
   function renderAttachedRepo() {
@@ -295,6 +428,19 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
     el('start').disabled = !writable || busy;
     el('resume').hidden = !writable || !m || m !== open || !!running || empTurns >= m.limit;
     el('end').hidden = !writable || !m || m !== open;
+
+    const newBtn = el('new-btn');
+    if (newBtn) {
+      newBtn.hidden = !writable || (!m && !open);
+      newBtn.disabled = busy;
+      newBtn.textContent = open ? '+ End & New Brainstorming' : '+ New Brainstorming';
+    }
+    const editAttBtn = el('edit-attendees-btn');
+    if (editAttBtn) {
+      editAttBtn.hidden = !writable || !m || m !== open;
+      editAttBtn.disabled = busy;
+    }
+    renderLiveAttendeeEditor(m);
 
     const ceoForm = el('ceo-form');
     if (ceoForm) {
@@ -582,10 +728,15 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
     }
   });
 
-  // Quick employee presets
+  // Quick employee presets & filter
+  el('attendee-search')?.addEventListener('input', (e) => {
+    attendeeFilter = e.target.value || '';
+    renderAttendeePicker();
+  });
   el('preset-core')?.addEventListener('click', () => {
+    userCustomizedAttendees = true;
     selectedAttendees.clear();
-    const active = allEmployees.filter((e) => (e.status || 'active') === 'active');
+    const active = activeRoster();
     ['executive', 'product', 'engineering', 'quality'].forEach((d) => {
       const hit = active.find((e) => String(e.position_id || '').startsWith(d + ':'));
       if (hit) selectedAttendees.add(hit.id);
@@ -593,13 +744,55 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
     renderAttendeePicker();
   });
   el('preset-all')?.addEventListener('click', () => {
+    userCustomizedAttendees = true;
     selectedAttendees.clear();
-    allEmployees.filter((e) => (e.status || 'active') === 'active').slice(0, 6).forEach((e) => selectedAttendees.add(e.id));
+    activeRoster().slice(0, 6).forEach((e) => selectedAttendees.add(e.id));
     renderAttendeePicker();
   });
   el('preset-clear')?.addEventListener('click', () => {
+    userCustomizedAttendees = true;
     selectedAttendees.clear();
     renderAttendeePicker();
+  });
+
+  // Always allow starting a fresh brainstorming session (closing any stale open meeting cleanly!)
+  el('new-btn')?.addEventListener('click', async () => {
+    if (!writable || busy) return;
+    const open = items.find((m) => m.status === 'open');
+    editingLiveAttendees = false;
+    if (open) {
+      running = null;
+      busy = true;
+      draw();
+      status.textContent = 'Closing previous session to start a new brainstorming meeting…';
+      try {
+        await post('end', { id: open.id });
+        await loadActivity();
+        await refresh();
+      } catch (e) {
+        status.textContent = e.message;
+        busy = false;
+        draw();
+        return;
+      }
+      busy = false;
+    }
+    history.value = '';
+    status.textContent = 'Pick any 1–6 employees below and enter your brainstorming idea.';
+    renderAttendeePicker();
+    renderAttachedRepo();
+    draw();
+  });
+
+  // Toggle live attendee editor during an open meeting
+  el('edit-attendees-btn')?.addEventListener('click', () => {
+    const m = selected();
+    if (!m || m.status !== 'open' || !writable) return;
+    editingLiveAttendees = !editingLiveAttendees;
+    if (editingLiveAttendees) {
+      liveAttendeeDraft = new Set(m.participants || []);
+    }
+    draw();
   });
 
   // Browse local drive / private GitHub repo for meeting context

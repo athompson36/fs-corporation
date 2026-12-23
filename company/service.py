@@ -241,10 +241,13 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="hq-3d-hud-head">
 <h3>Boardroom · Collaborative Brainstorming</h3>
 <div class="row" style="gap:0.35rem">
+<button type="button" class="chip chip-success" id="meeting-new-btn" hidden>+ New Brainstorming</button>
+<button type="button" class="chip" id="meeting-edit-attendees-btn" hidden>Edit Attendees</button>
 <button type="button" class="chip" id="meeting-focus">View table</button>
 <button type="button" class="chip" id="meeting-hide">Hide</button>
 </div>
 </div>
+<div id="meeting-live-attendees" class="meet-live-attendees" hidden></div>
 <div class="meet-two-col">
 <div class="hq-3d-hud-body meet-left-col">
 <label>Session history<select id="meeting-history"></select></label>
@@ -270,6 +273,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <button type="button" class="chip" id="meeting-preset-clear">Clear</button>
 </div>
 </div>
+<input id="meeting-attendee-search" type="search" placeholder="Filter employees by name, role, or department…" aria-label="Filter employees to invite" style="margin:0.15rem 0 0.35rem;font-size:0.8rem"/>
 <div id="meeting-attendees-grid" class="meet-attendees-grid"></div>
 <label>Max employee turns<select id="meeting-limit"><option value="4">4 turns</option><option value="6" selected>6 turns</option><option value="8">8 turns</option><option value="12">12 turns</option><option value="16">16 turns</option></select></label>
 <p class="muted" style="margin:0.15rem 0">Invited employees walk to the 6-seat Conference Room table and respond to you and each other. Jump in as CEO anytime!</p>
@@ -506,7 +510,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </details>
 </section>
 <section class="glass" id="repository-work" data-domain="work">
-<div class="row"><h2>Repository work</h2><button id="rw-refresh" class="chip">Refresh</button></div>
+<div class="row" style="align-items:center;gap:0.5rem;flex-wrap:wrap"><h2 style="margin:0">Repository work</h2><button type="button" id="rw-browse-top-btn" class="chip chip-success">📁 Browse Local Drive / 🔒 GitHub Repos…</button><button id="rw-refresh" class="chip">Refresh</button></div>
 <p class="muted">Each assignment gets a private Git repository. Only your separate merge action can update main.</p>
 <p id="rw-status" role="status" aria-live="polite"></p>
 <fieldset id="rw-controls" hidden>
@@ -3785,6 +3789,13 @@ async function load() {
       window.__projectWizard = window.createProjectWizard({
         getHeaders: () => headers,
         onLaunched: () => load(),
+        onViewProject: async (projectId) => {
+          await load();
+          if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('projects');
+          if (projectId && deskFeatures && deskFeatures.openProjectDrawer) {
+            setTimeout(() => deskFeatures.openProjectDrawer(projectId), 120);
+          }
+        },
         onKickoffBoardroom: (projectId, briefText) => {
           if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('hq');
           if (boardroom && boardroom.invite) {
@@ -4772,9 +4783,35 @@ def create_app(
         return {
             "allowed": allowed,
             "desktop_mode": desktop_session_enabled,
-            "registered": local_drive.list_registered_local_projects(company) if allowed else [],
+            "browser_upload_supported": True,
+            "registered": local_drive.list_registered_local_projects(company),
             "quick_roots": local_drive.quick_roots() if allowed else [],
         }
+
+    @app.post("/api/v1/local-drive/upload-folder")
+    def local_drive_upload_folder(
+        body: Command,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        from company import local_drive
+
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        folder_name = str(payload.get("folder_name") or "local-project")
+        files_list = payload.get("files") or []
+        return run(
+            ident,
+            idempotency_key,
+            {"local_drive_upload": folder_name, "count": len(files_list) if isinstance(files_list, list) else 0},
+            lambda: (
+                local_drive.save_uploaded_local_folder(
+                    company, ident["principal_id"], folder_name, files_list
+                ),
+                200,
+            ),
+        )
 
     @app.get("/api/v1/local-drive/browse")
     def local_drive_browse(
@@ -4896,6 +4933,38 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/github-pat/connect")
+    def github_pat_connect_route(
+        body: Command,
+        authorization: str | None = Header(default=None),
+    ):
+        from company import github_pat
+
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        try:
+            return github_pat.connect_github_pat(
+                company, ident["principal_id"], str(payload.get("token") or "")
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/github-pat/connect")
+    def github_pat_disconnect_route(
+        authorization: str | None = Header(default=None),
+    ):
+        from company import github_pat
+
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        try:
+            return github_pat.disconnect_github_pat(company, ident["principal_id"])
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     @app.post("/api/v1/github-pat/pull")
     def github_pat_pull_route(
@@ -5828,6 +5897,34 @@ def create_app(
             return detail
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/projects/{project_id}/run-queued")
+    def run_project_queued_tasks(
+        project_id: str,
+        body: Command,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        from company.project_wizard import run_queued_project_tasks
+
+        ident = principal(authorization)
+        scoped(ident, "task.dispatch")
+        payload = envelope(ident, body)
+        return run(
+            ident,
+            idempotency_key,
+            {"run_queued": project_id, **payload},
+            lambda: (
+                run_queued_project_tasks(
+                    company,
+                    ident["principal_id"],
+                    project_id,
+                    use_live_model=bool(payload.get("use_live_model", True)),
+                    max_tasks=int(payload.get("max_tasks", 8)),
+                ),
+                200,
+            ),
+        )
 
     @app.get("/api/v1/decisions/inbox")
     def decisions_inbox(authorization: str | None = Header(default=None)):

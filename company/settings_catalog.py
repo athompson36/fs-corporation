@@ -23,7 +23,7 @@ CATALOG: dict[str, SettingDef] = {
     "FS_CORP_RATE_LIMIT_AUTH": {
         "key": "FS_CORP_RATE_LIMIT_AUTH",
         "type": "int",
-        "default": 360,
+        "default": 1200,
         "min": 1,
         "editable": True,
         "restart_required": True,

@@ -68,13 +68,24 @@ window.createRepositoryWork = function (headers, reload) {
     } else if (src === 'local_path') {
       el('source-note').textContent = data.local_drive_allowed
         ? 'Owner-selected folders anywhere on your local drive (Git or non-Git) — click Browse Local Drive / GitHub below.'
-        : 'Local drive browsing is available in the native desktop app.';
+        : 'Click Browse Local Drive / GitHub below to choose & attach a local folder directly from your computer.';
       const rows = (data.registered_local || []).map(r => ({id: r.path, name: `${r.name} (${r.path})`}));
+      if (choice && !rows.some(r => r.id === choice)) {
+        rows.unshift({id: choice, name: choice});
+      }
       options('key', rows, rows.length ? 'Choose a local folder' : 'Click Browse Local Drive to add a folder', choice || '');
     } else if (src === 'github_pat') {
-      el('source-note').textContent = 'Private & public GitHub repositories via GITHUB_TOKEN in API Manager (no GitHub App needed).';
-      const rows = (await request('?github_pat=true')).repositories;
-      options('key', rows, rows.length ? 'Choose a GitHub repository' : 'Add GITHUB_TOKEN in API Manager first', choice || '');
+      el('source-note').textContent = 'Private & public GitHub repositories via GITHUB_TOKEN or public URL — click Browse Local Drive / GitHub below.';
+      let rows = [];
+      try {
+        rows = (await request('?github_pat=true')).repositories || [];
+      } catch (e) {
+        rows = [];
+      }
+      if (choice && !rows.some(r => r.id === choice)) {
+        rows.unshift({id: choice, name: choice});
+      }
+      options('key', rows, rows.length ? 'Choose a GitHub repository' : 'Click Browse Local Drive / GitHub to connect PAT or enter repo URL', choice || '');
     } else {
       el('source-note').textContent = 'Only repositories accessible to the installed GitHub App are listed.';
       const rows = (await request('?github=true')).repositories;
@@ -207,23 +218,38 @@ window.createRepositoryWork = function (headers, reload) {
   el('reset').onclick = () => run(reset);
   el('refresh').onclick = () => run(() => refresh());
   el('source').onchange = () => run(() => sources());
-  if (el('browse-btn')) {
-    el('browse-btn').onclick = () => {
-      if (!window.__repoBrowser) return;
-      const srcVal = el('source').value;
-      window.__repoBrowser.open({
-        initialTab: srcVal === 'github_pat' ? 'github' : 'local',
-        onSelect: async (info) => {
-          await run(async () => {
-            await refresh();
-            el('source').value = info.source === 'github_pat' ? 'github_pat' : 'local_path';
-            await sources(info.key || info.path || info.full_name);
-            el('new').open = true;
-          });
-        },
-      });
-    };
-  }
+  const openRepoBrowserHandler = () => {
+    if (!window.__repoBrowser) return;
+    const srcVal = el('source').value;
+    window.__repoBrowser.open({
+      initialTab: srcVal === 'github_pat' ? 'github' : 'local',
+      onSelect: async (info) => {
+        await run(async () => {
+          data = await request('');
+          show('controls', true);
+          if (!el('brief').value.trim() || !el('criteria').value.trim()) defaults();
+          const targetSource = info.source === 'github_pat' ? 'github_pat' : 'local_path';
+          const targetKey = info.key || info.path || info.full_name || '';
+          el('source').value = targetSource;
+          await sources(targetKey);
+          if (!el('department').value) {
+            const firstStaffed =
+              departments.find(r => r.seat?.status === 'active' && r.seat.principal_id && r.initially_active)
+              || departments.find(r => r.seat?.status === 'active' && r.seat.principal_id);
+            if (firstStaffed) {
+              el('department').value = firstStaffed.id;
+              activate();
+              if (!firstStaffed.initially_active) el('activate').checked = true;
+            }
+          }
+          el('new').open = true;
+          message(`Selected ${info.full_name || info.name || targetKey}. Review details and click Assign to department.`);
+        });
+      },
+    });
+  };
+  if (el('browse-btn')) el('browse-btn').onclick = openRepoBrowserHandler;
+  if (el('browse-top-btn')) el('browse-top-btn').onclick = openRepoBrowserHandler;
   el('department').onchange = activate;
   el('mode').onchange = defaults;
   el('items').onchange = () => run(() => open(el('items').value));

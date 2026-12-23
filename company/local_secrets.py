@@ -70,6 +70,37 @@ def secrets_file_path(data_dir: Path) -> Path:
     return Path(data_dir).expanduser() / "secrets.env"
 
 
+def _all_secrets_paths(data_dir: Path) -> list[Path]:
+    """Return ordered secrets files to read (host mount first, then writable data_dir vault)."""
+    paths: list[Path] = []
+    explicit = (os.environ.get("FS_CORP_SECRETS_FILE") or "").strip()
+    if explicit:
+        p = Path(explicit).expanduser()
+        paths.append(p)
+    local_p = Path(data_dir).expanduser() / "secrets.env"
+    if not paths or str(local_p) != str(paths[0]):
+        paths.append(local_p)
+    return paths
+
+
+def _writable_secrets_path(data_dir: Path) -> Path:
+    """Return writable secrets.env path (falls back to data_dir/secrets.env if explicit mount is read-only)."""
+    primary = secrets_file_path(data_dir)
+    fallback = Path(data_dir).expanduser() / "secrets.env"
+    if str(primary) == str(fallback):
+        return primary
+    try:
+        if primary.exists():
+            if os.access(primary, os.W_OK) and os.access(primary.parent, os.W_OK):
+                return primary
+            return fallback
+        if primary.parent.exists() and os.access(primary.parent, os.W_OK):
+            return primary
+    except OSError:
+        pass
+    return fallback
+
+
 def validate_secret_name(raw: str) -> str:
     if not isinstance(raw, str):
         raise ValueError("API key env var name must be a string")
@@ -162,7 +193,10 @@ def _write_env_file_atomic(path: Path, data: dict[str, str]) -> None:
 
 def read_local_secrets(data_dir: Path) -> dict[str, str]:
     with _LOCK:
-        return _parse_env_file(secrets_file_path(data_dir))
+        merged: dict[str, str] = {}
+        for p in _all_secrets_paths(data_dir):
+            merged.update(_parse_env_file(p))
+        return merged
 
 
 def _file_sig(path: Path) -> tuple[int, int] | None:
@@ -173,11 +207,17 @@ def _file_sig(path: Path) -> tuple[int, int] | None:
         return None
 
 
+def _combined_sig(data_dir: Path) -> tuple[tuple[str, tuple[int, int] | None], ...]:
+    return tuple((str(p), _file_sig(p)) for p in _all_secrets_paths(data_dir))
+
+
 def load_local_secrets_into_env(data_dir: Path, *, override: bool = False) -> list[str]:
-    """Load keys from <data_dir>/secrets.env into os.environ, tracking vault-managed values."""
+    """Load keys from secrets.env vault files into os.environ, tracking vault-managed values."""
     with _LOCK:
-        path = secrets_file_path(data_dir)
-        data = _parse_env_file(path)
+        paths = _all_secrets_paths(data_dir)
+        data: dict[str, str] = {}
+        for p in paths:
+            data.update(_parse_env_file(p))
         prev_vals = _SYNC_STATE.get("loaded_values")
         loaded_values: dict[str, str] = dict(prev_vals) if isinstance(prev_vals, dict) else {}
         applied: list[str] = []
@@ -196,14 +236,14 @@ def load_local_secrets_into_env(data_dir: Path, *, override: bool = False) -> li
                 loaded_values[k] = v
                 applied.append(k)
 
-        _SYNC_STATE["path"] = str(path)
-        _SYNC_STATE["mtime_ns"] = _file_sig(path)
+        _SYNC_STATE["path"] = str(data_dir)
+        _SYNC_STATE["mtime_ns"] = _combined_sig(data_dir)
         _SYNC_STATE["loaded_values"] = loaded_values
         return applied
 
 
 def sync_local_secrets_if_changed(data_dir: Path | None = None) -> None:
-    """Hot-reload <data_dir>/secrets.env when its mtime or size changes (no restart needed)."""
+    """Hot-reload secrets.env when its mtime or size changes (no restart needed)."""
     target_dir = data_dir
     if target_dir is None:
         raw_dir = (os.environ.get("FS_CORP_DATA_DIR") or "").strip()
@@ -211,30 +251,38 @@ def sync_local_secrets_if_changed(data_dir: Path | None = None) -> None:
             return
         target_dir = Path(raw_dir).expanduser()
     with _LOCK:
-        path = secrets_file_path(target_dir)
-        sig = _file_sig(path)
-        if _SYNC_STATE["path"] == str(path) and _SYNC_STATE["mtime_ns"] == sig:
+        sig = _combined_sig(target_dir)
+        if _SYNC_STATE["path"] == str(target_dir) and _SYNC_STATE["mtime_ns"] == sig:
             return
-        # When secrets.env exists and changed, vault values win immediately so key
-        # additions/rotations in the API Manager take effect without restarting the server.
-        load_local_secrets_into_env(target_dir, override=sig is not None)
+        any_present = any(item[1] is not None for item in sig)
+        load_local_secrets_into_env(target_dir, override=any_present)
 
 
 def set_local_secret(data_dir: Path, name: str, value: str) -> dict:
-    """Save a provider API key to <data_dir>/secrets.env (0600) and update current process env."""
+    """Save a provider API key to writable secrets.env (0600) and update current process env."""
     key_name = validate_secret_name(name)
     key_val = validate_secret_value(value)
     with _LOCK:
-        path = secrets_file_path(data_dir)
+        path = _writable_secrets_path(data_dir)
         data = _parse_env_file(path)
         data[key_name] = key_val
-        _write_env_file_atomic(path, data)
+        try:
+            _write_env_file_atomic(path, data)
+        except OSError:
+            fallback = Path(data_dir).expanduser() / "secrets.env"
+            if str(fallback) != str(path):
+                path = fallback
+                data = _parse_env_file(path)
+                data[key_name] = key_val
+                _write_env_file_atomic(path, data)
+            else:
+                raise
         os.environ[key_name] = key_val
         prev_vals = _SYNC_STATE.get("loaded_values")
         loaded_values: dict[str, str] = dict(prev_vals) if isinstance(prev_vals, dict) else {}
         loaded_values[key_name] = key_val
-        _SYNC_STATE["path"] = str(path)
-        _SYNC_STATE["mtime_ns"] = _file_sig(path)
+        _SYNC_STATE["path"] = str(data_dir)
+        _SYNC_STATE["mtime_ns"] = _combined_sig(data_dir)
         _SYNC_STATE["loaded_values"] = loaded_values
     return {
         "name": key_name,
@@ -246,23 +294,27 @@ def set_local_secret(data_dir: Path, name: str, value: str) -> dict:
 
 
 def delete_local_secret(data_dir: Path, name: str) -> bool:
-    """Remove a provider API key from <data_dir>/secrets.env and process env if vault-owned."""
+    """Remove a provider API key from writable secrets.env and process env if vault-owned."""
     key_name = validate_secret_name(name)
     with _LOCK:
-        path = secrets_file_path(data_dir)
-        data = _parse_env_file(path)
-        existed = key_name in data
-        if existed:
-            del data[key_name]
-            _write_env_file_atomic(path, data)
+        existed = False
+        for path in reversed(_all_secrets_paths(data_dir)):
+            data = _parse_env_file(path)
+            if key_name in data:
+                del data[key_name]
+                try:
+                    _write_env_file_atomic(path, data)
+                    existed = True
+                except OSError:
+                    continue
         prev_vals = _SYNC_STATE.get("loaded_values")
         loaded_values: dict[str, str] = dict(prev_vals) if isinstance(prev_vals, dict) else {}
         if existed or key_name in loaded_values:
             if existed or os.environ.get(key_name) == loaded_values.get(key_name):
                 os.environ.pop(key_name, None)
             loaded_values.pop(key_name, None)
-        _SYNC_STATE["path"] = str(path)
-        _SYNC_STATE["mtime_ns"] = _file_sig(path)
+        _SYNC_STATE["path"] = str(data_dir)
+        _SYNC_STATE["mtime_ns"] = _combined_sig(data_dir)
         _SYNC_STATE["loaded_values"] = loaded_values
     return existed
 

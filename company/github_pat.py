@@ -20,7 +20,7 @@ import httpx
 
 from .local_drive import parse_dependencies_from_texts
 from .local_repos import local_repos_root
-from .local_secrets import sync_local_secrets_if_changed
+from .local_secrets import delete_local_secret, set_local_secret, sync_local_secrets_if_changed
 
 GITHUB_API_BASE = "https://api.github.com"
 _REPO_FULL_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -46,16 +46,18 @@ def get_github_pat(data_dir: Path | None = None) -> tuple[str | None, str | None
     return None, None
 
 
-def _api_headers(token: str) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {token}",
+def _api_headers(token: str | None) -> dict[str, str]:
+    hdrs = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "FS-Corporation",
     }
+    if token:
+        hdrs["Authorization"] = f"Bearer {token}"
+    return hdrs
 
 
-def _api_get(path: str, token: str, *, params: dict[str, Any] | None = None, timeout: float = 12.0) -> tuple[int, Any, dict[str, str]]:
+def _api_get(path: str, token: str | None, *, params: dict[str, Any] | None = None, timeout: float = 12.0) -> tuple[int, Any, dict[str, str]]:
     url = GITHUB_API_BASE + path
     resp = httpx.get(url, headers=_api_headers(token), params=params, timeout=timeout)
     try:
@@ -64,6 +66,54 @@ def _api_get(path: str, token: str, *, params: dict[str, Any] | None = None, tim
         data = {"message": resp.text[:300]}
     hdrs = {k.lower(): v for k, v in resp.headers.items()}
     return int(resp.status_code), data, hdrs
+
+
+def connect_github_pat(company, actor: str, raw_token: str) -> dict[str, Any]:
+    """Validate a GitHub Personal Access Token live against /user and save to 0600 local vault."""
+    company._ceo_or_admin_companion(actor)
+    tok = str(raw_token or "").strip()
+    if len(tok) < 12 or "\n" in tok or "\r" in tok or " " in tok:
+        raise ValueError("Enter a valid GitHub Personal Access Token (ghp_... or github_pat_...).")
+    try:
+        code, data, hdrs = _api_get("/user", tok, timeout=10.0)
+    except httpx.HTTPError as exc:
+        raise ValueError(f"Could not reach GitHub API to verify token: {exc}") from exc
+    if code != 200 or not isinstance(data, dict) or not data.get("login"):
+        msg = data.get("message") if isinstance(data, dict) else f"HTTP {code}"
+        raise PermissionError(f"GitHub rejected token (HTTP {code}): {msg}")
+
+    target_dir = getattr(company, "data_dir", None) or local_repos_root().parent
+    set_local_secret(Path(target_dir), "GITHUB_TOKEN", tok)
+    scopes = [s.strip() for s in (hdrs.get("x-oauth-scopes") or "").split(",") if s.strip()]
+    priv_cnt = int(data.get("total_private_repos") or data.get("owned_private_repos") or 0)
+    pub_cnt = int(data.get("public_repos") or 0)
+    with company.tx():
+        company._event(
+            "github_pat.connected",
+            {"login": data["login"], "private_repo_count": priv_cnt, "public_repo_count": pub_cnt},
+            actor_id=actor,
+        )
+    return {
+        "configured": True,
+        "connected": True,
+        "env_var": "GITHUB_TOKEN",
+        "login": data["login"],
+        "name": data.get("name") or data["login"],
+        "scopes": scopes,
+        "private_repo_count": priv_cnt,
+        "public_repo_count": pub_cnt,
+        "detail": f"Connected to GitHub as @{data['login']} ({priv_cnt} private, {pub_cnt} public repos).",
+    }
+
+
+def disconnect_github_pat(company, actor: str) -> dict[str, Any]:
+    """Remove GITHUB_TOKEN from the owner-local 0600 vault."""
+    company._ceo_or_admin_companion(actor)
+    target_dir = getattr(company, "data_dir", None) or local_repos_root().parent
+    delete_local_secret(Path(target_dir), "GITHUB_TOKEN")
+    with company.tx():
+        company._event("github_pat.disconnected", {}, actor_id=actor)
+    return {"configured": False, "connected": False, "detail": "GitHub Personal Access Token removed."}
 
 
 def github_pat_status(data_dir: Path | None = None, *, probe_live: bool = True) -> dict[str, Any]:
@@ -215,13 +265,16 @@ def inspect_pat_repo(
     ref: str | None = None,
     data_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Read-only inspection of a private/public GitHub repo and its dependencies."""
+    """Read-only inspection of a private (with GITHUB_TOKEN) or public GitHub repo and its dependencies."""
     full_name = _validate_owner_repo(owner_repo)
     token, _ = get_github_pat(data_dir)
-    if not token:
-        raise PermissionError("Add GITHUB_TOKEN in API Manager to inspect private GitHub repositories.")
 
     code, repo_meta, _ = _api_get(f"/repos/{full_name}", token, timeout=12.0)
+    if code in (401, 403, 404) and not token:
+        raise PermissionError(
+            f"GitHub returned HTTP {code} for '{full_name}'. If this is a private repository, "
+            "connect a GitHub Personal Access Token (GITHUB_TOKEN with Contents: Read) first."
+        )
     if code != 200 or not isinstance(repo_meta, dict):
         msg = repo_meta.get("message") if isinstance(repo_meta, dict) else f"HTTP {code}"
         raise ValueError(f"Unable to read GitHub repo '{full_name}' (HTTP {code}): {msg}")
@@ -281,20 +334,23 @@ def inspect_pat_repo(
     }
 
 
-def git_auth_env_for_pat(token: str) -> dict[str, str]:
-    """Build ephemeral Git environment with Basic Auth header (never persisted to disk/URL)."""
+def git_auth_env_for_pat(token: str | None) -> dict[str, str]:
+    """Build ephemeral Git environment with optional Basic Auth header (never persisted to disk/URL)."""
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "DEVELOPER_DIR", "TMPDIR") if k in os.environ}
-    b64 = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
     env.update(
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL=os.devnull,
         GIT_TERMINAL_PROMPT="0",
         GIT_ALLOW_PROTOCOL="https",
         GIT_NO_REPLACE_OBJECTS="1",
-        GIT_CONFIG_COUNT="1",
-        GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
-        GIT_CONFIG_VALUE_0="Authorization: Basic " + b64,
     )
+    if token:
+        b64 = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+        env.update(
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+            GIT_CONFIG_VALUE_0="Authorization: Basic " + b64,
+        )
     return env
 
 
@@ -310,10 +366,10 @@ def pull_pat_repo_to_local(
     company._ceo_or_admin_companion(actor)
     full_name = _validate_owner_repo(owner_repo)
     token, _ = get_github_pat(company.data_dir)
-    if not token:
-        raise PermissionError("Add GITHUB_TOKEN in API Manager to pull private GitHub repositories.")
 
     inspected = inspect_pat_repo(full_name, ref=branch, data_dir=company.data_dir)
+    if inspected.get("private") and not token:
+        raise PermissionError("Connect GITHUB_TOKEN first to pull private GitHub repositories.")
     target_branch = branch or inspected["default_branch"] or "main"
     root = (dest_parent or local_repos_root()).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)

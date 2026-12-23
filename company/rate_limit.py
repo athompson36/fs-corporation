@@ -35,7 +35,7 @@ UNAUTH_LIMITED_PATHS = frozenset({
 class RateLimitPolicy:
     """Sliding-window limits. Values of 0 or less disable that bucket."""
 
-    authenticated_limit: int = 360
+    authenticated_limit: int = 1200
     unauthenticated_limit: int = 60
     window_sec: float = 60.0
 
@@ -79,7 +79,7 @@ def coerce_policy(value) -> RateLimitPolicy:
     if isinstance(value, RateLimitPolicy):
         return value
     return RateLimitPolicy(
-        authenticated_limit=int(getattr(value, "authenticated_limit", 360)),
+        authenticated_limit=int(getattr(value, "authenticated_limit", 1200)),
         unauthenticated_limit=int(getattr(value, "unauthenticated_limit", 60)),
         window_sec=float(getattr(value, "window_sec", 60.0)),
     )

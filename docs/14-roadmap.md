@@ -535,6 +535,13 @@ interactive headquarters graphics/sprite world across Desk and Companion, and pr
 - [x] **Native `fs-tech.io` SSO & Live Demo Gateway** (`ADR-081`, `company/fstech_auth.py`): zero-key-pasting CEO Desk / Companion auth via `fs-tech.io` `Admin` / `Read-Only` permissions.
 - [x] **Verification & Release Bundles**: `662/662` unit tests, `check_bundle.py`, `company.consultant`, Companion PWA build, full headless Chromium E2E, rebuilt v0.3.93 macOS/Windows installers & vault kits, live `fs-dev` deployment, and updated `fs-tech.io` live demo & Downloads Vault links.
 
+## M13 — Guided Wizard Multi-Wave Execution, Local/GitHub Repo Browser, Brainstorming & Native Zero-Sign-In (delivered, v0.3.98–v0.4.1)
+
+- [x] **Gemini 404 Auto-Recovery, 4×4 Hallway Campus, Edit Sidebar, Hover Help, Office Metrics & Custom Departments** (`ADR-087`, v0.3.98): automatic retired-model recovery + Boardroom multi-provider failover, persisted 4×4 hallway default floorplan with seated 3D postures, collapsible Campus Edit Mode sidebar, universal field hover popovers, event-backed Office Metrics, and Custom Department Builder.
+- [x] **Native Desktop Zero-Sign-In Loopback Session** (`ADR-088`, v0.3.99): `HttpOnly; SameSite=Strict` HMAC loopback cookie bound to local owner `token_hash` with CSRF + anti-proxy guards and immediate API Manager key detection on native macOS/Windows installs while hosted deployments remain strictly fail-closed.
+- [x] **Multi-Wave Project Wizard Execution, Universal Local/GitHub Repo Attachment & Collaborative Brainstorming** (`ADR-089`, `ADR-090`, v0.4.0–v0.4.1): topological multi-wave task execution (`POST /api/v1/projects/{id}/run-queued`), auto-opening Project Deliverables Drawer with readable worker deliverables, owner Local Drive Browser (desktop) + browser `webkitdirectory` folder upload (hosted, server drive strictly `403`), zero-token public GitHub URL inspection + inline `GITHUB_TOKEN` Connect/Disconnect, always-visible Work → Repositories browse button, and project-optional Collaborative Brainstorming (1–6 employees, `+ End & New Brainstorming`, fixed `Clear`, attendee search, live mid-meeting `Edit Attendees`, editable `$ USD` summary sidebar, and Pending Decisions 1-click approval).
+- [x] **Verification & Release Bundles (`v0.4.1`)**: `696/696` Python tests, `check_bundle.py`, `company.consultant`, Companion PWA build (`0.4.1`), exhaustive Desktop + Hosted real Chromium Playwright E2E (`0px` overflow, `0` console/page/HTTP errors), 7 rebuilt installers/vault artifacts, and live `fs-dev` + `fs-tech.io` deployment.
+
 ## Suggested first production slice
 
 Do not activate every department. Per [05-organization.md](05-organization.md):
@@ -564,4 +571,4 @@ Selected GitHub repository/fork IDs and App installation; exact enabled provider
 
 ## Immediate next implementation task
 
-**0.3.92 Interactive Corporate HQ World, Layered Sprites & Audit Closure complete locally (awaiting owner review/deploy to fs-dev).** Remaining optional work is owner-directed: deploy v0.3.92 to fs-dev (`scripts/deploy_to_fs_dev.sh`), configure live credentials/VAPID/dedicated second worker host, provider PDF import, or optional photoreal raster room art packs.
+**0.4.1 Multi-Wave Project Wizard Execution, Live Brainstorming Attendee Assignment & Universal Local/GitHub Repo Browser complete.** Remaining optional verification: native Windows x64 Setup/Portable installation test on a clean Windows host and live private GitHub PAT pull/inspection against an owner-designated private repository.

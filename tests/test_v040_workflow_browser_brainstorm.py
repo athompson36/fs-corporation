@@ -306,16 +306,19 @@ class V040WorkflowBrowserBrainstormTests(unittest.TestCase):
         self.assertIsNotNone(res["repository_assignment"])
         self.assertEqual(res["repository_assignment"]["source"], "local_path")
         self.assertFalse((self.sample_proj / ".git").exists())
-        # Workers ACTUALLY assigned, started, and produced SHA-256 deliverables + independent QC!
+        # Workers ACTUALLY assigned, started, and executed ALL waves (task-1, task-2 AND dependent task-3)!
         self.assertEqual(len(res["tasks"]), 3)
-        self.assertEqual(len(res["deliverables"]), 2)  # task-1 & task-2 ready; task-3 queued waiting on task-1
-        self.assertGreaterEqual(res["live_calls_succeeded"], 2)
+        self.assertEqual(len(res["deliverables"]), 3)  # All 3 tasks executed across topological waves!
+        self.assertGreaterEqual(res["live_calls_succeeded"], 3)
         self.assertGreaterEqual(len(res["qc_inspections"]), 2)
-        # Verify persisted tasks & artifacts in SQLite
+        # Verify persisted tasks, deliverables, and repo assignment appear on GET /api/v1/projects/{id}
+        detail = client.get("/api/v1/projects/local-app-upgrade", headers=self.hdr).json()
+        self.assertEqual(len(detail["repository_assignments"]), 1)
+        self.assertTrue(any(t.get("deliverable_text") for t in detail["tasks"]))
         db_tasks = self.company.db.execute("SELECT COUNT(*) FROM tasks WHERE project='local-app-upgrade'").fetchone()[0]
         db_arts = self.company.db.execute("SELECT COUNT(*) FROM artifacts WHERE project='local-app-upgrade'").fetchone()[0]
-        self.assertGreaterEqual(db_tasks, 2)
-        self.assertGreaterEqual(db_arts, 2)
+        self.assertGreaterEqual(db_tasks, 3)
+        self.assertGreaterEqual(db_arts, 3)
 
     def test_local_drive_browser_and_hosted_fail_closed_security(self):
         # 1. Hosted mode (desktop_mode=False) fails closed on local drive browse!
@@ -498,6 +501,110 @@ class V040WorkflowBrowserBrainstormTests(unittest.TestCase):
             ).status_code,
             200,
         )
+
+    def test_v041_browser_folder_upload_inline_pat_live_attendee_edit_and_run_queued(self):
+        # 1. Hosted mode (desktop_mode=False) still blocks server drive browse (403),
+        #    while allowing browser-picked folder upload into isolated data_dir/uploaded-projects!
+        app_hosted = create_app(self.company, fstech_auth=FsTechAuthClient(auth_url=""), desktop_mode=False)
+        client = TestClient(app_hosted)
+        self.assertEqual(client.get("/api/v1/local-drive/browse", headers=self.hdr).status_code, 403)
+
+        up = client.post(
+            "/api/v1/local-drive/upload-folder",
+            headers={**self.hdr, "Idempotency-Key": "up-folder-1"},
+            json={"payload": {
+                "folder_name": "hosted-web-app",
+                "files": [
+                    {"path": "hosted-web-app/package.json", "content": json.dumps({"name": "hosted-web-app", "dependencies": {"react": "^19.0.0", "vite": "^6.0.0"}})},
+                    {"path": "hosted-web-app/README.md", "content": "# Hosted Web App\nUploaded via browser folder picker."},
+                    {"path": "hosted-web-app/.env", "content": "SECRET_SHOULD_BE_SKIPPED=1"},
+                ],
+            }},
+        )
+        self.assertEqual(up.status_code, 200, up.text)
+        up_res = up.json()["result"]
+        self.assertEqual(up_res["name"], "hosted-web-app")
+        self.assertEqual(up_res["files_saved"], 2)  # .env strictly skipped!
+        self.assertEqual(up_res["files_skipped"], 1)
+        dep_names = {d["name"] for d in up_res["dependencies"]}
+        self.assertTrue({"react", "vite"}.issubset(dep_names))
+
+        # 2. Inline GitHub PAT connect & disconnect (never returns token value)
+        conn = client.post(
+            "/api/v1/github-pat/connect",
+            headers=self.hdr,
+            json={"payload": {"token": "ghp_valid_private_token"}},
+        )
+        self.assertEqual(conn.status_code, 200, conn.text)
+        self.assertTrue(conn.json()["connected"])
+        self.assertEqual(conn.json()["login"], "andrew")
+        self.assertNotIn("ghp_valid_private_token", conn.text)
+
+        disc = client.delete("/api/v1/github-pat/connect", headers=self.hdr)
+        self.assertEqual(disc.status_code, 200, disc.text)
+        self.assertFalse(disc.json()["connected"])
+
+        # 3. Live attendee editing (update_participants) & close_existing on stale open meeting
+        e1 = self.company.hire_employee(self.company.ceo, "eng-v41", "engineering:CTO", "Elena V", {"seniority": "senior"}, "Systems")
+        e2 = self.company.hire_employee(self.company.ceo, "prod-v41", "product:Product Manager", "Sam V", {"seniority": "senior"}, "Product")
+        e3 = self.company.hire_employee(self.company.ceo, "qc-v41", "quality:QC Inspector", "Priya V", {"seniority": "senior"}, "QA")
+        self.company.appoint_head(self.company.ceo, "engineering", e1["id"])
+        self.company.appoint_head(self.company.ceo, "product", e2["id"])
+        self.company.appoint_head(self.company.ceo, "quality", e3["id"])
+
+        m1 = client.post(
+            "/api/v1/meetings/start",
+            headers={**self.hdr, "Idempotency-Key": "m41-start-1"},
+            json={"payload": {"topic": "Initial brainstorm", "participants": [e1["id"]], "limit": 6}},
+        )
+        self.assertEqual(m1.status_code, 200, m1.text)
+        mid1 = m1.json()["result"]["id"]
+
+        # Update attendees live mid-meeting to add e2 & e3!
+        upd = client.post(
+            "/api/v1/meetings/update_participants",
+            headers={**self.hdr, "Idempotency-Key": "m41-upd-1"},
+            json={"payload": {"id": mid1, "participants": [e1["id"], e2["id"], e3["id"]]}},
+        )
+        self.assertEqual(upd.status_code, 200, upd.text)
+        self.assertEqual(len(upd.json()["result"]["participants"]), 3)
+
+        # Start a fresh meeting with close_existing=True cleanly closes mid1 and opens mid2!
+        m2 = client.post(
+            "/api/v1/meetings/start",
+            headers={**self.hdr, "Idempotency-Key": "m41-start-2"},
+            json={"payload": {"topic": "Fresh brainstorm", "participants": [e2["id"], e3["id"]], "limit": 6, "close_existing": True}},
+        )
+        self.assertEqual(m2.status_code, 200, m2.text)
+        hist = client.get("/api/v1/meetings", headers=self.hdr).json()["items"]
+        by_id = {m["id"]: m for m in hist}
+        self.assertEqual(by_id[mid1]["status"], "closed")
+        self.assertEqual(by_id[m2.json()["result"]["id"]]["status"], "open")
+
+        # 4. Run queued project tasks endpoint executes pending queued work on demand
+        wiz = client.post(
+            "/api/v1/projects/wizard/launch",
+            headers={**self.hdr, "Idempotency-Key": "m41-wiz-1"},
+            json={"payload": {
+                "title": "Run Queued Demo",
+                "project_id": "run-queued-demo",
+                "brief": "Verify on-demand execution of pending queued tasks.",
+                "department_budgets": {"engineering": 500, "quality": 200},
+                "start_workers": False,
+                "tasks": [{"key": "t1", "department_id": "engineering", "title": "Build module", "depends_on": []}],
+            }},
+        )
+        self.assertEqual(wiz.status_code, 200, wiz.text)
+        # Queue a task explicitly and run it via /run-queued
+        self.company.queue_task(e1["id"], "run-queued-demo", "draft", 100, "run-queued-demo-manual-1")
+        rq = client.post(
+            "/api/v1/projects/run-queued-demo/run-queued",
+            headers={**self.hdr, "Idempotency-Key": "m41-rq-1"},
+            json={"payload": {"use_live_model": True}},
+        )
+        self.assertEqual(rq.status_code, 200, rq.text)
+        self.assertEqual(len(rq.json()["result"]["executed"]), 1)
+        self.assertEqual(rq.json()["result"]["executed"][0]["status"], "produced")
 
 
 if __name__ == "__main__":

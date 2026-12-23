@@ -67,7 +67,7 @@ def recent(company):
     for event in company.db.execute(
         """SELECT at,kind,body,correlation_id FROM events WHERE seq>?
            AND kind IN (
-             'meeting.spoke','meeting.ceo_spoke','meeting.ended',
+             'meeting.spoke','meeting.ceo_spoke','meeting.ended','meeting.participants_updated',
              'meeting.plan_synthesized','meeting.plan_approved','meeting.decision_queued'
            )
            ORDER BY seq""",
@@ -79,6 +79,9 @@ def recent(company):
         body = json.loads(event["body"])
         if event["kind"] == "meeting.ended":
             item.update(status="closed", ended_at=event["at"])
+        elif event["kind"] == "meeting.participants_updated":
+            item["participants"] = list(body.get("participants") or item["participants"])
+            item["names"] = list(body.get("names") or item["names"])
         elif event["kind"] == "meeting.spoke":
             item["turns"].append(dict(body, at=event["at"], is_ceo=False))
         elif event["kind"] == "meeting.ceo_spoke":
@@ -659,7 +662,17 @@ def command(company, actor, action, payload):
     with company.tx():
         if action == "start":
             if current:
-                raise ValueError("The boardroom already has an open discussion")
+                if payload.get("close_existing"):
+                    company._event(
+                        "meeting.ended",
+                        {"id": current["id"], "reason": "Closed to start new brainstorming session"},
+                        actor,
+                        current["id"],
+                        current.get("project_id"),
+                    )
+                    current = None
+                else:
+                    raise ValueError("The boardroom already has an open discussion")
             members = payload.get("participants")
             if (
                 not isinstance(members, list)
@@ -714,6 +727,34 @@ def command(company, actor, action, payload):
         if action == "end":
             company._event("meeting.ended", {"id": mid}, actor, mid, pid)
             return {"id": mid}
+
+        if action == "update_participants":
+            members = payload.get("participants")
+            if (
+                not isinstance(members, list)
+                or not 1 <= len(members) <= 6
+                or not all(isinstance(v, str) for v in members)
+                or len(set(members)) != len(members)
+            ):
+                raise ValueError("Select one to six different employees")
+            project, employees = _context(
+                company,
+                pid,
+                members,
+                classification=current.get("classification") or "internal",
+                topic=current.get("topic") or "",
+            )
+            for employee in employees:
+                _profile(company, employee, project["classification"])
+            names = [e["display_name"] for e in employees]
+            company._event(
+                "meeting.participants_updated",
+                {"id": mid, "participants": members, "names": names},
+                actor,
+                mid,
+                pid,
+            )
+            return {"id": mid, "participants": members, "names": names}
 
         if action == "ceo_message":
             msg = str(payload.get("message") or "").strip()

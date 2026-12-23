@@ -515,3 +515,85 @@ def get_registered_local_project(company, raw_path: str) -> Path | None:
             if p.is_dir() and not _is_forbidden_path(p):
                 return p
     return None
+
+
+def save_uploaded_local_folder(
+    company,
+    actor: str,
+    folder_name: str,
+    files: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Save a browser-picked local project folder snapshot safely under <data_dir>/uploaded-projects/.
+
+    Works on both hosted web deployments (e.g. fs-tech.io Live Demo) and native desktop without
+    ever exposing the server host filesystem. All uploaded content is treated strictly as untrusted
+    task data; secret-like filenames and unsafe relative paths are rejected.
+    """
+    from .repo_gateway import allowed as safe_rel_path
+
+    company._ceo_or_admin_companion(actor)
+    clean_name = re.sub(r"[^A-Za-z0-9._-]+", "-", str(folder_name or "").strip()).strip("-.")[:64]
+    if not clean_name:
+        clean_name = "local-project"
+    if not isinstance(files, list) or not files:
+        raise ValueError("Select a folder containing at least one readable text/manifest file.")
+    if len(files) > 150:
+        files = files[:150]
+
+    base_root = (
+        (Path(company.data_dir) / "uploaded-projects")
+        if getattr(company, "data_dir", None)
+        else Path(local_repos_root().parent / "uploaded-projects")
+    ).resolve()
+    base_root.mkdir(parents=True, exist_ok=True)
+    target_dir = (base_root / clean_name).resolve()
+    if not target_dir.is_relative_to(base_root) or target_dir == base_root:
+        raise ValueError("Invalid folder name.")
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    written = 0
+    skipped = 0
+    total_bytes = 0
+    max_total_bytes = 3 * 1024 * 1024  # 3 MB cap per folder upload
+    max_file_bytes = 48_000
+
+    for entry in files:
+        if not isinstance(entry, dict):
+            skipped += 1
+            continue
+        rel = str(entry.get("path") or "").replace("\\", "/").lstrip("/")
+        # Strip leading root folder name if browser webkitRelativePath prefixed it
+        if "/" in rel:
+            first_seg, rest = rel.split("/", 1)
+            if first_seg.lower() == clean_name.lower() or first_seg == str(folder_name or "").strip():
+                rel = rest
+        if not rel or not safe_rel_path(rel):
+            skipped += 1
+            continue
+        content = entry.get("content")
+        if not isinstance(content, str) or "\x00" in content:
+            skipped += 1
+            continue
+        raw = content.encode("utf-8", errors="replace")
+        if len(raw) > max_file_bytes or total_bytes + len(raw) > max_total_bytes:
+            skipped += 1
+            continue
+        dest = (target_dir / rel).resolve()
+        if not dest.is_relative_to(target_dir):
+            skipped += 1
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(raw)
+        total_bytes += len(raw)
+        written += 1
+
+    if written == 0:
+        seed = f"# {clean_name}\n\nLocal project folder uploaded via browser.\n"
+        (target_dir / "PROJECT_NOTES.md").write_text(seed, encoding="utf-8")
+        written = 1
+
+    info = register_local_project(company, actor, str(target_dir))
+    info["uploaded_via_browser"] = True
+    info["files_saved"] = written
+    info["files_skipped"] = skipped
+    return info

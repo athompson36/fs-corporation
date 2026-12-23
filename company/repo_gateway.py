@@ -18,9 +18,9 @@ _SKIP_FOLDER_DIRS = frozenset({
 })
 
 
-def git(directory, *args, data=b"", github=False, github_token=None):
+def git(directory, *args, data=b"", github=False, github_token=None, allow_https=False):
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "DEVELOPER_DIR", "TMPDIR") if k in os.environ}
-    use_https = bool(github or github_token)
+    use_https = bool(github or github_token or allow_https)
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
                GIT_ALLOW_PROTOCOL="https" if use_https else "file", GIT_NO_REPLACE_OBJECTS="1",
                GIT_AUTHOR_NAME="FS-Corporation", GIT_AUTHOR_EMAIL="review@fs-corporation.invalid",
@@ -72,11 +72,9 @@ def source(kind, key, company=None):
             return str(reg_path), reg_path.name or str(reg_path), f"{info.st_dev}:{info.st_ino}"
     if kind == "github_pat":
         data_dir = company.data_dir if company is not None else None
-        tok, _ = github_pat.get_github_pat(data_dir)
-        if tok:
-            meta = github_pat.inspect_pat_repo(key, data_dir=data_dir)
-            full_name = meta["full_name"]
-            return "https://github.com/" + full_name + ".git", full_name, str(meta["id"])
+        meta = github_pat.inspect_pat_repo(key, data_dir=data_dir)
+        full_name = meta["full_name"]
+        return "https://github.com/" + full_name + ".git", full_name, str(meta["id"])
     if kind == "github" and re.fullmatch("[0-9]+", key) and github_app.github_configured():
         repo = github_app.repo_by_id(key)
         name = repo.get("full_name", "")
@@ -155,7 +153,7 @@ def snapshot(company, item):
         branch = meta.get("default_branch") or "main"
         ref = f"refs/heads/{branch}"
         git(path, "fetch", "--no-tags", "--no-recurse-submodules", address, ref + ":refs/heads/base",
-            github_token=tok)
+            github_token=tok, allow_https=True)
         sha = git(path, "rev-parse", "refs/heads/base").strip()
         git(path, "symbolic-ref", "HEAD", "refs/heads/base")
         item.update(name=name, identity=identity, base=sha, head=sha, branch=branch)
@@ -248,7 +246,7 @@ def target(path, item, company=None):
     remote_pat = item["source"] == "github_pat"
     tok = github_pat.get_github_pat(company.data_dir if company is not None else None)[0] if remote_pat else None
     ref = f"refs/heads/{item['branch']}" if item.get("branch") else MAIN
-    refs = git(path, "ls-remote", "--refs", address, ref, github=remote_app, github_token=tok).split()
+    refs = git(path, "ls-remote", "--refs", address, ref, github=remote_app, github_token=tok, allow_https=remote_pat).split()
     if not refs or refs[0] not in (item["base"], item["head"]):
         raise ValueError("Stale main. Create a fresh assignment and review the new diff.")
     return address, (remote_app or remote_pat), refs[0]
