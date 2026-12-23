@@ -109,10 +109,13 @@ class ApiManagerBackend:
             from urllib.parse import urlsplit
             host = (urlsplit(self.base_url).hostname or "").lower()
             self._is_remote_http = host not in ("127.0.0.1", "localhost", "::1")
-        elif self.token and probe_health("127.0.0.1", 8000, timeout=0.35) is not None:
-            self.base_url = "http://127.0.0.1:8000"
-            self.mode = "http"
-            self._is_remote_http = False
+        elif self.token:
+            for candidate_port in range(8000, 8006):
+                if probe_health("127.0.0.1", candidate_port, timeout=0.35) is not None:
+                    self.base_url = f"http://127.0.0.1:{candidate_port}"
+                    self.mode = "http"
+                    self._is_remote_http = False
+                    break
 
     def close(self) -> None:
         if self._company is not None:
@@ -163,10 +166,23 @@ class ApiManagerBackend:
         return list_api_key_inventory(self.data_dir, extra_names=extra_names)
 
     def save_api_key(self, env_name: str, value: str) -> dict:
-        return set_local_secret(self.data_dir, env_name, value)
+        rec = set_local_secret(self.data_dir, env_name, value)
+        # Immediately notify a running local loopback control plane to hot-reload secrets.env
+        if self.mode == "http" and not self._is_remote_http and self.token:
+            try:
+                self._http("GET", "/api/v1/company/api-connection")
+            except Exception:
+                pass
+        return rec
 
     def delete_api_key(self, env_name: str) -> bool:
-        return delete_local_secret(self.data_dir, env_name)
+        deleted = delete_local_secret(self.data_dir, env_name)
+        if deleted and self.mode == "http" and not self._is_remote_http and self.token:
+            try:
+                self._http("GET", "/api/v1/company/api-connection")
+            except Exception:
+                pass
+        return deleted
 
     def test_api_key(self, env_name: str, *, provider: str | None = None, base_url: str | None = None) -> dict:
         load_local_secrets_into_env(self.data_dir)

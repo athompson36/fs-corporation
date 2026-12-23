@@ -140,7 +140,7 @@ class ManagedServer:
         company = Company(str(self.db_path))
         bootstrap_owner(company, self.token_path)
         company.bootstrap_starter_workspace("human-ceo")
-        app = create_app(company)
+        app = create_app(company, desktop_mode=(self.host in LOOPBACK_HOSTS))
 
         log_config = uvicorn.config.LOGGING_CONFIG.copy()
         if self.log_file is not None:
@@ -265,7 +265,9 @@ def _run_tk_window(
     tk.Label(card, text=f"Data folder: {data_dir}", font=(ui_font, 9), fg=muted, bg=card_bg, anchor="w", wraplength=410, justify="left").pack(fill="x", pady=(6, 2))
     tk.Label(card, text=f"Owner token file: {token_path}", font=(ui_font, 9), fg=muted, bg=card_bg, anchor="w", wraplength=410, justify="left").pack(fill="x")
 
-    notice_var = tk.StringVar(value="Paste your owner token into the CEO Desk prompt to authenticate.")
+    notice_var = tk.StringVar(
+        value="Local Desktop mode active — CEO Desk opens automatically with full owner access (no sign-in needed)."
+    )
     tk.Label(frame, textvariable=notice_var, font=(ui_font, 9), fg=muted, bg=bg, anchor="w", wraplength=430, justify="left").pack(fill="x", pady=(0, 10))
 
     def copy_token() -> None:

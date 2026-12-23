@@ -3,10 +3,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextvars
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -1371,11 +1375,17 @@ let fsTechAuthMode = { fstech_auth_enabled: false, authenticated: false };
 function refreshOwnerTokenStatus() {
   const status = document.getElementById('owner-token-status');
   const row = document.getElementById('owner-token-row');
+  if (fsTechAuthMode.auth_provider === 'local-desktop' || fsTechAuthMode.desktop_mode) {
+    if (row) row.hidden = true;
+    if (status) status.textContent = 'Local Desktop App · Owner Access (automatic on 127.0.0.1 — no sign-in or owner token needed).';
+    return;
+  }
   if (fsTechAuthMode.fstech_auth_enabled || window.__FSTECH_CORP_DEMO__) {
     if (row) row.hidden = true;
     if (status) status.textContent = 'Authenticated via fs-tech.io permissions — no owner key needed.';
     return;
   }
+  if (row) row.hidden = false;
   const has = !!(localStorage.getItem('ownerToken')||'').trim();
   if (status) status.textContent = has ? 'Owner token present in this browser.' : 'No owner token yet — paste from the secure copy, then Save.';
   const inp = document.getElementById('owner-token-input');
@@ -1393,6 +1403,11 @@ function applyAuthModeUi(mode) {
   const authed = Boolean(fsTechAuthMode.authenticated || window.__FSTECH_CORP_DEMO__);
   if (authed) {
     window.__FS_CORP_AUTH_READY__ = true;
+    if (fsTechAuthMode.auth_provider === 'local-desktop') {
+      // Drop any stale pasted token from a previous install so the HttpOnly desktop session cookie governs cleanly
+      try { localStorage.removeItem('ownerToken'); } catch (e) {}
+      headers = {};
+    }
     if (overlay) overlay.hidden = true;
   } else if (fsTechAuthMode.fstech_auth_enabled) {
     window.__FS_CORP_AUTH_READY__ = false;
@@ -1405,6 +1420,10 @@ function applyAuthModeUi(mode) {
     pill.textContent = 'FS-Tech.io · @' + (fsTechAuthMode.user.username || 'user') + ' · ' + roleLabel;
     pill.hidden = false;
     if (signOutBtn && !window.__FSTECH_CORP_DEMO__) signOutBtn.hidden = false;
+  } else if (pill && fsTechAuthMode.auth_provider === 'local-desktop') {
+    pill.textContent = 'Local Desktop · Owner';
+    pill.hidden = false;
+    if (signOutBtn) signOutBtn.hidden = true;
   } else if (pill) {
     pill.hidden = true;
     if (signOutBtn) signOutBtn.hidden = true;
@@ -3402,6 +3421,10 @@ async function load() {
       onOpenWorker: id => openWorkerCard(id),
       onInspectorToggle: () => { if (worldEngine && worldEngine.syncInspectorGrid) worldEngine.syncInspectorGrid(); },
       onShowHq: () => { if (worldEngine && worldEngine.resize3D) worldEngine.resize3D(); },
+      onApiConnectionChanged: () => {
+        if (settingsUi && settingsUi.refresh) settingsUi.refresh();
+        if (recruitingUi && recruitingUi.refresh) recruitingUi.refresh();
+      },
     });
   }
   if (window.FSRecruitingUI && !recruitingUi) {
@@ -4043,19 +4066,42 @@ def _json(data, code=200):
     return JSONResponse(status_code=code, content=data)
 
 
+DESKTOP_COOKIE_NAME = "fscorp_desktop_session"
+_DESKTOP_PROXY_HEADERS = (
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-real-ip",
+    "forwarded",
+    "cf-connecting-ip",
+)
+_LOOPBACK_CLIENT_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
+_LOOPBACK_HOST_NAMES = frozenset({"127.0.0.1", "::1", "localhost", "testserver"})
+
 _current_fstech_ident: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "_current_fstech_ident", default=None
 )
 _current_fstech_denied: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "_current_fstech_denied", default=None
 )
+_current_desktop_ident: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "_current_desktop_ident", default=None
+)
 
 
-def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClient | None = None) -> FastAPI:
+def create_app(
+    company: Company,
+    *,
+    rate_limit=None,
+    fstech_auth: FsTechAuthClient | None = None,
+    desktop_mode: bool = False,
+) -> FastAPI:
     app = FastAPI(title="FS-Corporation", version=__version__)
     app.state.company = company
     fstech_client = fstech_auth if fstech_auth is not None else FsTechAuthClient()
     app.state.fstech_auth = fstech_client
+    desktop_session_enabled = bool(desktop_mode) and not fstech_client.enabled
+    app.state.desktop_mode = desktop_session_enabled
+    _desktop_secret = secrets.token_bytes(32) if desktop_session_enabled else b""
     if ASSETS_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(ASSETS_DIR)), name="static")
     if rate_limit is None:
@@ -4103,6 +4149,125 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
             return None, None
         return fstech_client.verify_session(candidate, ceo_actor=company.ceo)
 
+    def _desktop_loopback_eligible(request: Request) -> bool:
+        """True only for direct loopback connections to a native local desktop server."""
+        if not desktop_session_enabled or fstech_client.enabled:
+            return False
+        for hdr in _DESKTOP_PROXY_HEADERS:
+            if request.headers.get(hdr):
+                return False
+        client_host = (request.client.host if request.client else "").strip().lower()
+        if client_host not in _LOOPBACK_CLIENT_HOSTS:
+            return False
+        raw_host = (request.headers.get("host") or "").strip()
+        if raw_host:
+            try:
+                host_name = (urlsplit(f"http://{raw_host}").hostname or "").strip().lower()
+            except ValueError:
+                return False
+        else:
+            host_name = (request.url.hostname or "").strip().lower()
+        return host_name in _LOOPBACK_HOST_NAMES
+
+    def _owner_token_hash() -> str | None:
+        row = company.db.execute(
+            "SELECT token_hash FROM identities WHERE principal_id=? AND kind='owner'",
+            (company.ceo,),
+        ).fetchone()
+        return str(row["token_hash"]) if row and row["token_hash"] else None
+
+    def _sign_desktop_sid(sid: str, owner_hash: str) -> str:
+        return hmac.new(
+            _desktop_secret,
+            f"v1:{sid}:{owner_hash}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+    def _mint_desktop_cookie() -> str | None:
+        if not desktop_session_enabled or not _desktop_secret:
+            return None
+        owner_hash = _owner_token_hash()
+        if not owner_hash:
+            return None
+        sid = secrets.token_urlsafe(24)
+        sig = _sign_desktop_sid(sid, owner_hash)
+        return f"v1.{sid}.{sig}"
+
+    def _verify_desktop_cookie(raw_cookie: str) -> bool:
+        if not desktop_session_enabled or not _desktop_secret or not raw_cookie:
+            return False
+        parts = raw_cookie.strip().split(".")
+        if len(parts) != 3 or parts[0] != "v1" or not parts[1] or not parts[2]:
+            return False
+        owner_hash = _owner_token_hash()
+        if not owner_hash:
+            return False
+        expected = _sign_desktop_sid(parts[1], owner_hash)
+        return hmac.compare_digest(parts[2], expected)
+
+    def _check_desktop_csrf(request: Request) -> str | None:
+        if request.method.upper() in ("GET", "HEAD", "OPTIONS"):
+            return None
+        sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        if sec_fetch and sec_fetch not in ("same-origin", "none"):
+            return "Cross-site request blocked for local desktop session."
+        origin = (request.headers.get("origin") or "").strip()
+        if origin:
+            try:
+                parsed_origin = urlsplit(origin)
+            except ValueError:
+                return "Invalid Origin header for local desktop session."
+            orig_host = (parsed_origin.hostname or "").strip().lower()
+            if orig_host not in _LOOPBACK_HOST_NAMES:
+                return "Cross-origin request blocked for local desktop session."
+            req_host = (request.headers.get("host") or "").strip().lower()
+            if req_host and parsed_origin.netloc.lower() != req_host:
+                return "Origin host/port mismatch for local desktop session."
+        return None
+
+    def _resolve_desktop_for_request(request: Request) -> tuple[dict | None, str | None]:
+        """Resolve an HttpOnly local desktop session cookie when running native desktop_mode."""
+        if not _desktop_loopback_eligible(request):
+            return None, None
+        raw_auth = request.headers.get("authorization") or ""
+        bearer = raw_auth.split(" ", 1)[1].strip() if raw_auth.lower().startswith("bearer ") else ""
+        if bearer and company.identity_for_token(bearer):
+            return None, None
+        cookie_tok = (request.cookies.get(DESKTOP_COOKIE_NAME) or "").strip()
+        if not _verify_desktop_cookie(cookie_tok):
+            return None, None
+        csrf_err = _check_desktop_csrf(request)
+        if csrf_err:
+            return None, csrf_err
+        return (
+            {
+                "principal_id": company.ceo,
+                "kind": "owner",
+                "scopes": ["*"],
+                "access_level": "admin",
+                "auth_provider": "local-desktop",
+            },
+            None,
+        )
+
+    def _attach_desktop_cookie_if_eligible(request: Request, resp: HTMLResponse) -> HTMLResponse:
+        if not _desktop_loopback_eligible(request):
+            return resp
+        resp.headers["Cache-Control"] = "no-store"
+        existing = (request.cookies.get(DESKTOP_COOKIE_NAME) or "").strip()
+        if not _verify_desktop_cookie(existing):
+            tok = _mint_desktop_cookie()
+            if tok:
+                resp.set_cookie(
+                    key=DESKTOP_COOKIE_NAME,
+                    value=tok,
+                    path="/",
+                    httponly=True,
+                    samesite="strict",
+                    secure=False,
+                )
+        return resp
+
     def principal(authorization: str | None = Header(default=None)):
         if authorization and authorization.lower().startswith("bearer "):
             raw_tok = authorization.split(" ", 1)[1].strip()
@@ -4113,6 +4278,9 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         fstech_ident = _current_fstech_ident.get()
         if fstech_ident:
             return fstech_ident
+        desktop_ident = _current_desktop_ident.get()
+        if desktop_ident:
+            return desktop_ident
         denied_reason = _current_fstech_denied.get()
         if denied_reason:
             raise HTTPException(status_code=403, detail=denied_reason)
@@ -4198,13 +4366,13 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         return None
 
     @app.get("/", response_class=HTMLResponse)
-    def desk_page():
-        return DESK_HTML
+    def desk_page(request: Request):
+        return _attach_desktop_cookie_if_eligible(request, HTMLResponse(DESK_HTML))
 
     @app.get("/desk", response_class=HTMLResponse)
-    def desk_page_alias():
+    def desk_page_alias(request: Request):
         # fs-dev Caddy serves the companion at /; /desk keeps the CEO desk reachable on HTTPS.
-        return DESK_HTML
+        return _attach_desktop_cookie_if_eligible(request, HTMLResponse(DESK_HTML))
 
     @app.get("/welcome", response_class=HTMLResponse)
     def welcome():
@@ -4328,11 +4496,14 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
                 ident = company.identity_for_token(raw_tok)
         if ident is None:
             ident = _current_fstech_ident.get()
+        if ident is None:
+            ident = _current_desktop_ident.get()
         if ident is not None:
             sess = _format_session_dict(ident)
             return {
                 "fstech_auth_enabled": fstech_client.enabled,
                 "fstech_public_url": fstech_client.public_url,
+                "desktop_mode": desktop_session_enabled,
                 "authenticated": True,
                 "auth_provider": sess["auth_provider"],
                 "principal_id": sess["principal_id"],
@@ -4343,6 +4514,7 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         return {
             "fstech_auth_enabled": fstech_client.enabled,
             "fstech_public_url": fstech_client.public_url,
+            "desktop_mode": desktop_session_enabled,
             "authenticated": False,
             "auth_provider": None,
             "denied_reason": _current_fstech_denied.get(),
@@ -6860,12 +7032,18 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
     async def enforce_rate_limit(request: Request, call_next):
         path = request.url.path
         fstech_ident, fstech_denied = (None, None)
+        desktop_ident, desktop_csrf_err = (None, None)
         if path.startswith("/api/"):
             fstech_ident, fstech_denied = _resolve_fstech_for_request(request)
+            if fstech_ident is None and fstech_denied is None:
+                desktop_ident, desktop_csrf_err = _resolve_desktop_for_request(request)
 
         tok_ident = _current_fstech_ident.set(fstech_ident)
         tok_denied = _current_fstech_denied.set(fstech_denied)
+        tok_desktop = _current_desktop_ident.set(desktop_ident)
         try:
+            if desktop_csrf_err:
+                return JSONResponse(status_code=403, content={"detail": desktop_csrf_err})
             # Defense-in-depth: strictly reject all mutations for fs-tech.io read-only sessions
             if (
                 fstech_ident
@@ -6907,6 +7085,8 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
             if rate_principal is None and fstech_ident:
                 fuser = fstech_ident.get("fstech_user") or {}
                 rate_principal = f"fstech:{fuser.get('username') or fstech_ident['principal_id']}"
+            if rate_principal is None and desktop_ident:
+                rate_principal = desktop_ident["principal_id"]
             if rate_principal:
                 allowed, retry_after = limiter.check_authenticated(rate_principal)
                 if not allowed:
@@ -6915,6 +7095,7 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         finally:
             _current_fstech_ident.reset(tok_ident)
             _current_fstech_denied.reset(tok_denied)
+            _current_desktop_ident.reset(tok_desktop)
 
     return app
 

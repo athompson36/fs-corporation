@@ -1,5 +1,15 @@
 # Current handoff
 
+## 2026-12-22 · 0.3.99 (ADR-088)
+
+- **Native Desktop Zero-Sign-In Loopback Session (`company/service.py`, `company/desktop_launcher.py`, `company/api_manager_app.py`, `assets/hq/desk-features.js`):**
+  - Installed macOS & Windows desktop builds (`ManagedServer` in `company/desktop_launcher.py`) now enable `desktop_mode=True` strictly on direct loopback (`127.0.0.1` / `localhost` / `::1`) when `FS_CORP_FSTECH_AUTH_URL` is unset and no reverse-proxy headers are present.
+  - Opening `/` or `/desk` issues an `HttpOnly; SameSite=Strict` HMAC-signed `fscorp_desktop_session` cookie bound to the owner's `token_hash` in SQLite (never exposing `owner.token` in cookies, URLs, or `localStorage`), so native desktop users never see a sign-in prompt or paste tokens.
+  - Raw unauthenticated `/api/v1/*` calls still fail closed (`401`), mutating desktop-cookie requests enforce `Sec-Fetch-Site` + loopback `Origin` CSRF checks (`403`), rotating `owner.token` immediately revokes prior cookies, and hosted/remote (`fs-dev`, `fs-tech.io`, `desktop_mode=False`) deployments remain completely unaffected.
+  - `ApiManagerBackend` now auto-discovers running loopback ports `8000..8005` and notifies the live control plane on `save_api_key()` / `delete_api_key()`, while CEO Desk clears stale `localStorage.ownerToken` in desktop mode and refreshes API connection/settings/recruiting automatically on focus.
+
+**Next task** — Perform native Windows x64 Setup/Portable installation verification on a clean Windows host and confirm live protected GitHub PR delivery against an owner-designated sandbox repository.
+
 ## 2026-12-22 · 0.3.98 (ADR-087)
 
 - **Gemini Retired-Model 404 Auto-Recovery & Boardroom Multi-Provider Failover (`company/model_provider.py`, `company/meetings.py`, `company/recruiting.py`, `company/core.py`):**

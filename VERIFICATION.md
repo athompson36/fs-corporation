@@ -1,5 +1,14 @@
 # Verification record
 
+## 0.3.99 · 2026-12-22
+
+- **691 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 in `.venv` (including 4 new tests in `tests/test_desktop_local_auth.py` covering zero-sign-in loopback desktop session cookies, immediate API Manager key detection, unauthenticated raw API `401` enforcement, `Sec-Fetch-Site` / `Origin` CSRF `403` protection, anti-proxy `X-Forwarded-*` fail-closed denial, owner token rotation invalidation, hosted/`fs-tech.io` non-issuance, and real `ManagedServer` + `ApiManagerBackend` end-to-end verification).
+- **Bundle link & JSON check**: `.venv/bin/python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `.venv/bin/python -m company.consultant` → 0 findings.
+- **JavaScript syntax & Companion PWA build**: `node --check` passed on `assets/hq/desk-features.js` and `DESK_HTML` inline script; `npm --prefix companion run build` (version lockstep **0.3.99**) built cleanly.
+- **Real Headless Chromium E2E (`e2e_v0399_desktop_zero_signin.mjs`)** against live `ManagedServer` + `ApiManagerBackend` with empty `localStorage` and zero cookies:
+  - Verified `/desk` boots immediately as **`Local Desktop · Owner`** with `#fstech-auth-overlay` hidden, `#owner-token-row` hidden, `localStorage.ownerToken === null`, `#ceo-keys-pill` displaying **`API Keys: GEMINI_API_KEY`**, Auto-Launch Studio displaying **`Connected: gemini → google-gemini`**, all owner controls enabled, SSE live stream connected, and **`0`** console, page, or HTTP errors.
+
 ## 0.3.98 · 2026-12-22
 
 - **687 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 in `.venv` (including new `tests/test_v0398_enhancements.py` covering Gemini 404 retired-model recovery + replacement-hint parsing, Boardroom multi-provider failover, persisted 4×4 hallway default floorplan & legacy starter auto-upgrade, 5-step Project Wizard preflight + launch, event-backed Office Metrics honesty, and Custom Department Builder charter + acyclic chain of command + auto-placed 3D room).

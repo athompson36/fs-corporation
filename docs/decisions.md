@@ -1823,6 +1823,18 @@ action to hire the best candidates for the minimum operating positions across al
 reliably on both fresh and upgraded databases, and a single click staffs all 14 core operating
 department head seats with top-ranked existing applicants and AI-generated Department Heads.
 
+### ADR-088 — Native Local Desktop Zero-Sign-In Loopback Session & Immediate API Manager Key Detection (v0.3.99)
+
+**Context.** Installed macOS and Windows desktop builds start a loopback-only FastAPI server (`company/desktop_launcher.py`) without `FS_CORP_FSTECH_AUTH_URL`. Previously, opening `http://127.0.0.1:8000/desk` landed with no `localStorage.ownerToken` and `#fstech-auth-overlay` hidden, while `#owner-token-row` sat inside the Governance tab — causing the CEO Desk to display `"API Keys: sign in"` / `"Sign in to check API Manager"` even after the user added an API key in the native API Manager app. `fs-tech.io` SSO is exclusively for the hosted live demo and should never be required on the native installed desktop app.
+
+**Decision.**
+- Add opt-in `desktop_mode: bool = False` to `create_app()`, enabled solely by `ManagedServer.start()` in `company/desktop_launcher.py` when bound strictly to loopback (`127.0.0.1`, `localhost`, `::1`) and `not fstech_client.enabled`.
+- Issue an `HttpOnly; SameSite=Strict` HMAC-SHA256 desktop session cookie (`fscorp_desktop_session`) bound to a per-process 256-bit secret and the current owner's `token_hash` in SQLite `identities` on `GET /` and `GET /desk` HTML navigations only (never on `/api/v1/*`, never behind proxy headers `X-Forwarded-*`/`CF-Connecting-IP`, and never embedding `owner.token`).
+- Enforce fail-closed `Sec-Fetch-Site` and loopback `Origin` CSRF validation on all cookie-authenticated mutations (`403`), preserve `401` on raw unauthenticated `/api/v1/*` requests, and invalidate existing desktop cookies immediately on `owner.token` rotation.
+- Display a clean `Local Desktop · Owner` pill in the CEO Desk Command Bar (hiding `#owner-token-row` and `#fstech-auth-overlay`, clearing any stale `localStorage.ownerToken`), expand `ApiManagerBackend` auto-discovery across loopback ports `8000..8005`, and ping `/api/v1/company/api-connection` on local key save/delete so changes appear immediately.
+
+**Consequences.** Version lockstepped at **0.3.99** (schema stays at Alembic `0031`). Installed macOS and Windows users open the desktop app and immediately use API Manager keys with zero sign-in friction, while hosted `fs-dev` and `fs-tech.io` Live Demo retain strict `fs-tech.io` RBAC/SSO boundaries.
+
 ### ADR-087 — Gemini Retired-Model Auto-Recovery, Guided Project Wizard, Seated 4×4 Hallway Campus, Hidden Edit Sidebar, Event-Backed Office Metrics & Custom Departments (v0.3.98)
 
 **Context.** Google Gemini retired `models/gemini-2.5-pro` for new users (HTTP 404 suggesting `models/gemini-3.8-flash`), causing Boardroom continuation turns to fail when `google-gemini` remained pinned to `gemini-2.5-pro`. Meanwhile, setting up projects required hopping across five separate accordions, text fields lacked inline hover guidance/examples, the 4×4 hallway layout was presentation-only (snapping back to 8×6 in Architect mode), 3D workers stood upright instead of sitting at desks/conference chairs, HQ edit controls cluttered the live canvas, operators lacked event-backed Harmony/Efficiency metrics across Office/Department/Individual scopes, and custom departments could not store rich charter context, rules, goals, or chain of command.

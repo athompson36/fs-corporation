@@ -1721,12 +1721,21 @@
         state.apiConnected = false;
         if (badge) {
           badge.className = 'desk-badge neutral';
-          badge.textContent = 'Sign in to check API Manager';
+          badge.textContent = 'Connect owner token to check API Manager';
         }
-        if (keyPill) keyPill.textContent = 'API Keys: sign in';
+        if (keyPill) {
+          keyPill.textContent = 'API Keys: unlock Desk';
+          keyPill.style.cursor = 'pointer';
+          keyPill.title = 'Click to open Owner Token / Sign-In settings';
+          keyPill.onclick = () => navigateToSection('pairing');
+        }
         syncScopeGates();
         return;
       }
+      const prevSig = JSON.stringify({
+        connected: state.apiConnected,
+        keys: ((state.apiConnection && state.apiConnection.active_keys) || []).map((k) => k.name),
+      });
       try {
         const conn = await apiJson('/api/v1/company/api-connection');
         state.apiConnection = conn;
@@ -1745,12 +1754,22 @@
             : conn.connected
               ? `API: ${(conn.providers || []).join(', ')}`
               : 'API Keys: none configured';
+          keyPill.style.cursor = 'pointer';
+          keyPill.title = 'Open Agent APIs & Limits';
+          keyPill.onclick = () => navigateToSection('agent-routing');
+        }
+        const nextSig = JSON.stringify({
+          connected: state.apiConnected,
+          keys: (conn.active_keys || []).map((k) => k.name),
+        });
+        if (prevSig !== nextSig && typeof opts.onApiConnectionChanged === 'function') {
+          opts.onApiConnectionChanged(conn);
         }
       } catch (_) {
         state.apiConnected = false;
         if (badge) {
           badge.className = 'desk-badge neutral';
-          badge.textContent = 'Sign in to check API Manager';
+          badge.textContent = 'Check API Manager connection';
         }
       }
       syncScopeGates();

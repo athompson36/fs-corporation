@@ -2,6 +2,12 @@
 
 A milestone is complete only when its acceptance conditions are met and the handoff reflects actual behavior. Continue locally through unblocked tasks; obtain missing live configuration only when needed. This file is the authoritative nested backlog. Do not invent a parallel product.
 
+## 0.3.99 · Zero-sign-in native desktop loopback session & immediate API Manager detection
+
+- [x] Issue an `HttpOnly; SameSite=Strict` HMAC-signed loopback desktop session cookie (`fscorp_desktop_session`, bound to current owner identity hash, never exposing `owner.token`) on `GET /` & `GET /desk` strictly when `desktop_mode=True` on direct loopback without proxy headers or `fs-tech.io` SSO (ADR-088).
+- [x] Enforce strict `Sec-Fetch-Site` / loopback `Origin` CSRF guards on cookie-authenticated mutations, keep raw unauthenticated `/api/v1/*` requests failing closed with `401`, and immediately invalidate sessions on `owner.token` rotation.
+- [x] Enable `desktop_mode=True` in `ManagedServer` (`company/desktop_launcher.py`), scan loopback ports `8000..8005` + live hot-reload ping in `ApiManagerBackend`, and refresh Desk Settings/Recruiting immediately when API Manager keys change.
+
 ## 0.3.98 · Gemini 404 recovery, guided Project Wizard, 4×4 seated campus, edit sidebar, office metrics & custom departments
 
 - [x] Auto-recover retired Gemini model IDs (`404` replacement hint + live `/v1beta/models` filtering), multi-provider Boardroom failover, and one-click `POST /api/v1/model-profiles/repair-retired` profile repair (ADR-087).
