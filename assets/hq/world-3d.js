@@ -236,10 +236,16 @@
           const signature = [cols,rows,home.id,home.grid_x,home.grid_y,table.id,table.grid_x,table.grid_y,slot].join('/');
           let trip = journeys.get(id);
           if (trip?.signature !== signature) {
-            trip = {signature, distance:0, points:global.FSCampus.route(state.rooms,cols,rows,home,table,slot)};
-            trip.total = trip.points.slice(1).reduce((sum,[x,z],i) =>
-              sum + Math.hypot(x-trip.points[i][0],z-trip.points[i][1]),0);
-            journeys.set(id,trip);
+            trip = {
+              signature,
+              distance: 0,
+              slot,
+              seatFacing: global.FSCampus.seatFacing ? global.FSCampus.seatFacing(slot) : 'north',
+              points: global.FSCampus.route(state.rooms, cols, rows, home, table, slot),
+            };
+            trip.total = trip.points.slice(1).reduce((sum, [x, z], i) =>
+              sum + Math.hypot(x - trip.points[i][0], z - trip.points[i][1]), 0);
+            journeys.set(id, trip);
           }
           trip.home = home.id;
           trip.table = table.id;
@@ -412,8 +418,11 @@
         bx(px - 0.08, 0.36, pz - 0.08, px + 0.08, 0.48, pz + 0.08, '#059669', { topColor: '#6ee7b7' });
       };
 
-      // Ergonomic office chair (pedestal + seat + backrest)
-      const addChair = (chx, chz, backSide) => {
+      // Ergonomic office chair (pedestal + seat + backrest) — also registers exact seat anchor
+      const seats = [];
+      const OPP_FACING = { north: 'south', south: 'north', east: 'west', west: 'east' };
+      const addChair = (chx, chz, backSide, seatKind) => {
+        seats.push({ x: chx, z: chz, facing: OPP_FACING[backSide] || 'north', kind: seatKind || 'desk' });
         bx(chx - 0.05, 0, chz - 0.05, chx + 0.05, 0.12, chz + 0.05, '#0f172a');
         bx(chx - 0.11, 0.12, chz - 0.11, chx + 0.11, 0.18, chz + 0.11, '#334155', { topColor: '#475569' });
         if (backSide === 'north') {
@@ -475,10 +484,14 @@
           const holoH = 0.44 + Math.sin(t * 2.5) * 0.04;
           bx(cx - 0.11, holoH, cz - 0.11, cx + 0.11, holoH + 0.20, cz + 0.11, '#38bdf8', { unlit: true, alpha: 0.48, stroke: '#bae6fd', strokeW: 1.0 });
         }
-        addChair(cx - w * 0.16, cz - d * 0.30, 'north');
-        addChair(cx + w * 0.16, cz - d * 0.30, 'north');
-        addChair(cx - w * 0.16, cz + d * 0.30, 'south');
-        addChair(cx + w * 0.16, cz + d * 0.30, 'south');
+        addChair(cx - w * 0.16, cz + d * 0.28, 'south', 'conference');
+        addChair(cx + w * 0.16, cz + d * 0.28, 'south', 'conference');
+        addChair(cx - w * 0.16, cz - d * 0.28, 'north', 'conference');
+        addChair(cx + w * 0.16, cz - d * 0.28, 'north', 'conference');
+        if (w > d * 1.35) {
+          addChair(cx - w * 0.36, cz, 'west', 'conference');
+          addChair(cx + w * 0.36, cz, 'east', 'conference');
+        }
         addPlant(x0 + 0.20, z0 + 0.22);
         addLamp(x1 - 0.20, z0 + 0.22);
         addWallBoard(cx - w * 0.24, cx + w * 0.24, z0 + 0.06);
@@ -567,10 +580,20 @@
           skipBottom: true,
         });
       }
+      return seats;
     }
 
     function add3DWorker(polys, worker, wx, wy, wz, basis, activeKind, t, optsW) {
       const ow = optsW || {};
+      const isSeated = Boolean(ow.seated && !ow.isMoving);
+      const facing = ow.facing || 'north';
+      const dirMap = {
+        north: { fx: 0, fz: -1, rx: 1, rz: 0 },
+        south: { fx: 0, fz: 1, rx: -1, rz: 0 },
+        east:  { fx: 1, fz: 0, rx: 0, rz: 1 },
+        west:  { fx: -1, fz: 0, rx: 0, rz: -1 },
+      };
+      const dir = dirMap[facing] || dirMap.north;
       const hasSprite = !!(worker.sprite && worker.sprite.palette);
       const pal = hasSprite ? (SPRITE_COLORS[worker.sprite.palette] || SPRITE_COLORS.cosmic) : null;
       const bodyType = (worker.sprite && worker.sprite.body) || 'round';
@@ -578,10 +601,11 @@
       const isHovered = state.hoveredWorkerId === worker.employee_id;
       const isSelected = state.selectedWorkerId === worker.employee_id;
       const phase = t * 3.8 + wx * 2.7 + wz * 1.9;
-      const idleBreath = state.reducedMotion ? 0 : Math.sin(phase * 0.55) * 0.016;
-      const bob = (activeKind && !state.reducedMotion) ? Math.sin(phase) * 0.035 : idleBreath;
-      const armSwing = state.reducedMotion ? 0 : (activeKind ? Math.sin(phase * 1.9) * 0.05 : Math.sin(phase * 0.45) * 0.015);
+      const idleBreath = state.reducedMotion ? 0 : Math.sin(phase * 0.55) * (isSeated ? 0.010 : 0.016);
+      const bob = (activeKind && !state.reducedMotion) ? Math.sin(phase) * (isSeated ? 0.018 : 0.035) : idleBreath;
+      const armSwing = state.reducedMotion ? 0 : (activeKind ? Math.sin(phase * 2.4) * 0.045 : Math.sin(phase * 0.65) * 0.018);
       const legStride = (ow.isMoving && !state.reducedMotion) ? Math.sin(phase * 2.1) * 0.055 : 0;
+      const seatDrop = isSeated ? -0.07 : 0;
 
       // Ground contact shadow + luminous selection/hover/activity ring
       pushBox(polys, wx - 0.18, wy + 0.004, wz - 0.16, wx + 0.18, wy + 0.016, wz + 0.16, '#020617', {
@@ -602,26 +626,45 @@
 
       if (!hasSprite) {
         // Honest neutral wireframe placeholder silhouette when no sprite is set
-        pushBox(polys, wx - 0.14, wy + 0.04 + bob, wz - 0.11, wx + 0.14, wy + 0.48 + bob, wz + 0.11, '#64748b', {
+        pushBox(polys, wx - 0.14, wy + 0.08 + seatDrop + bob, wz - 0.11, wx + 0.14, wy + 0.48 + seatDrop + bob, wz + 0.11, '#64748b', {
           basis, alpha: 0.45, stroke: isSelected ? '#ffffff' : '#cbd5e1', strokeW: 1.0, workerId: worker.employee_id,
         });
-        pushBox(polys, wx - 0.11, wy + 0.50 + bob, wz - 0.11, wx + 0.11, wy + 0.72 + bob, wz + 0.11, '#94a3b8', {
+        pushBox(polys, wx - 0.11, wy + 0.50 + seatDrop + bob, wz - 0.11, wx + 0.11, wy + 0.72 + seatDrop + bob, wz + 0.11, '#94a3b8', {
           basis, alpha: 0.52, stroke: isSelected ? '#ffffff' : '#e2e8f0', strokeW: 1.0, workerId: worker.employee_id,
         });
       } else {
-        // Articulated twin legs
-        pushBox(polys, wx - 0.11, wy + 0.02, wz - 0.06 + legStride, wx - 0.02, wy + 0.25, wz + 0.06 + legStride, '#0f172a', {
-          basis, topColor: '#1e293b', workerId: worker.employee_id,
-        });
-        pushBox(polys, wx + 0.02, wy + 0.02, wz - 0.06 - legStride, wx + 0.11, wy + 0.25, wz + 0.06 - legStride, '#0f172a', {
-          basis, topColor: '#1e293b', workerId: worker.employee_id,
-        });
+        if (isSeated) {
+          // Seated articulated legs: horizontal thighs projecting forward toward desk/table + vertical shins tucked underneath
+          const kneeX = wx + dir.fx * 0.15;
+          const kneeZ = wz + dir.fz * 0.15;
+          const thX0 = Math.min(wx, kneeX) - (dir.fx === 0 ? 0.11 : 0.04);
+          const thX1 = Math.max(wx, kneeX) + (dir.fx === 0 ? 0.11 : 0.04);
+          const thZ0 = Math.min(wz, kneeZ) - (dir.fz === 0 ? 0.11 : 0.04);
+          const thZ1 = Math.max(wz, kneeZ) + (dir.fz === 0 ? 0.11 : 0.04);
+          pushBox(polys, thX0, wy + 0.16, thZ0, thX1, wy + 0.24, thZ1, '#0f172a', {
+            basis, topColor: '#1e293b', workerId: worker.employee_id,
+          });
+          // Lower shins dropping vertically from knees to floor under desk/table
+          pushBox(polys, kneeX - 0.09, wy + 0.02, kneeZ - 0.06, kneeX + 0.09, wy + 0.18, kneeZ + 0.06, '#0f172a', {
+            basis, topColor: '#1e293b', workerId: worker.employee_id,
+          });
+        } else {
+          // Upright walking / standing articulated twin legs
+          pushBox(polys, wx - 0.11, wy + 0.02, wz - 0.06 + legStride, wx - 0.02, wy + 0.25, wz + 0.06 + legStride, '#0f172a', {
+            basis, topColor: '#1e293b', workerId: worker.employee_id,
+          });
+          pushBox(polys, wx + 0.02, wy + 0.02, wz - 0.06 - legStride, wx + 0.11, wy + 0.25, wz + 0.06 - legStride, '#0f172a', {
+            basis, topColor: '#1e293b', workerId: worker.employee_id,
+          });
+        }
 
+        const torsoY0 = wy + 0.25 + seatDrop + bob;
+        const torsoY1 = wy + 0.58 + seatDrop + bob;
         // Torso sculpted by sprite body style (tailored / labcoat / hoodie / smock / square / round)
         const torsoW = bodyType === 'square' ? 0.18 : bodyType === 'tailored' ? 0.165 : 0.155;
         const torsoCol = bodyType === 'labcoat' ? '#e2e8f0' : pal.outfit;
         const torsoTop = bodyType === 'labcoat' ? '#ffffff' : pal.accent;
-        pushBox(polys, wx - torsoW, wy + 0.25 + bob, wz - 0.11, wx + torsoW, wy + 0.58 + bob, wz + 0.11, torsoCol, {
+        pushBox(polys, wx - torsoW, torsoY0, wz - 0.11, wx + torsoW, torsoY1, wz + 0.11, torsoCol, {
           basis,
           topColor: torsoTop,
           stroke: isSelected ? '#ffffff' : isHovered ? '#bae6fd' : 'rgba(255,255,255,0.2)',
@@ -629,94 +672,118 @@
           workerId: worker.employee_id,
         });
 
-        // Inner lapel/tie or hoodie accent on chest front (+Z)
+        // Inner lapel/tie or hoodie accent oriented along facing side
+        const frontOffX = dir.fx * 0.115;
+        const frontOffZ = dir.fz * 0.115;
         if (bodyType === 'tailored' || bodyType === 'labcoat') {
-          pushBox(polys, wx - 0.045, wy + 0.34 + bob, wz + 0.105, wx + 0.045, wy + 0.56 + bob, wz + 0.125, pal.accent, {
+          pushBox(polys, wx + frontOffX - 0.04, torsoY0 + 0.09, wz + frontOffZ - 0.04, wx + frontOffX + 0.04, torsoY1 - 0.02, wz + frontOffZ + 0.04, pal.accent, {
             basis, unlit: false, workerId: worker.employee_id,
           });
         } else if (bodyType === 'varsity') {
-          pushBox(polys,wx-.16,wy+.28+bob,wz-.115,wx+.16,wy+.32+bob,wz+.115,pal.accent,{basis});
-          pushBox(polys,wx-.01,wy+.32+bob,wz+.11,wx+.01,wy+.56+bob,wz+.12,pal.hair,{basis});
+          pushBox(polys, wx - 0.16, torsoY0 + 0.03, wz - 0.115, wx + 0.16, torsoY0 + 0.07, wz + 0.115, pal.accent, { basis, workerId: worker.employee_id });
         } else if (bodyType === 'hoodie') {
-          pushBox(polys, wx - 0.12, wy + 0.53 + bob, wz - 0.125, wx + 0.12, wy + 0.61 + bob, wz - 0.04, shadeHex(pal.outfit, 0.82), {
+          pushBox(polys, wx - 0.12, torsoY1 - 0.05, wz - 0.125, wx + 0.12, torsoY1 + 0.03, wz - 0.04, shadeHex(pal.outfit, 0.82), {
             basis, workerId: worker.employee_id,
           });
         }
 
-        // Articulated Left & Right Arms (animated typing / gesturing / walking)
-        pushBox(polys, wx - torsoW - 0.075, wy + 0.30 + bob + armSwing, wz - 0.06, wx - torsoW - 0.005, wy + 0.55 + bob + armSwing * 0.4, wz + 0.06, torsoCol, {
-          basis, topColor: pal.accent, workerId: worker.employee_id,
-        });
-        pushBox(polys, wx + torsoW + 0.005, wy + 0.30 + bob - armSwing, wz - 0.06, wx + torsoW + 0.075, wy + 0.55 + bob - armSwing * 0.4, wz + 0.06, torsoCol, {
-          basis, topColor: pal.accent, workerId: worker.employee_id,
-        });
+        // Articulated Left & Right Arms: angled forward toward desk/table when seated, swinging when walking
+        if (isSeated) {
+          const reachX = dir.fx * 0.16;
+          const reachZ = dir.fz * 0.16;
+          const sideX = dir.rx * (torsoW + 0.03);
+          const sideZ = dir.rz * (torsoW + 0.03);
+          const lArmX = wx - sideX + reachX * 0.5;
+          const lArmZ = wz - sideZ + reachZ * 0.5;
+          const rArmX = wx + sideX + reachX * 0.5;
+          const rArmZ = wz + sideZ + reachZ * 0.5;
+          const spanX = Math.abs(dir.fx) ? 0.12 : 0.05;
+          const spanZ = Math.abs(dir.fz) ? 0.12 : 0.05;
+          pushBox(polys, lArmX - spanX, torsoY0 + 0.08 + armSwing * 0.6, lArmZ - spanZ, lArmX + spanX, torsoY0 + 0.20 + armSwing * 0.6, lArmZ + spanZ, torsoCol, {
+            basis, topColor: pal.accent, workerId: worker.employee_id,
+          });
+          pushBox(polys, rArmX - spanX, torsoY0 + 0.08 - armSwing * 0.6, rArmZ - spanZ, rArmX + spanX, torsoY0 + 0.20 - armSwing * 0.6, rArmZ + spanZ, torsoCol, {
+            basis, topColor: pal.accent, workerId: worker.employee_id,
+          });
+        } else {
+          pushBox(polys, wx - torsoW - 0.075, torsoY0 + 0.05 + armSwing, wz - 0.06, wx - torsoW - 0.005, torsoY1 - 0.03 + armSwing * 0.4, wz + 0.06, torsoCol, {
+            basis, topColor: pal.accent, workerId: worker.employee_id,
+          });
+          pushBox(polys, wx + torsoW + 0.005, torsoY0 + 0.05 - armSwing, wz - 0.06, wx + torsoW + 0.075, torsoY1 - 0.03 - armSwing * 0.4, wz + 0.06, torsoCol, {
+            basis, topColor: pal.accent, workerId: worker.employee_id,
+          });
+        }
 
         // Glowing badge pin if equipped
         if (acc.badge) {
           const badgeCol = acc.badge === 'qc-shield' ? '#34d399' : acc.badge === 'executive' ? '#fbbf24' : '#38bdf8';
-          pushBox(polys, wx + 0.05, wy + 0.44 + bob, wz + 0.11, wx + 0.12, wy + 0.51 + bob, wz + 0.135, badgeCol, {
+          pushBox(polys, wx + 0.05, torsoY0 + 0.19, wz + 0.11, wx + 0.12, torsoY0 + 0.26, wz + 0.135, badgeCol, {
             basis, unlit: true, workerId: worker.employee_id,
           });
         }
 
+        const headY0 = torsoY1 + 0.01;
         // Expressive 3D Head + Sculpted Hair Crown
-        pushBox(polys, wx - 0.115, wy + 0.59 + bob, wz - 0.11, wx + 0.115, wy + 0.81 + bob, wz + 0.11, pal.skin, {
+        pushBox(polys, wx - 0.115, headY0, wz - 0.11, wx + 0.115, headY0 + 0.22, wz + 0.11, pal.skin, {
           basis, topColor: pal.hair, stroke: isSelected ? '#ffffff' : null, workerId: worker.employee_id,
         });
-        pushBox(polys, wx - 0.122, wy + 0.76 + bob, wz - 0.118, wx + 0.122, wy + 0.84 + bob, wz + 0.10, pal.hair, {
+        pushBox(polys, wx - 0.122, headY0 + 0.17, wz - 0.118, wx + 0.122, headY0 + 0.25, wz + 0.10, pal.hair, {
           basis, topColor: shadeHex(pal.hair, 1.25), workerId: worker.employee_id,
         });
 
-        // 3D Eyewear Accessories
+        // 3D Eyewear Accessories oriented along facing side
+        const eyeX = wx + dir.fx * 0.11;
+        const eyeZ = wz + dir.fz * 0.11;
         if (acc.eyewear === 'visor') {
-          pushBox(polys, wx - 0.125, wy + 0.67 + bob, wz + 0.095, wx + 0.125, wy + 0.74 + bob, wz + 0.135, '#22d3ee', {
+          const vwX = dir.fx === 0 ? 0.125 : 0.025;
+          const vwZ = dir.fz === 0 ? 0.125 : 0.025;
+          pushBox(polys, eyeX - vwX, headY0 + 0.08, eyeZ - vwZ, eyeX + vwX, headY0 + 0.15, eyeZ + vwZ, '#22d3ee', {
             basis, unlit: true, alpha: 0.94, workerId: worker.employee_id,
           });
         } else if (acc.eyewear === 'glasses' || acc.eyewear === 'safety-goggles') {
           const gCol = acc.eyewear === 'safety-goggles' ? '#34d399' : '#e2e8f0';
-          pushBox(polys, wx - 0.105, wy + 0.67 + bob, wz + 0.105, wx - 0.015, wy + 0.73 + bob, wz + 0.128, gCol, {
-            basis, unlit: true, alpha: 0.85, workerId: worker.employee_id,
-          });
-          pushBox(polys, wx + 0.015, wy + 0.67 + bob, wz + 0.105, wx + 0.105, wy + 0.73 + bob, wz + 0.128, gCol, {
+          const vwX = dir.fx === 0 ? 0.10 : 0.02;
+          const vwZ = dir.fz === 0 ? 0.10 : 0.02;
+          pushBox(polys, eyeX - vwX, headY0 + 0.08, eyeZ - vwZ, eyeX + vwX, headY0 + 0.14, eyeZ + vwZ, gCol, {
             basis, unlit: true, alpha: 0.85, workerId: worker.employee_id,
           });
         } else if (acc.eyewear === 'monocle') {
-          pushBox(polys, wx + 0.02, wy + 0.67 + bob, wz + 0.108, wx + 0.10, wy + 0.73 + bob, wz + 0.132, '#fbbf24', {
+          pushBox(polys, eyeX + 0.02, headY0 + 0.08, eyeZ - 0.02, eyeX + 0.09, headY0 + 0.14, eyeZ + 0.04, '#fbbf24', {
             basis, unlit: true, workerId: worker.employee_id,
           });
         }
 
         // 3D Headwear Accessories
         if (acc.headwear === 'headset') {
-          pushBox(polys, wx - 0.145, wy + 0.65 + bob, wz - 0.04, wx - 0.112, wy + 0.76 + bob, wz + 0.04, '#38bdf8', {
+          pushBox(polys, wx - 0.145, headY0 + 0.06, wz - 0.04, wx - 0.112, headY0 + 0.17, wz + 0.04, '#38bdf8', {
             basis, unlit: true, workerId: worker.employee_id,
           });
-          pushBox(polys, wx + 0.112, wy + 0.65 + bob, wz - 0.04, wx + 0.145, wy + 0.76 + bob, wz + 0.04, '#38bdf8', {
+          pushBox(polys, wx + 0.112, headY0 + 0.06, wz - 0.04, wx + 0.145, headY0 + 0.17, wz + 0.04, '#38bdf8', {
             basis, unlit: true, workerId: worker.employee_id,
           });
-          pushBox(polys, wx - 0.13, wy + 0.83 + bob, wz - 0.025, wx + 0.13, wy + 0.87 + bob, wz + 0.025, '#0ea5e9', {
+          pushBox(polys, wx - 0.13, headY0 + 0.24, wz - 0.025, wx + 0.13, headY0 + 0.28, wz + 0.025, '#0ea5e9', {
             basis, workerId: worker.employee_id,
           });
         } else if (acc.headwear === 'fedora') {
-          pushBox(polys,wx-.19,wy+.81+bob,wz-.17,wx+.19,wy+.84+bob,wz+.17,pal.accent,{basis});
-          pushBox(polys,wx-.12,wy+.84+bob,wz-.11,wx+.12,wy+.95+bob,wz+.11,pal.hair,{basis});
+          pushBox(polys, wx - 0.19, headY0 + 0.22, wz - 0.17, wx + 0.19, headY0 + 0.25, wz + 0.17, pal.accent, { basis, workerId: worker.employee_id });
+          pushBox(polys, wx - 0.12, headY0 + 0.25, wz - 0.11, wx + 0.12, headY0 + 0.36, wz + 0.11, pal.hair, { basis, workerId: worker.employee_id });
         } else if (acc.headwear === 'beret') {
-          pushBox(polys, wx - 0.14, wy + 0.82 + bob, wz - 0.12, wx + 0.15, wy + 0.90 + bob, wz + 0.10, '#f472b6', {
+          pushBox(polys, wx - 0.14, headY0 + 0.23, wz - 0.12, wx + 0.15, headY0 + 0.31, wz + 0.10, '#f472b6', {
             basis, topColor: '#fbcfe8', workerId: worker.employee_id,
           });
         } else if (acc.headwear === 'hardhat') {
-          pushBox(polys, wx - 0.14, wy + 0.81 + bob, wz - 0.14, wx + 0.14, wy + 0.92 + bob, wz + 0.14, '#facc15', {
+          pushBox(polys, wx - 0.14, headY0 + 0.22, wz - 0.14, wx + 0.14, headY0 + 0.33, wz + 0.14, '#facc15', {
             basis, topColor: '#fef08a', workerId: worker.employee_id,
           });
         } else if (acc.headwear === 'cap' || acc.headwear === 'beanie') {
           const capCol = acc.headwear === 'beanie' ? pal.accent : '#1e293b';
-          pushBox(polys, wx - 0.13, wy + 0.81 + bob, wz - 0.12, wx + 0.13, wy + 0.90 + bob, wz + 0.15, capCol, {
+          pushBox(polys, wx - 0.13, headY0 + 0.22, wz - 0.12, wx + 0.13, headY0 + 0.31, wz + 0.15, capCol, {
             basis, topColor: pal.accent, workerId: worker.employee_id,
           });
         }
       }
 
-      const headProj = project(wx, wy + 0.56 + bob, wz, basis);
+      const headProj = project(wx, wy + 0.56 + seatDrop + bob, wz, basis);
       if (headProj) {
         state.workerHits.push({
           worker,
@@ -730,7 +797,7 @@
           activeKind,
         });
       }
-      const topProj = project(wx, wy + 1.04 + bob, wz, basis);
+      const topProj = project(wx, wy + 1.00 + seatDrop + bob, wz, basis);
       if (topProj) {
         state.workerTags.push({
           worker,
@@ -921,8 +988,8 @@
         }
       }
 
-      // Recessed slate corridors, inset guidance lights and illuminated door thresholds.
-      if (!state.architectMode && state.rooms.length) {
+      // Recessed slate corridors, inset guidance lights and illuminated door thresholds (always visible in 4x4 hallway plans!).
+      if (state.rooms.length) {
         for (let row=0; row<=rows; row++) {
           const z = (row-rows/2)*CELL_SIZE;
           pushBox(polys,-halfWWorld+.48,.01,z-.43,halfWWorld-.48,.07,z+.43,'#20354e',
@@ -967,14 +1034,17 @@
 
       for (const item of renderList) {
         const r = item.room;
-        const pad = state.architectMode ? 0.14 : 0.43;
+        const pad = 0.43;
         const c0 = cellToWorld(r.grid_x || 0, r.grid_y || 0, cols, rows);
         const c1 = cellToWorld((r.grid_x || 0) + (r.width || 1), (r.grid_y || 0) + (r.height || 1), cols, rows);
         const x0 = c0.x + pad, z0 = c0.z + pad;
         const x1 = c1.x - pad, z1 = c1.z - pad;
         const cx = (x0 + x1) * 0.5;
         const cz = (z0 + z1) * 0.5;
-        const pal = paletteForRoom(r.room_type);
+        const basePal = paletteForRoom(r.room_type);
+        const pal = (r.department && r.department.accent_color)
+          ? { ...basePal, accent: r.department.accent_color }
+          : basePal;
         const isPlanned = r.status === 'planned';
         const isDormant = r.status === 'inactive' || (r.department && r.department.status === 'dormant');
         const isSelected = state.selectedRoomId === r.id;
@@ -1053,16 +1123,17 @@
         const hasMeeting = sessions.some(s => s.kind === 'meeting') || [...journeys.values()].some(j => j.table === r.id && !j.returning);
         const hasWork = sessions.some(s => s.kind === 'work' || s.kind === 'review');
 
-        // 3D Procedural Room Furniture & Real-Time Holographic Fixtures
+        // 3D Procedural Room Furniture & Real-Time Holographic Fixtures (returns exact desk/conference seat anchors!)
+        let roomSeats = [];
         if (state.showFurniture && !isPlanned) {
-          addRoomFurniture(polys, roomKindKey(r.room_type), x0 + 0.12, z0 + 0.12, x1 - 0.12, z1 - 0.12, 0.14, pal, basis, state.time, {
+          roomSeats = addRoomFurniture(polys, roomKindKey(r.room_type), x0 + 0.12, z0 + 0.12, x1 - 0.12, z1 - 0.12, 0.14, pal, basis, state.time, {
             isZoomed: isZoomedRoom,
             hasMeeting,
             hasWork,
-          });
+          }) || [];
         }
 
-        // Articulated 3D Worker Avatars (strictly from persisted r.workers, reacting live to confirmed meetings & work)
+        // Articulated 3D Worker Avatars: seated at desk chairs when working & around conference table during meetings!
         if (state.showWorkers && Array.isArray(r.workers) && r.workers.length) {
           const shown = r.workers.filter((w,i) => i<8 || journeys.has(w.employee_id));
           shown.forEach((worker, idx) => {
@@ -1070,26 +1141,38 @@
             if (trip) {
               if (trip.home !== r.id) return;
               const point = global.FSCampus.position(trip.points, trip.distance);
-              add3DWorker(polys,worker,point.x,.14,point.z,basis,trip.returning ? null : 'meeting',state.time,{
-                isZoomedRoom: state.zoomedRoomId === trip.table, isMoving:point.moving,
+              const seatedAtTable = !point.moving && !trip.returning;
+              add3DWorker(polys, worker, point.x, 0.14, point.z, basis, trip.returning ? null : 'meeting', state.time, {
+                isZoomedRoom: state.zoomedRoomId === trip.table,
+                isMoving: point.moving,
+                seated: seatedAtTable,
+                facing: seatedAtTable ? (trip.seatFacing || 'north') : 'north',
               });
               return;
             }
-            const baseAngle = (idx / Math.max(1, shown.length)) * Math.PI * 2 + 0.55;
             const actKind = state.activityByWorker.get(worker.employee_id) || (hasWork ? 'work' : null);
-            // Gather closer around conference center during live meetings; subtle real-time movement when zoomed or working
-            const radScale = hasMeeting ? 0.20 : 0.28;
-            const radX = Math.min((x1 - x0) * radScale, hasMeeting ? 0.44 : 0.64);
-            const radZ = Math.min((z1 - z0) * radScale, hasMeeting ? 0.44 : 0.64);
-            const wander = (!state.reducedMotion && (isZoomedRoom || actKind))
-              ? Math.sin(state.time * 0.55 + idx * 1.9) * 0.08
-              : 0;
-            const wx = shown.length === 1 ? cx + wander : cx + Math.cos(baseAngle + wander * 0.6) * radX;
-            const wz = shown.length === 1 ? cz + 0.22 + wander * 0.5 : cz + Math.sin(baseAngle + wander * 0.6) * radZ;
-            add3DWorker(polys, worker, wx, 0.14, wz, basis, actKind, state.time, {
-              isZoomedRoom,
-              isMoving: Math.abs(wander) > 0.025,
-            });
+            const seat = roomSeats[idx];
+            if (seat) {
+              add3DWorker(polys, worker, seat.x, 0.14, seat.z, basis, actKind, state.time, {
+                isZoomedRoom,
+                isMoving: false,
+                seated: true,
+                facing: seat.facing,
+              });
+            } else {
+              const extraIdx = Math.max(0, idx - roomSeats.length);
+              const baseAngle = (extraIdx / Math.max(1, shown.length)) * Math.PI * 2 + 0.65;
+              const radX = Math.min((x1 - x0) * 0.28, 0.56);
+              const radZ = Math.min((z1 - z0) * 0.28, 0.52);
+              const wx = cx + Math.cos(baseAngle) * radX;
+              const wz = cz + Math.sin(baseAngle) * radZ;
+              add3DWorker(polys, worker, wx, 0.14, wz, basis, actKind, state.time, {
+                isZoomedRoom,
+                isMoving: false,
+                seated: true,
+                facing: wz > cz ? 'north' : 'south',
+              });
+            }
           });
         }
 

@@ -140,9 +140,10 @@
       },
       work: {
         subtabs: [
-          { id: 'studio', label: 'Auto-Launch Studio', sections: ['auto-launch-studio'] },
-          { id: 'repositories', label: 'Repositories', sections: ['repository-work'] },
           { id: 'projects', label: 'Projects & Dispatch', sections: ['projects'] },
+          { id: 'metrics', label: 'Office Metrics', sections: ['office-metrics'] },
+          { id: 'repositories', label: 'Repositories', sections: ['repository-work'] },
+          { id: 'studio', label: 'Auto-Launch Studio', sections: ['auto-launch-studio'] },
           { id: 'decisions', label: 'Decisions & Consultant', sections: ['decisions', 'consultant'] },
           { id: 'scorecard', label: 'Scorecard & Goals', sections: ['scorecard'] },
           { id: 'collab', label: 'Cross-Dept & Upgrades', sections: ['cross-department', 'corporate-upgrades'] },
@@ -177,6 +178,7 @@
       'auto-launch-studio': { domain: 'work', subtab: 'studio' },
       'repository-work': { domain: 'work', subtab: 'repositories' },
       projects: { domain: 'work', subtab: 'projects' },
+      'office-metrics': { domain: 'work', subtab: 'metrics' },
       decisions: { domain: 'work', subtab: 'decisions' },
       consultant: { domain: 'work', subtab: 'decisions' },
       scorecard: { domain: 'work', subtab: 'scorecard' },

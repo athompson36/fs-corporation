@@ -1,5 +1,20 @@
 # Verification record
 
+## 0.3.98 · 2026-12-22
+
+- **687 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 in `.venv` (including new `tests/test_v0398_enhancements.py` covering Gemini 404 retired-model recovery + replacement-hint parsing, Boardroom multi-provider failover, persisted 4×4 hallway default floorplan & legacy starter auto-upgrade, 5-step Project Wizard preflight + launch, event-backed Office Metrics honesty, and Custom Department Builder charter + acyclic chain of command + auto-placed 3D room).
+- **Bundle link & JSON check**: `.venv/bin/python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `.venv/bin/python -m company.consultant` → 0 findings.
+- **JavaScript syntax & Companion PWA build**: `node --check` passed on all `/static/hq/*.js` bundles and Desk inline scripts; `npm --prefix companion run build` (version lockstep **0.3.98**) built cleanly.
+- **Full Headless Chromium E2E (`e2e_v0398_full.mjs`)** against live Uvicorn + loopback mock Gemini server simulating Google's exact HTTP 404 retirement response (`models/gemini-2.5-pro` → `models/gemini-3.8-flash`):
+  - Default **4×4 Hallway HQ** rendered with **#hq-edit-sidebar hidden by default** (`sidebarInitiallyHidden: true`), opening cleanly on `Edit Campus` click (`sidebarNowOpen: true`) and rendering employees seated in desk chairs and around the 6-seat Conference Room table during meetings.
+  - **5-Step Project & Proposal Wizard** (`Basics → Dependencies → Budgets → Tasks → Review`) completed end-to-end with live preflight checks, policy amendment, budget validation, and project + task creation.
+  - **Universal Field Hover Info Popups** (`?` badges + hover/focus/tap popovers) displayed descriptions and clickable fill-in examples across Desk forms.
+  - **Boardroom Discussion** automatically recovered from simulated `gemini-2.5-pro` HTTP 404 → `gemini-3.8-flash` (`geminiCalls: ["gemini-2.5-pro", "gemini-3.8-flash"]`) with attendees walking through hallways and seating around the Conference table.
+  - **Office Metrics Dashboard** rendered Overall, Per-Department, and Individual `Harmony`, `Efficiency`, `Quality`, `Readiness`, and `Health Index` scores strictly from confirmed persisted events (`Baseline` when no events exist), wired to top Command Bar clickable pills.
+  - **Custom Department Builder** created a custom department with `context`, `rules`, `goals`, acyclic `chain_of_command`, live Org Tree preview, accent color, starter roles, and auto-placed 3D campus room.
+  - Confirmed **`0px`** horizontal overflow at desktop `1440×900` and mobile `390×844`, and **`0`** console, page, or unexpected HTTP errors.
+
 ## 0.3.96 · 2026-12-22
 
 - All 670 tests passed with `.venv/bin/python -m unittest discover -s tests -v`. New coverage includes meeting authority, project data classification, stale turns, replay, pause, billing, task ID stability and corridor routes.

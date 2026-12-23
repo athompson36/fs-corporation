@@ -1823,6 +1823,22 @@ action to hire the best candidates for the minimum operating positions across al
 reliably on both fresh and upgraded databases, and a single click staffs all 14 core operating
 department head seats with top-ranked existing applicants and AI-generated Department Heads.
 
+### ADR-087 — Gemini Retired-Model Auto-Recovery, Guided Project Wizard, Seated 4×4 Hallway Campus, Hidden Edit Sidebar, Event-Backed Office Metrics & Custom Departments (v0.3.98)
+
+**Context.** Google Gemini retired `models/gemini-2.5-pro` for new users (HTTP 404 suggesting `models/gemini-3.8-flash`), causing Boardroom continuation turns to fail when `google-gemini` remained pinned to `gemini-2.5-pro`. Meanwhile, setting up projects required hopping across five separate accordions, text fields lacked inline hover guidance/examples, the 4×4 hallway layout was presentation-only (snapping back to 8×6 in Architect mode), 3D workers stood upright instead of sitting at desks/conference chairs, HQ edit controls cluttered the live canvas, operators lacked event-backed Harmony/Efficiency metrics across Office/Department/Individual scopes, and custom departments could not store rich charter context, rules, goals, or chain of command.
+
+**Decision.**
+- Centralize Gemini 404 replacement-hint parsing and live `/v1beta/models` discovery (filtering non-text TTS/image/transcribe variants) with a 15-minute TTL cache in `company/model_provider.py:_complete_gemini()`; upgrade Boardroom turns in `company/meetings.py` to fail over across ordered policy-authorized profiles; add `POST /api/v1/model-profiles/repair-retired`.
+- Persist the 4×4 hallway layout (`grid_cols=4, grid_rows=4`, central 2×1 Conference room at `(1, 1)`) in `default_floorplan_for()` and safely auto-upgrade unmodified legacy 8×6 starter plans in `upgrade_legacy_default_floorplan()` while preserving room IDs and custom plans.
+- Return exact furniture chair anchors from `addRoomFurniture()` in `assets/hq/world-3d.js`, align `FSCampus.route()` to the 6-seat conference table ring, and render articulated seated 3D postures at desks and around the conference table.
+- Relocate HQ floorplan/view/layer/camera/lighting/architect controls into a hidden-by-default collapsible `#hq-edit-sidebar` preserving all DOM IDs and scope checks.
+- Add `company/project_wizard.py` (`POST /api/v1/projects/wizard/preflight` + idempotent `launch`) and `assets/hq/project-wizard.js` (5-step wizard with acyclic task DAG checks, integer-cent budget caps, and fail-closed dependency gates).
+- Add `assets/hq/field-help.js` providing accessible hover/focus/tap `?` info popovers with descriptions and clickable examples across 45+ text fields.
+- Add `company/metrics.py` (`GET /api/v1/metrics/office`) and `assets/hq/metrics-ui.js` deriving Harmony, Efficiency, Quality, Readiness, and Health Index strictly from confirmed persisted events/records with honest `Baseline` states and provenance counts.
+- Extend `create_department()` / `update_department()` with validated `context`, `rules`, `goals`, `chain_of_command` (acyclic DAG check), `accent_color`, `starter_positions`, and `auto_place_room` stored in `departments.body` + `department_revisions` (no Alembic change; root policy always overrides custom department charter notes).
+
+**Consequences.** Version lockstepped at **0.3.98** (schema stays at Alembic `0031`). Boardroom discussions, Project setup, 3D HQ presentation, Office Metrics, and Custom Departments operate cohesively with zero invented operational state.
+
 ### ADR-086 detail
 
 An upstream branch would expose drafts before approval. Separate bare repositories support GitHub and local sources. Each candidate has one parent at the original main commit so intermediate revisions stay private. Assignment events reference Git objects by SHA. Idempotent commands and target reconciliation recover interrupted deliveries. The legacy merge path is disabled. Back up the separate Git volume with the database.

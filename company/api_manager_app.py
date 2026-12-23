@@ -1035,7 +1035,7 @@ class ApiManagerWindow:
         self.ed_vars = {
             "id": tk.StringVar(),
             "provider": tk.StringVar(value="gemini"),
-            "model": tk.StringVar(value="gemini-2.5-pro"),
+            "model": tk.StringVar(value="gemini-3.8-flash"),
             "thinking_level": tk.StringVar(value="high"),
             "base_url": tk.StringVar(value="https://generativelanguage.googleapis.com/v1beta"),
             "credential_ref": tk.StringVar(value="GEMINI_API_KEY"),

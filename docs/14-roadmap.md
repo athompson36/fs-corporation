@@ -2,6 +2,15 @@
 
 A milestone is complete only when its acceptance conditions are met and the handoff reflects actual behavior. Continue locally through unblocked tasks; obtain missing live configuration only when needed. This file is the authoritative nested backlog. Do not invent a parallel product.
 
+## 0.3.98 · Gemini 404 recovery, guided Project Wizard, 4×4 seated campus, edit sidebar, office metrics & custom departments
+
+- [x] Auto-recover retired Gemini model IDs (`404` replacement hint + live `/v1beta/models` filtering), multi-provider Boardroom failover, and one-click `POST /api/v1/model-profiles/repair-retired` profile repair (ADR-087).
+- [x] Guided 5-Step Project & Proposal Wizard (`POST /api/v1/projects/wizard/{preflight,launch}`) covering project basics, repository link, policy/capability/budget dependency preflight, team budgets, acyclic task DAG, and atomic launch.
+- [x] Universal `?` field hover/focus/tap info popups with descriptions and clickable fill-in examples across Desk text inputs and textareas.
+- [x] Persisted 4×4 hallway floorplan as default (preserving custom plans and auto-upgrading unmodified legacy 8×6 starter plans), articulated seated 3D workers at office desks and around the 6-seat Conference table, and hidden-by-default `#hq-edit-sidebar`.
+- [x] Event-backed Office Metrics (`GET /api/v1/metrics/office` — Overall, Per-Department, and Individual `Harmony`, `Efficiency`, `Quality`, `Readiness`, `Health Index` with honest `Baseline` empty states and top Command Bar pills).
+- [x] Custom Departments Builder (`context`, `rules`, `goals`, acyclic `chain_of_command`, accent color, starter positions, auto-placed 3D room, live Org Tree preview, and edit-in-place).
+
 ## 0.3.97 · Department repositories
 
 - [x] Dispatch a GitHub App repository or local checkout to a staffed department with a private snapshot per proposal or completion.

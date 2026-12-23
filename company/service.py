@@ -129,6 +129,9 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <button type="button" class="chip chip-warn" id="ceo-pause-toggle-btn" disabled>Pause operations</button>
 <span class="ceo-status-pill" id="ceo-keys-pill">API Keys: checking…</span>
 <span class="ceo-status-pill" id="ceo-token-pill">Tokens: 0</span>
+<button type="button" class="ceo-status-pill ceo-metric-pill" id="hq-harmony-pill" title="Open Office Metrics">Harmony —</button>
+<button type="button" class="ceo-status-pill ceo-metric-pill" id="hq-efficiency-pill" title="Open Office Metrics">Efficiency —</button>
+<button type="button" class="chip chip-success" id="cmd-new-project-wizard-btn" data-open-project-wizard="1" disabled>+ New Project Wizard</button>
 <span class="ceo-status-pill" id="ceo-auth-pill" hidden>FS-Tech.io</span>
 <button type="button" class="chip" id="ceo-signout-btn" hidden>Sign out</button>
 <span class="muted" id="ceo-command-status" style="font-size:0.78rem"></span>
@@ -198,82 +201,20 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <ul id="consultant-list"></ul><h3>Work-order measures</h3><ul id="consultant-measures-list"></ul></section>
 <div class="desk-grid" id="hq-grid-wrap" data-domain="home">
 <section class="glass" id="hq">
-<div class="hq-toolbar">
+<div class="hq-toolbar hq-live-header">
 <div>
 <h2>Headquarters</h2>
-<p class="muted" style="margin:0">Interactive 3D cosmic campus from persisted floorplans &amp; events. Occupancy is not running-model count.</p>
+<p class="muted" style="margin:0">Interactive 3D 4×4 hallway campus from persisted floorplans &amp; events. Occupancy is not running-model count.</p>
 </div>
 <div class="hq-toolbar-group">
-<select id="hq-floor-select" class="hq-select" aria-label="Floorplan selector"></select>
-<button type="button" class="chip" id="default-floorplan-btn" disabled>Create default floorplan</button>
-<button type="button" class="chip" id="hq-architect-toggle" disabled>Architect mode</button>
+<button type="button" class="chip" id="hq-fullscreen-btn">Full Screen</button>
+<button type="button" class="chip active" id="hq-edit-sidebar-toggle" aria-controls="hq-edit-sidebar" aria-expanded="false">Edit Campus</button>
 </div>
 </div>
 <span id="default-floorplan-status" class="muted"></span>
 <div id="unmet-requirements" class="row" aria-label="Unmet room requirements"></div>
-<div class="hq-toolbar">
-<div class="hq-toolbar-group" role="group" aria-label="Headquarters view">
-<button type="button" class="chip active" data-hq-view="3d">3D Campus</button>
-<button type="button" class="chip" data-hq-view="iso">Isometric</button>
-<button type="button" class="chip" data-hq-view="plan">Plan</button>
-<button type="button" class="chip" data-hq-view="list">List</button>
-</div>
-<div class="hq-toolbar-group" role="group" aria-label="World layers">
-<button type="button" class="chip active" data-hq-layer="furniture">Furniture</button>
-<button type="button" class="chip active" data-hq-layer="workers">Staff</button>
-<button type="button" class="chip active" data-hq-layer="activity">Activity</button>
-<button type="button" class="chip active" data-hq-layer="grid">Grid</button>
-<button type="button" class="chip active" data-hq-layer="labels">Labels</button>
-<button type="button" class="chip" data-hq-layer="motion">Reduced motion</button>
-</div>
-</div>
-<div class="hq-3d-controls" id="hq-3d-controls">
-<div class="hq-toolbar-group" role="group" aria-label="3D Camera presets">
-<button type="button" class="chip active" data-hq-3d-preset="orbit">Orbit</button>
-<button type="button" class="chip" data-hq-3d-preset="low">Low angle</button>
-<button type="button" class="chip" data-hq-3d-preset="aerial">Aerial</button>
-<button type="button" class="chip" id="hq-3d-autorotate">Auto-orbit</button>
-</div>
-<div class="hq-toolbar-group" role="group" aria-label="3D Lighting themes">
-<button type="button" class="chip active" data-hq-3d-theme="cosmic">Cosmic</button>
-<button type="button" class="chip" data-hq-3d-theme="dusk">Dusk</button>
-<button type="button" class="chip" data-hq-3d-theme="blueprint">Blueprint</button>
-</div>
-<div class="hq-toolbar-group" role="group" aria-label="3D Viewport size">
-<button type="button" class="chip" data-hq-size="compact">Compact</button>
-<button type="button" class="chip active" data-hq-size="standard">Standard</button>
-<button type="button" class="chip" data-hq-size="theater">Theater</button>
-<button type="button" class="chip active" id="hq-fullscreen-btn">Full Screen</button>
-</div>
-<span class="hq-3d-hint">Drag: orbit · Scroll: zoom · Click room: zoom into meetings · Click employee: talk directly · Esc: exit</span>
-</div>
-<div id="hq-architect-panel" class="hq-architect-bar" hidden>
-<div class="hq-toolbar">
-<strong>Floorplan Architect</strong>
-<div class="hq-toolbar-group" role="group" aria-label="Architect tools">
-<button type="button" class="chip" data-arch-tool="inspect">Inspect</button>
-<button type="button" class="chip active" data-arch-tool="add">Add room</button>
-<button type="button" class="chip" data-arch-tool="move">Move room</button>
-</div>
-</div>
-<form id="hq-architect-form">
-<div class="hq-architect-grid">
-<label>Department<select id="hq-arch-dept"></select></label>
-<label>Room type<select id="hq-arch-type"></select></label>
-<label>Label<input id="hq-arch-label" placeholder="e.g. Engineering Studio"/></label>
-<label>Grid X<input id="hq-arch-x" type="number" min="0" value="0" required/></label>
-<label>Grid Y<input id="hq-arch-y" type="number" min="0" value="0" required/></label>
-<label>Width<input id="hq-arch-w" type="number" min="1" max="4" value="1" required/></label>
-<label>Height<input id="hq-arch-h" type="number" min="1" max="4" value="1" required/></label>
-<label>Capacity<input id="hq-arch-cap" type="number" min="0" value="2" required/></label>
-<label>Status<select id="hq-arch-status"><option value="active">active</option><option value="planned">planned</option><option value="inactive">inactive</option></select></label>
-</div>
-<div class="row" style="margin-top:0.5rem">
-<button type="submit" class="chip active" id="hq-arch-place-btn" disabled>Place room</button>
-<span id="hq-architect-status" class="muted">Click any empty cell to choose coordinates.</span>
-</div>
-</form>
-</div>
+<div class="hq-campus-layout" id="hq-campus-layout">
+<div class="hq-stage-column">
 <div class="hq-stage" id="hq-stage" tabindex="0" aria-label="Interactive corporate headquarters world">
 <div class="hq-hud-top">
 <span class="hq-hud-pill"><span class="hq-live-dot is-polling" id="hq-live-dot"></span><span id="hq-live-text">Polling (10s)</span></span>
@@ -339,6 +280,89 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <span class="hq-legend-item"><span class="hq-swatch" style="background:#22d3ee"></span>Cross-dept arc</span>
 <span class="hq-legend-item"><span class="hq-swatch" style="background:#f5b942"></span>Needs owner / Warning</span>
 <span class="hq-legend-item"><span class="hq-swatch" style="background:#94a3b8"></span>Neutral sprite placeholder</span>
+</div>
+</div>
+<aside id="hq-edit-sidebar" class="hq-edit-sidebar" hidden aria-label="Campus edit mode sidebar">
+<div class="hq-edit-sidebar-head">
+<div>
+<strong>Campus Edit Mode</strong>
+<p class="muted" style="margin:0;font-size:0.75rem">Hidden when viewing live</p>
+</div>
+<button type="button" class="chip" id="hq-edit-sidebar-close">Close ×</button>
+</div>
+<div class="hq-edit-group">
+<div class="hq-edit-group-label">Floorplan &amp; Default 4×4 Hallways</div>
+<select id="hq-floor-select" class="hq-select" aria-label="Floorplan selector"></select>
+<div class="row" style="margin-top:0.4rem">
+<button type="button" class="chip" id="default-floorplan-btn" disabled>Create default floorplan</button>
+<button type="button" class="chip" id="hq-architect-toggle" disabled>Architect mode</button>
+</div>
+</div>
+<div class="hq-edit-group">
+<div class="hq-edit-group-label">View Mode &amp; Layers</div>
+<div class="hq-toolbar-group" role="group" aria-label="Headquarters view">
+<button type="button" class="chip active" data-hq-view="3d">3D Campus</button>
+<button type="button" class="chip" data-hq-view="iso">Isometric</button>
+<button type="button" class="chip" data-hq-view="plan">Plan</button>
+<button type="button" class="chip" data-hq-view="list">List</button>
+</div>
+<div class="hq-toolbar-group" role="group" aria-label="World layers" style="margin-top:0.4rem">
+<button type="button" class="chip active" data-hq-layer="furniture">Furniture</button>
+<button type="button" class="chip active" data-hq-layer="workers">Staff</button>
+<button type="button" class="chip active" data-hq-layer="activity">Activity</button>
+<button type="button" class="chip active" data-hq-layer="grid">Grid</button>
+<button type="button" class="chip active" data-hq-layer="labels">Labels</button>
+<button type="button" class="chip" data-hq-layer="motion">Reduced motion</button>
+</div>
+</div>
+<div class="hq-edit-group hq-3d-controls" id="hq-3d-controls">
+<div class="hq-edit-group-label">Camera, Lighting &amp; Stage Size</div>
+<div class="hq-toolbar-group" role="group" aria-label="3D Camera presets">
+<button type="button" class="chip active" data-hq-3d-preset="orbit">Orbit</button>
+<button type="button" class="chip" data-hq-3d-preset="low">Low angle</button>
+<button type="button" class="chip" data-hq-3d-preset="aerial">Aerial</button>
+<button type="button" class="chip" id="hq-3d-autorotate">Auto-orbit</button>
+</div>
+<div class="hq-toolbar-group" role="group" aria-label="3D Lighting themes" style="margin-top:0.35rem">
+<button type="button" class="chip active" data-hq-3d-theme="cosmic">Cosmic</button>
+<button type="button" class="chip" data-hq-3d-theme="dusk">Dusk</button>
+<button type="button" class="chip" data-hq-3d-theme="blueprint">Blueprint</button>
+</div>
+<div class="hq-toolbar-group" role="group" aria-label="3D Viewport size" style="margin-top:0.35rem">
+<button type="button" class="chip" data-hq-size="compact">Compact</button>
+<button type="button" class="chip active" data-hq-size="standard">Standard</button>
+<button type="button" class="chip" data-hq-size="theater">Theater</button>
+</div>
+<span class="hq-3d-hint">Drag: orbit · Scroll: zoom · Click room: zoom · Click staff: talk</span>
+</div>
+<div id="hq-architect-panel" class="hq-architect-bar" hidden>
+<div class="hq-toolbar" style="margin-bottom:0.4rem">
+<strong>Floorplan Architect</strong>
+<div class="hq-toolbar-group" role="group" aria-label="Architect tools">
+<button type="button" class="chip" data-arch-tool="inspect">Inspect</button>
+<button type="button" class="chip active" data-arch-tool="add">Add room</button>
+<button type="button" class="chip" data-arch-tool="move">Move room</button>
+</div>
+</div>
+<form id="hq-architect-form">
+<div class="hq-architect-grid">
+<label>Department<select id="hq-arch-dept"></select></label>
+<label>Room type<select id="hq-arch-type"></select></label>
+<label>Label<input id="hq-arch-label" placeholder="e.g. Engineering Studio"/></label>
+<label>Grid X<input id="hq-arch-x" type="number" min="0" value="0" required/></label>
+<label>Grid Y<input id="hq-arch-y" type="number" min="0" value="0" required/></label>
+<label>Width<input id="hq-arch-w" type="number" min="1" max="4" value="1" required/></label>
+<label>Height<input id="hq-arch-h" type="number" min="1" max="4" value="1" required/></label>
+<label>Capacity<input id="hq-arch-cap" type="number" min="0" value="2" required/></label>
+<label>Status<select id="hq-arch-status"><option value="active">active</option><option value="planned">planned</option><option value="inactive">inactive</option></select></label>
+</div>
+<div class="row" style="margin-top:0.5rem">
+<button type="submit" class="chip active" id="hq-arch-place-btn" disabled>Place room</button>
+<span id="hq-architect-status" class="muted">Click any empty cell to choose coordinates.</span>
+</div>
+</form>
+</div>
+</aside>
 </div>
 </section>
 <div>
@@ -502,8 +526,53 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </article>
 </fieldset>
 </section>
+<section class="glass" id="office-metrics" data-domain="work">
+<div class="section-header-row">
+<div>
+<h2>Office Metrics &amp; Health</h2>
+<p class="muted" style="margin:0">Overall office, per-department &amp; individual Harmony, Efficiency, Quality and Readiness measured strictly from confirmed persisted events.</p>
+</div>
+<div class="row" style="margin:0">
+<select id="office-metrics-window" aria-label="Metrics time window">
+<option value="7">Last 7 days</option>
+<option value="30" selected>Last 30 days</option>
+<option value="90">Last 90 days</option>
+<option value="0">All time</option>
+</select>
+<button type="button" class="chip" id="office-metrics-refresh">Refresh</button>
+</div>
+</div>
+<div class="row" style="margin:0.45rem 0 0.7rem;justify-content:space-between;align-items:center">
+<div class="row" style="margin:0" role="tablist" aria-label="Office metrics scope">
+<button type="button" class="chip active" data-om-view="overview">Overview (All)</button>
+<button type="button" class="chip" data-om-view="departments">By Department</button>
+<button type="button" class="chip" data-om-view="employees">Individual Staff</button>
+</div>
+<span id="office-metrics-status" class="muted" style="font-size:0.8rem">Loading confirmed event metrics…</span>
+</div>
+<div id="office-metrics-kpis" class="om-kpi-grid"></div>
+<div class="om-split-grid">
+<div id="office-metrics-depts-pane" class="om-pane">
+<h3>Per-Department Metrics</h3>
+<div id="office-metrics-depts" class="om-list"></div>
+</div>
+<div id="office-metrics-staff-pane" class="om-pane">
+<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:0.45rem">
+<h3 style="margin:0">Individual Staff Metrics</h3>
+<select id="office-metrics-dept-filter" aria-label="Filter staff metrics by department" style="max-width:13rem"></select>
+</div>
+<div id="office-metrics-staff" class="om-list"></div>
+</div>
+</div>
+</section>
 <section class="glass" id="projects" data-domain="work">
+<div class="section-header-row">
+<div>
 <h2>Projects</h2>
+<p class="muted" style="margin:0">Launch governed projects end-to-end in one guided wizard, or use advanced manual forms below.</p>
+</div>
+<button type="button" class="chip chip-success" id="projects-open-wizard-btn" data-open-project-wizard="1" disabled>+ Launch Project &amp; Proposal Wizard</button>
+</div>
 <ul id="project-list"></ul>
 <div id="project-detail-drawer" class="desk-drawer" hidden></div>
 <div class="desk-accordion-grid">
@@ -729,20 +798,48 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <ul id="org-list"></ul>
 <p id="org-scope-notice" class="muted" data-org-write-notice>Mutations require organization.write.</p>
 <div class="desk-accordion-grid">
-<details class="desk-accordion">
-<summary>Create department &amp; reorder</summary>
+<details class="desk-accordion" id="custom-dept-accordion" open>
+<summary>Custom Department Builder (Context, Rules, Goals &amp; Chain of Command)</summary>
 <div class="desk-accordion-body">
+<div class="custom-dept-grid">
 <form id="create-department-form" class="compact">
-<h3>Create department</h3>
-<label for="desk-dept-id">Id</label><input id="desk-dept-id" required/>
-<label for="desk-dept-name">Name</label><input id="desk-dept-name" required/>
-<label for="desk-dept-head">Head title</label><input id="desk-dept-head" required/>
-<label for="desk-dept-mission">Mission</label><input id="desk-dept-mission" required/>
-<label for="desk-dept-room">Room type</label><input id="desk-dept-room" value="boardroom" required/>
-<label for="desk-dept-active"><input type="checkbox" id="desk-dept-active"/> Initially active</label>
-<button type="submit" class="chip" id="desk-org-create-dept-submit" disabled>Create department</button><span class="muted"></span>
+<h3 id="desk-dept-form-heading">Create custom department</h3>
+<div class="cfg-grid-2">
+<div><label for="desk-dept-name">Name</label><input id="desk-dept-name" placeholder="e.g. AI Research Lab" required/></div>
+<div><label for="desk-dept-id">Id</label><input id="desk-dept-id" placeholder="e.g. ai-research" required/></div>
+<div><label for="desk-dept-head">Head title</label><input id="desk-dept-head" placeholder="e.g. Chief Research Officer" required/></div>
+<div><label for="desk-dept-room">Room type</label><input id="desk-dept-room" value="research" required/></div>
+<div><label for="desk-dept-parent">Reports to (Chain of Command)</label><select id="desk-dept-parent"><option value="">Executive / Root (Top-Level)</option></select></div>
+<div><label for="desk-dept-escalation">Escalation path</label><select id="desk-dept-escalation"><option value="owner">Human Owner (Root)</option><option value="seat:executive">Executive Seat (CEO)</option></select></div>
+</div>
+<label for="desk-dept-mission">Mission</label><input id="desk-dept-mission" placeholder="Core mandate and ownership scope" required/>
+<label for="desk-dept-context">Custom department context &amp; charter (scoped task data)</label>
+<textarea id="desk-dept-context" rows="2" placeholder="Injected safely as department context into Boardroom, Recruiting &amp; Repo Drafting prompts (never overrides root policy)…"></textarea>
+<div class="cfg-grid-2">
+<div><label for="desk-dept-rules">Operating rules &amp; guardrails (1 per line)</label><textarea id="desk-dept-rules" rows="3" placeholder="Cite exact file paths &amp; tests&#10;Never bypass independent QC"></textarea></div>
+<div><label for="desk-dept-goals">Department goals &amp; KPIs (1 per line)</label><textarea id="desk-dept-goals" rows="3" placeholder="Publish 2 cost/quality benchmarks/mo&#10;Maintain &gt;=95% QC pass rate"></textarea></div>
+</div>
+<div class="cfg-grid-2">
+<div><label for="desk-dept-positions">Starter positions to auto-seed (comma-separated)</label><input id="desk-dept-positions" placeholder="Principal Researcher, Evaluation Engineer"/></div>
+<div><label for="desk-dept-accent">3D HQ room accent color (optional)</label><input id="desk-dept-accent" type="color" value="#38bdf8"/></div>
+</div>
+<div class="row" style="margin:0.35rem 0;gap:0.9rem;flex-wrap:wrap">
+<label for="desk-dept-active"><input type="checkbox" id="desk-dept-active" checked/> Initially active</label>
+<label for="desk-dept-auto-place"><input type="checkbox" id="desk-dept-auto-place" checked/> Auto-place office in 4×4 HQ floorplan</label>
+</div>
+<div class="row">
+<button type="submit" class="chip active" id="desk-org-create-dept-submit" disabled>Create department</button>
+<button type="button" class="chip" id="desk-dept-cancel-edit" hidden>Cancel edit</button>
+<span class="muted"></span>
+</div>
 </form>
-<form id="reorder-departments-form" class="compact">
+<aside class="custom-dept-preview">
+<h4>Live Chain of Command</h4>
+<div id="desk-dept-coc-tree" class="coc-tree"></div>
+<p class="muted" style="font-size:0.78rem;margin-top:0.6rem">Custom department context &amp; rules are versioned in <code>department_revisions</code> and stay strictly subordinate to Owner Root Policy, budget caps, and independent QC gates.</p>
+</aside>
+</div>
+<form id="reorder-departments-form" class="compact" style="margin-top:0.85rem">
 <h3>Reorder departments</h3>
 <label for="desk-reorder-items">Items JSON</label>
 <textarea id="desk-reorder-items" placeholder='[{"id":"engineering","display_order":10},{"id":"art","display_order":5}]' required></textarea>
@@ -1005,6 +1102,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="row" style="gap:0.4rem;flex-wrap:wrap">
 <button type="button" class="chip active" id="agent-auto-assign-btn" data-model-assign="1" disabled>Auto-assign roles from active keys</button>
 <button type="button" class="chip" id="agent-auto-assign-overwrite-btn" data-model-assign="1" disabled>Re-assign all (overwrite)</button>
+<button type="button" class="chip" id="agent-repair-models-btn" data-model-assign="1" disabled>Repair retired models</button>
 <button type="button" class="chip" id="agent-sync-keys-btn">Refresh keys</button>
 </div>
 </div>
@@ -1028,7 +1126,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div><label for="agent-profile-id">Profile ID</label><input id="agent-profile-id" placeholder="e.g. claude-architect or ollama-coder" required/></div>
 <div><label for="agent-profile-label">Display label (optional)</label><input id="agent-profile-label" placeholder="e.g. Claude Sonnet 4 — Systems Architect"/></div>
 <div><label for="agent-profile-provider">Provider protocol</label><select id="agent-profile-provider"></select></div>
-<div><label for="agent-profile-model">Model ID</label><input id="agent-profile-model" placeholder="e.g. gpt-4o, claude-sonnet-4-20250514, gemini-2.5-pro" required/></div>
+<div><label for="agent-profile-model">Model ID</label><input id="agent-profile-model" placeholder="e.g. gemini-3.8-flash, claude-sonnet-4-6, gpt-4o" required/></div>
 <div><label for="agent-profile-base-url">API Base URL (optional; HTTPS or loopback HTTP)</label><input id="agent-profile-base-url" placeholder="https://api.openai.com/v1 or http://127.0.0.1:11434/v1"/></div>
 <div><label for="agent-profile-cred-ref">Credential env var name (never raw key)</label><input id="agent-profile-cred-ref" placeholder="e.g. OPENAI_API_KEY (blank for keyless local/mock)"/></div>
 <div><label for="agent-profile-cents">Rate (USD cents / 1k tokens, optional)</label><input id="agent-profile-cents" type="number" min="0" placeholder="0 = use global setting"/></div>
@@ -1221,6 +1319,35 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </form>
 </div>
 </div>
+<div id="project-wizard-modal" class="wiz-modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="New Project and Proposal Wizard">
+<div class="wiz-modal glass">
+<div class="wiz-modal-head">
+<div>
+<h2>Project &amp; Delegation Wizard</h2>
+<p class="muted" style="margin:0;font-size:0.82rem">Enroll project, verify governance &amp; dependencies, budget teams, and delegate ordered tasks in one flow.</p>
+</div>
+<button type="button" class="chip" id="wiz-close-btn">Close ×</button>
+</div>
+<div class="wiz-stepper" id="wiz-stepper" role="tablist" aria-label="Project wizard steps">
+<button type="button" class="chip active" data-wiz-step="1">1. Basics &amp; Repo</button>
+<button type="button" class="chip" data-wiz-step="2">2. Dependencies</button>
+<button type="button" class="chip" data-wiz-step="3">3. Team Budgets</button>
+<button type="button" class="chip" data-wiz-step="4">4. Tasks &amp; Handoffs</button>
+<button type="button" class="chip" data-wiz-step="5">5. Review &amp; Launch</button>
+</div>
+<div class="wiz-modal-grid">
+<div id="wiz-step-body" class="wiz-main-col"></div>
+<aside id="wiz-preflight-rail" class="wiz-rail-col"></aside>
+</div>
+<div class="wiz-modal-foot">
+<button type="button" class="chip" id="wiz-back-btn" hidden>← Back</button>
+<div class="row" style="margin:0;margin-left:auto">
+<button type="button" class="chip active" id="wiz-next-btn">Next Step →</button>
+<button type="button" class="chip chip-success" id="wiz-launch-btn" hidden disabled>Create, Budget &amp; Delegate Project</button>
+</div>
+</div>
+</div>
+</div>
 <script src="/static/hq/sprites.js"></script>
 <script src="/static/hq/furniture.js"></script>
 <script src="/static/hq/campus.js"></script>
@@ -1232,6 +1359,9 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <script src="/static/hq/repository-work.js"></script>
 <script src="/static/hq/guided-desk.js"></script>
 <script src="/static/hq/boardroom.js"></script>
+<script src="/static/hq/field-help.js"></script>
+<script src="/static/hq/metrics-ui.js"></script>
+<script src="/static/hq/project-wizard.js"></script>
 <script>
 let headers = (function () {
   const t = (localStorage.getItem('ownerToken') || '').trim();
@@ -2290,20 +2420,151 @@ async function submitOrgCommand(form, path, payload, success) {
   status.textContent = res.ok ? ' ' + success : ' ' + text;
   if (res.ok) { form.reset(); load(); }
 }
+let editingDepartmentId = null;
+let orgDepartmentsCache = [];
+function renderChainOfCommandPreview() {
+  const tree = document.getElementById('desk-dept-coc-tree');
+  if (!tree) return;
+  const parentId = document.getElementById('desk-dept-parent')?.value || '';
+  const name = document.getElementById('desk-dept-name')?.value.trim() || 'New Custom Department';
+  const head = document.getElementById('desk-dept-head')?.value.trim() || 'Department Head';
+  const esc = document.getElementById('desk-dept-escalation')?.value || 'owner';
+  const rulesCnt = (document.getElementById('desk-dept-rules')?.value || '').split('\\n').filter(s => s.trim()).length;
+  const goalsCnt = (document.getElementById('desk-dept-goals')?.value || '').split('\\n').filter(s => s.trim()).length;
+  const parentDept = orgDepartmentsCache.find(d => d.id === parentId);
+  tree.replaceChildren();
+  const rootNode = document.createElement('div');
+  rootNode.className = 'coc-node coc-root';
+  rootNode.innerHTML = '<strong>Human Owner</strong> <span class="muted">· Root Authority</span>';
+  const branch = document.createElement('div');
+  branch.className = 'coc-branch';
+  if (parentDept) {
+    const pNode = document.createElement('div');
+    pNode.className = 'coc-node coc-parent';
+    pNode.textContent = parentDept.name + ' (' + parentDept.head_title + ')';
+    branch.appendChild(pNode);
+  } else {
+    const eNode = document.createElement('div');
+    eNode.className = 'coc-node coc-parent';
+    eNode.textContent = 'Executive (CEO / Boardroom)';
+    branch.appendChild(eNode);
+  }
+  const sub = document.createElement('div');
+  sub.className = 'coc-branch';
+  const curNode = document.createElement('div');
+  curNode.className = 'coc-node coc-current';
+  const strong = document.createElement('strong');
+  strong.textContent = (editingDepartmentId ? '✎ ' : '★ ') + name;
+  const meta = document.createElement('div');
+  meta.className = 'muted';
+  meta.style.fontSize = '0.76rem';
+  meta.textContent = 'Head: ' + head + ' · Escalates to: ' + esc + ' · ' + rulesCnt + ' rules · ' + goalsCnt + ' goals';
+  curNode.append(strong, meta);
+  sub.appendChild(curNode);
+  branch.appendChild(sub);
+  tree.append(rootNode, branch);
+}
+function resetDepartmentBuilder() {
+  editingDepartmentId = null;
+  const form = document.getElementById('create-department-form');
+  if (form) form.reset();
+  const idInp = document.getElementById('desk-dept-id');
+  if (idInp) idInp.readOnly = false;
+  const heading = document.getElementById('desk-dept-form-heading');
+  if (heading) heading.textContent = 'Create custom department';
+  const btn = document.getElementById('desk-org-create-dept-submit');
+  if (btn) btn.textContent = 'Create department';
+  const cancelBtn = document.getElementById('desk-dept-cancel-edit');
+  if (cancelBtn) cancelBtn.hidden = true;
+  renderChainOfCommandPreview();
+}
+function loadDepartmentIntoBuilder(d) {
+  editingDepartmentId = d.id;
+  document.getElementById('desk-dept-id').value = d.id;
+  document.getElementById('desk-dept-id').readOnly = true;
+  document.getElementById('desk-dept-name').value = d.name || '';
+  document.getElementById('desk-dept-head').value = d.head_title || '';
+  document.getElementById('desk-dept-mission').value = d.mission || '';
+  document.getElementById('desk-dept-room').value = d.room_type || 'research';
+  document.getElementById('desk-dept-parent').value = d.parent_department_id || '';
+  document.getElementById('desk-dept-escalation').value = (d.chain_of_command && d.chain_of_command.escalation_target) || 'owner';
+  document.getElementById('desk-dept-context').value = d.context || '';
+  document.getElementById('desk-dept-rules').value = (d.rules || []).join('\\n');
+  document.getElementById('desk-dept-goals').value = (d.goals || []).map(g => typeof g === 'string' ? g : (g.title || '')).filter(Boolean).join('\\n');
+  document.getElementById('desk-dept-positions').value = '';
+  if (d.accent_color) document.getElementById('desk-dept-accent').value = d.accent_color;
+  document.getElementById('desk-dept-active').checked = (d.status || 'active') === 'active';
+  document.getElementById('desk-dept-form-heading').textContent = 'Edit department: ' + d.name;
+  document.getElementById('desk-org-create-dept-submit').textContent = 'Save department updates';
+  document.getElementById('desk-dept-cancel-edit').hidden = false;
+  const acc = document.getElementById('custom-dept-accordion');
+  if (acc) acc.open = true;
+  renderChainOfCommandPreview();
+  document.getElementById('create-department-form')?.scrollIntoView({behavior: 'smooth', block: 'center'});
+}
+['desk-dept-name','desk-dept-head','desk-dept-parent','desk-dept-escalation','desk-dept-rules','desk-dept-goals'].forEach(id => {
+  const node = document.getElementById(id);
+  if (!node) return;
+  node.addEventListener('input', () => {
+    if (id === 'desk-dept-name' && !editingDepartmentId) {
+      const idEl = document.getElementById('desk-dept-id');
+      if (idEl && !idEl.dataset.userEdited) {
+        idEl.value = node.value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 48);
+      }
+    }
+    renderChainOfCommandPreview();
+  });
+  node.addEventListener('change', renderChainOfCommandPreview);
+});
+document.getElementById('desk-dept-id')?.addEventListener('input', e => {
+  e.target.dataset.userEdited = e.target.value.trim() ? '1' : '';
+});
+document.getElementById('desk-dept-cancel-edit')?.addEventListener('click', resetDepartmentBuilder);
 document.getElementById('create-department-form').addEventListener('submit', async event => {
   event.preventDefault();
-  await submitOrgCommand(event.target, '/api/v1/org/departments', {
-    id: document.getElementById('desk-dept-id').value.trim(),
+  const parentId = document.getElementById('desk-dept-parent').value || null;
+  const escalation = document.getElementById('desk-dept-escalation').value || 'owner';
+  const rules = (document.getElementById('desk-dept-rules').value || '').split('\\n').map(s => s.trim()).filter(Boolean);
+  const goals = (document.getElementById('desk-dept-goals').value || '').split('\\n').map(s => s.trim()).filter(Boolean);
+  const starterPositions = (document.getElementById('desk-dept-positions').value || '').split(',').map(s => s.trim()).filter(Boolean);
+  const payload = {
     name: document.getElementById('desk-dept-name').value.trim(),
     head_title: document.getElementById('desk-dept-head').value.trim(),
     mission: document.getElementById('desk-dept-mission').value.trim(),
-    measures: [],
     room_type: document.getElementById('desk-dept-room').value.trim(),
     initially_active: document.getElementById('desk-dept-active').checked,
-    default_model_profile: 'mock-text',
-  }, 'Department created.');
-  event.target.reset();
-  load();
+    parent_department_id: parentId,
+    context: document.getElementById('desk-dept-context').value.trim(),
+    rules,
+    goals,
+    chain_of_command: {
+      reports_to_seat_id: parentId ? ('seat:' + parentId) : 'seat:executive',
+      escalation_target: escalation,
+    },
+    accent_color: document.getElementById('desk-dept-accent').value || null,
+  };
+  const status = event.target.querySelector('span');
+  if (editingDepartmentId) {
+    payload.status = payload.initially_active ? 'active' : 'dormant';
+    const res = await fetch('/api/v1/org/departments/' + encodeURIComponent(editingDepartmentId), {
+      method: 'PATCH',
+      headers: {...headers, 'Content-Type': 'application/json', 'Idempotency-Key': 'desk-org-upd-' + Date.now()},
+      body: JSON.stringify({payload}),
+    });
+    const text = await res.text();
+    if (res.status === 403) setOrgMutateEnabled(false);
+    if (status) status.textContent = res.ok ? ' Department updated.' : ' ' + text;
+    if (res.ok) { resetDepartmentBuilder(); load(); }
+    return;
+  }
+  payload.id = document.getElementById('desk-dept-id').value.trim();
+  payload.measures = goals;
+  payload.default_model_profile = 'mock-text';
+  payload.starter_positions = starterPositions;
+  payload.auto_place_room = document.getElementById('desk-dept-auto-place').checked;
+  await submitOrgCommand(event.target, '/api/v1/org/departments', payload, 'Custom department created.');
+  document.getElementById('desk-dept-id').dataset.userEdited = '';
+  resetDepartmentBuilder();
 });
 document.getElementById('appoint-head-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -3241,20 +3502,22 @@ async function load() {
   else fill('project-list', pj.projects||[], p => p.id + ' — ' + (p.brief || p.status || ''));
   const localReposEl = document.getElementById('local-repo-list');
   localReposEl.innerHTML = '';
+  let localRepoCandidates = [];
   try {
     const lr = await fetch('/api/v1/local-repos', {headers});
     const lj = await lr.json();
+    localRepoCandidates = lj.candidates || [];
     if (!lr.ok) {
       const li = document.createElement('li');
       li.textContent = 'local-repos unavailable';
       localReposEl.appendChild(li);
-    } else if (!(lj.candidates||[]).length) {
+    } else if (!localRepoCandidates.length) {
       const li = document.createElement('li');
       li.className = 'muted';
       li.textContent = 'No folders under ' + (lj.root || 'local repos/');
       localReposEl.appendChild(li);
     } else {
-      (lj.candidates||[]).forEach(c => {
+      localRepoCandidates.forEach(c => {
         const li = document.createElement('li');
         const label = document.createElement('span');
         label.textContent = c.id + ' — ' + (c.enrolled ? 'enrolled' : 'not enrolled')
@@ -3292,15 +3555,49 @@ async function load() {
   }
   const org = await fetch('/api/v1/org', {headers});
   const oj = await org.json();
-  fill('org-list', oj.departments||[], d => {
-    const seat = d.seat || {};
-    const origin = d.origin || 'seed';
-    const status = d.status || (d.initially_active ? 'active' : 'dormant');
-    const roster = listed(d.assignments, a => a.principal_id + ' (' + a.position_id + ')');
-    return d.id + ' — ' + d.name + ' — ' + status + ' (' + origin + ') — seat ' +
-      (seat.status || 'vacant') + ' — ' + (seat.principal_id || 'vacant') +
-      ' — order ' + (d.display_order ?? 0) + ' — roster: ' + roster;
-  });
+  orgDepartmentsCache = oj.departments || [];
+  const parentSel = document.getElementById('desk-dept-parent');
+  if (parentSel) {
+    const curVal = parentSel.value;
+    parentSel.replaceChildren(
+      new Option('Executive / Root (Top-Level)', ''),
+      ...orgDepartmentsCache.map(d => new Option(d.name + ' (' + d.head_title + ')', d.id))
+    );
+    if ([...parentSel.options].some(o => o.value === curVal)) parentSel.value = curVal;
+  }
+  renderChainOfCommandPreview();
+  const orgListEl = document.getElementById('org-list');
+  if (orgListEl) {
+    orgListEl.replaceChildren();
+    orgDepartmentsCache.forEach(d => {
+      const li = document.createElement('li');
+      li.className = 'org-dept-row';
+      const seat = d.seat || {};
+      const origin = d.origin || 'seed';
+      const status = d.status || (d.initially_active ? 'active' : 'dormant');
+      const roster = listed(d.assignments, a => a.principal_id + ' (' + a.position_id + ')');
+      const extras = [];
+      if (d.parent_department_id) extras.push('reports to ' + d.parent_department_id);
+      if ((d.rules || []).length) extras.push(d.rules.length + ' rules');
+      if ((d.goals || []).length) extras.push(d.goals.length + ' goals');
+      const span = document.createElement('span');
+      span.textContent = d.id + ' — ' + d.name + ' — ' + status + ' (' + origin + ') — seat ' +
+        (seat.status || 'vacant') + ' — ' + (seat.principal_id || 'vacant') +
+        ' — order ' + (d.display_order ?? 0) + (extras.length ? ' — ' + extras.join(', ') : '') +
+        ' — roster: ' + roster;
+      li.appendChild(span);
+      if (orgWriteEnabled) {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'chip';
+        editBtn.style.marginLeft = '0.5rem';
+        editBtn.textContent = 'Edit';
+        editBtn.addEventListener('click', () => loadDepartmentIntoBuilder(d));
+        li.appendChild(editBtn);
+      }
+      orgListEl.appendChild(li);
+    });
+  }
   const packs = await fetch('/api/v1/industry-packs', {headers});
   const packsj = await packs.json();
   fill('industry-pack-list', packsj.industry_packs || [], pack =>
@@ -3380,6 +3677,51 @@ async function load() {
     recruitingUi.setSpriteSets(spriteSetsCatalog);
     await recruitingUi.refresh();
   }
+  if (window.createOfficeMetricsUI) {
+    if (!window.__officeMetricsUi) {
+      window.__officeMetricsUi = window.createOfficeMetricsUI({
+        getHeaders: () => headers,
+        onFocusDepartment: (deptId) => {
+          if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('hq');
+          const targetRoom = (headquartersRooms || []).find(r => r.department_id === deptId);
+          if (targetRoom && worldEngine && worldEngine.focusRoom) worldEngine.focusRoom(targetRoom.id);
+        },
+      });
+      ['hq-harmony-pill', 'hq-efficiency-pill'].forEach(pid => {
+        document.getElementById(pid)?.addEventListener('click', () => {
+          if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('office-metrics');
+        });
+      });
+    }
+    window.__officeMetricsUi.refresh();
+  }
+  if (window.createProjectWizard) {
+    if (!window.__projectWizard) {
+      window.__projectWizard = window.createProjectWizard({
+        getHeaders: () => headers,
+        onLaunched: () => load(),
+        onKickoffBoardroom: (projectId, briefText) => {
+          if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('hq');
+          if (boardroom && boardroom.invite) {
+            boardroom.invite({
+              project_id: projectId,
+              subject: 'Kickoff: ' + projectId,
+              brief: briefText || '',
+              acceptance_criteria: 'Confirm kickoff tasks and QC gates.',
+              requesting_department_id: 'engineering',
+              delivering_department_id: 'quality',
+            });
+          }
+        },
+      });
+      document.querySelectorAll('[data-open-project-wizard]').forEach(btn => {
+        btn.addEventListener('click', () => window.__projectWizard.open());
+      });
+    }
+    window.__projectWizard.setWrite(dispatchEnrollEnabled);
+    window.__projectWizard.setContext({ departments: orgDepartmentsCache, localRepos: localRepoCandidates });
+  }
+  if (window.FSFieldHelp) window.FSFieldHelp.scan(document);
   if (window.FSWorldEngine && worldEngine) {
     worldEngine.setOrgWriteEnabled(orgWriteEnabled);
     worldEngine.setSpriteSets(spriteSetsCatalog);
@@ -4329,6 +4671,23 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
             lambda: (company.seed_default_models(ident["principal_id"]), 200),
         )
 
+    @app.post("/api/v1/model-profiles/repair-retired")
+    def repair_retired_model_profiles_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "model.assign")
+        payload = envelope(ident, body)
+        return run(
+            ident,
+            idempotency_key,
+            {"repair_retired": True, **payload},
+            lambda: (company.repair_retired_model_profiles(
+                ident["principal_id"], live=bool(payload.get("live", True))
+            ), 200),
+        )
+
     @app.get("/api/v1/model-assignments")
     def list_model_assignments_route(authorization: str | None = Header(default=None)):
         ident = principal(authorization)
@@ -4606,6 +4965,54 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
         scoped(ident, "organization.read")
         return company.list_org()
 
+    @app.get("/api/v1/metrics/office")
+    def office_metrics_route(
+            period_days: int | None = 30,
+            department_id: str | None = None,
+            employee_id: str | None = None,
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        from .metrics import compute_office_metrics
+        days = None if (period_days is not None and period_days <= 0) else period_days
+        return compute_office_metrics(
+            company,
+            period_days=days,
+            department_id=department_id or None,
+            employee_id=employee_id or None,
+        )
+
+    @app.post("/api/v1/projects/wizard/preflight")
+    def project_wizard_preflight_route(
+            body: Command,
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from .project_wizard import preflight_project_wizard
+        try:
+            return preflight_project_wizard(company, ident["principal_id"], payload)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/projects/wizard/launch")
+    def project_wizard_launch_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from .project_wizard import launch_project_wizard
+        return run(
+            ident,
+            idempotency_key,
+            {"wizard_launch": True, **payload},
+            lambda: (launch_project_wizard(company, ident["principal_id"], payload), 200),
+        )
+
     @app.get("/api/v1/inbox/head")
     def head_inbox(authorization: str | None = Header(default=None)):
         ident = principal(authorization)
@@ -4745,6 +5152,13 @@ def create_app(company: Company, *, rate_limit=None, fstech_auth: FsTechAuthClie
                 default_model_profile=payload.get("default_model_profile", "mock-text"),
                 parent_department_id=payload.get("parent_department_id"),
                 display_order=payload.get("display_order"),
+                context=payload.get("context"),
+                rules=payload.get("rules"),
+                goals=payload.get("goals"),
+                chain_of_command=payload.get("chain_of_command"),
+                accent_color=payload.get("accent_color"),
+                starter_positions=payload.get("starter_positions"),
+                auto_place_room=bool(payload.get("auto_place_room", False)),
             ), 200))
 
     @app.patch("/api/v1/org/departments/{department_id}")

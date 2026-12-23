@@ -118,9 +118,9 @@ PROVIDER_PRESETS = [
     },
     {
         "id": "google-gemini",
-        "label": "Google Gemini 2.5 Pro",
+        "label": "Google Gemini 3.8 Flash",
         "provider": "gemini",
-        "model": "gemini-2.5-pro",
+        "model": "gemini-3.8-flash",
         "base_url": "https://generativelanguage.googleapis.com/v1beta",
         "credential_ref": "GEMINI_API_KEY",
         "thinking_level": "high",
@@ -130,9 +130,9 @@ PROVIDER_PRESETS = [
     },
     {
         "id": "google-gemini-flash",
-        "label": "Google Gemini 2.5 Flash",
+        "label": "Google Gemini 3.5 Flash",
         "provider": "gemini",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.5-flash",
         "base_url": "https://generativelanguage.googleapis.com/v1beta",
         "credential_ref": "GEMINI_API_KEY",
         "thinking_level": "medium",
@@ -1035,26 +1035,91 @@ def _complete_anthropic(
     }
 
 
-def _complete_gemini(
-    profile_id: str, profile: dict, prompt: str, *, default_rate: int | None = None
-) -> dict:
-    key = _require_credential(profile)
-    model = _normalize_gemini_model(str(profile.get("model") or ""))
-    if not model or model.startswith("configure-"):
-        raise NotImplementedError("Profile model id is not configured")
-    base_url = _gemini_base_url(profile)
-    headers = {
-        **validate_extra_headers(profile.get("headers")),
-        "x-goog-api-key": key or "",
-        "content-type": "application/json",
-    }
+_GEMINI_RESOLVED_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
+_GEMINI_CACHE_TTL_SECONDS = 900.0
+_GEMINI_NON_TEXT_TOKENS = (
+    "tts", "transcribe", "whisper", "embedding", "embed", "imagen", "image",
+    "veo", "audio", "realtime", "moderation", "aqa", "bisect", "robotics",
+    "computer-use", "customtools",
+)
+_GEMINI_HINT_RE = re.compile(r"models/([a-zA-Z0-9][a-zA-Z0-9._-]{2,80})")
+
+
+def clear_gemini_model_cache() -> None:
+    """Clear in-memory retired-model resolution cache (safe for tests/reloads)."""
+    _GEMINI_RESOLVED_CACHE.clear()
+
+
+def _extract_gemini_replacement_hints(response: httpx.Response, failed_models: set[str]) -> list[str]:
+    """Parse replacement model suggestions (e.g. 'use models/gemini-3.8-flash') from a 404 body."""
+    detail = _provider_error_detail(response) or ""
+    hints: list[str] = []
+    for match in _GEMINI_HINT_RE.finditer(detail):
+        cand = _normalize_gemini_model(match.group(1))
+        if not cand or cand in failed_models or cand in hints:
+            continue
+        low = cand.lower()
+        if any(tok in low for tok in _GEMINI_NON_TEXT_TOKENS):
+            continue
+        hints.append(cand)
+    return hints
+
+
+def _rank_gemini_live_candidate(model_id: str) -> tuple[int, int, tuple[int, int], int, str]:
+    """Rank discovered Gemini text models: stable 3.5+/3.8 flash/pro first, preview second."""
+    low = model_id.lower()
+    is_stable = 0 if any(tok in low for tok in ("preview", "-exp", "experimental")) else 1
+    is_not_alias = 0 if low.endswith("-latest") else 1
+    ver = _gemini_model_version(low) or (0, 0)
+    is_flash_or_pro = 2 if ("flash" in low and "lite" not in low) else (1 if "pro" in low else 0)
+    return (is_stable, is_not_alias, ver, is_flash_or_pro, low)
+
+
+def _discover_gemini_live_replacements(
+    client: httpx.Client,
+    base_url: str,
+    headers: dict[str, str],
+    failed_models: set[str],
+    *,
+    limit: int = 3,
+) -> list[str]:
+    """Query Gemini /models on the active client and return top text-capable replacements."""
+    try:
+        cat_resp = client.get(
+            f"{base_url}/models",
+            params={"pageSize": 100},
+            headers={k: v for k, v in headers.items() if k.lower() != "content-type"},
+        )
+        if cat_resp.status_code >= 400:
+            return []
+        raw_models = cat_resp.json().get("models", [])
+    except Exception:
+        return []
+    candidates: list[str] = []
+    for item in raw_models:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        if "generateContent" not in (item.get("supportedGenerationMethods") or []):
+            continue
+        mid = _normalize_gemini_model(str(item["name"]))
+        low = mid.lower()
+        if not mid or mid in failed_models or "gemini-" not in low:
+            continue
+        if any(tok in low for tok in _GEMINI_NON_TEXT_TOKENS):
+            continue
+        candidates.append(mid)
+    candidates.sort(key=_rank_gemini_live_candidate, reverse=True)
+    return candidates[:limit]
+
+
+def _build_gemini_body(active_model: str, profile: dict, prompt: str) -> tuple[dict, str]:
     thinking = validate_thinking_level(profile.get("thinking_level"))
     max_toks = _max_tokens(profile)
     gen_cfg: dict = {"maxOutputTokens": max_toks}
     response_mime = (profile.get("response_mime_type") or "").strip()
     if response_mime:
         gen_cfg["responseMimeType"] = response_mime
-    think_cfg = _gemini_thinking_config(model, thinking, explicit="thinking_level" in profile)
+    think_cfg = _gemini_thinking_config(active_model, thinking, explicit="thinking_level" in profile)
     if think_cfg is not None:
         gen_cfg["thinkingConfig"] = think_cfg
         budget = think_cfg.get("thinkingBudget")
@@ -1073,14 +1138,81 @@ def _complete_gemini(
     sys_inst = (profile.get("system_instruction") or "").strip()
     if sys_inst:
         body["systemInstruction"] = {"parts": [{"text": sys_inst}]}
+    return body, thinking
+
+
+def _complete_gemini(
+    profile_id: str, profile: dict, prompt: str, *, default_rate: int | None = None
+) -> dict:
+    import time as _time
+
+    key = _require_credential(profile)
+    requested_model = _normalize_gemini_model(str(profile.get("model") or ""))
+    if not requested_model or requested_model.startswith("configure-"):
+        raise NotImplementedError("Profile model id is not configured")
+    base_url = _gemini_base_url(profile)
+    headers = {
+        **validate_extra_headers(profile.get("headers")),
+        "x-goog-api-key": key or "",
+        "content-type": "application/json",
+    }
+
+    cache_key = (base_url, requested_model)
+    cached = _GEMINI_RESOLVED_CACHE.get(cache_key)
+    active_model = requested_model
+    if cached and (_time.monotonic() - cached[0]) < _GEMINI_CACHE_TTL_SECONDS:
+        active_model = cached[1]
+
+    failed_models: set[str] = set()
+    response: httpx.Response | None = None
+    thinking = validate_thinking_level(profile.get("thinking_level"))
+
     with httpx.Client(timeout=120.0) as client:
-        response = client.post(
-            f"{base_url}/models/{model}:generateContent",
-            headers=headers,
-            json=body,
-        )
-        _raise_for_provider(response, "gemini", model)
+        attempt_queue: list[str] = [active_model]
+        if active_model != requested_model:
+            attempt_queue.append(requested_model)
+        discovered_already = False
+
+        idx = 0
+        while idx < len(attempt_queue):
+            cand_model = attempt_queue[idx]
+            idx += 1
+            if cand_model in failed_models:
+                continue
+            body, thinking = _build_gemini_body(cand_model, profile, prompt)
+            response = client.post(
+                f"{base_url}/models/{cand_model}:generateContent",
+                headers=headers,
+                json=body,
+            )
+            if response.status_code == 404:
+                failed_models.add(cand_model)
+                # 1) Honor Google's direct replacement hint in the 404 message (e.g. models/gemini-3.8-flash)
+                for hint in _extract_gemini_replacement_hints(response, failed_models):
+                    if hint not in attempt_queue:
+                        attempt_queue.append(hint)
+                # 2) Query live /models catalog once if needed
+                if not discovered_already and idx >= len(attempt_queue):
+                    discovered_already = True
+                    for discovered in _discover_gemini_live_replacements(
+                        client, base_url, headers, failed_models
+                    ):
+                        if discovered not in attempt_queue:
+                            attempt_queue.append(discovered)
+                continue
+            active_model = cand_model
+            _raise_for_provider(response, "gemini", active_model)
+            break
+        else:
+            assert response is not None
+            _raise_for_provider(response, "gemini", requested_model)
+
+        assert response is not None
         payload = response.json()
+
+    if active_model != requested_model:
+        _GEMINI_RESOLVED_CACHE[cache_key] = (_time.monotonic(), active_model)
+
     feedback = payload.get("promptFeedback") or {}
     if feedback.get("blockReason") and not (payload.get("candidates") or []):
         raise ValueError(f"Gemini blocked prompt: {feedback['blockReason']}")
@@ -1107,16 +1239,20 @@ def _complete_gemini(
             + int(usage.get("candidatesTokenCount") or 0)
             + thoughts_tokens
         )
-    return {
+    out = {
         "text": text,
         "profile_id": profile_id,
         "usage_tokens": usage_tokens,
         "thoughts_tokens": thoughts_tokens,
         "cost_cents": price_tokens(usage_tokens, profile, default_rate=default_rate),
         "provider": profile.get("provider"),
-        "model": model,
+        "model": active_model,
         "thinking_level": thinking,
     }
+    if active_model != requested_model:
+        out["resolved_model"] = active_model
+        out["auto_resolved_from"] = requested_model
+    return out
 
 
 def _complete_custom_agent(

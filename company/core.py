@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import sqlite3
@@ -1499,11 +1500,109 @@ class Company:
                 "created": created, "updated": updated, "preserved": preserved,
             })
 
+    @staticmethod
+    def _unpack_department_extras(body_raw):
+        try:
+            parsed = json.loads(body_raw) if isinstance(body_raw, str) else dict(body_raw or {})
+        except Exception:
+            parsed = {}
+        return {
+            "context": str(parsed.get("context") or ""),
+            "rules": list(parsed.get("rules") or []),
+            "goals": list(parsed.get("goals") or []),
+            "chain_of_command": dict(parsed.get("chain_of_command") or {}),
+            "accent_color": parsed.get("accent_color") or None,
+        }
+
+    @staticmethod
+    def _normalize_department_extras(*, context=None, rules=None, goals=None,
+                                     chain_of_command=None, accent_color=None,
+                                     existing=None):
+        base = dict(existing or {})
+        if context is not None:
+            ctx_str = str(context).strip()
+            if len(ctx_str) > 4000:
+                raise ValueError("Department context must be at most 4000 characters")
+            base["context"] = ctx_str
+        if rules is not None:
+            if isinstance(rules, str):
+                items = [line.strip().lstrip("•-* ").strip() for line in rules.splitlines() if line.strip()]
+            elif isinstance(rules, list):
+                items = [str(item).strip() for item in rules if str(item).strip()]
+            else:
+                raise ValueError("rules must be a list of strings")
+            if len(items) > 25:
+                raise ValueError("At most 25 department rules are allowed")
+            base["rules"] = [item[:300] for item in items]
+        if goals is not None:
+            if isinstance(goals, str):
+                gitems = [line.strip().lstrip("•-* ").strip() for line in goals.splitlines() if line.strip()]
+            elif isinstance(goals, list):
+                gitems = []
+                for g in goals:
+                    if isinstance(g, dict):
+                        title = str(g.get("title") or g.get("goal") or "").strip()
+                        if title:
+                            gitems.append({
+                                "title": title[:240],
+                                "target": str(g.get("target") or "").strip()[:160],
+                                "cadence": str(g.get("cadence") or "monthly").strip()[:40],
+                            })
+                    elif str(g).strip():
+                        gitems.append(str(g).strip()[:240])
+            else:
+                raise ValueError("goals must be a list")
+            if len(gitems) > 25:
+                raise ValueError("At most 25 department goals are allowed")
+            base["goals"] = gitems
+        if chain_of_command is not None:
+            if not isinstance(chain_of_command, dict):
+                raise ValueError("chain_of_command must be an object")
+            coc = {}
+            for k in ("reports_to_seat_id", "escalation_target", "approval_note"):
+                if chain_of_command.get(k) is not None:
+                    val = str(chain_of_command[k]).strip()[:240]
+                    if val:
+                        coc[k] = val
+            peers = chain_of_command.get("coordination_peers")
+            if isinstance(peers, list):
+                coc["coordination_peers"] = [str(p).strip() for p in peers if str(p).strip()][:12]
+            base["chain_of_command"] = coc
+        if accent_color is not None:
+            col = str(accent_color).strip()
+            if not col:
+                base.pop("accent_color", None)
+            else:
+                if not re.match(r"^#[0-9a-fA-F]{6}$", col):
+                    raise ValueError("accent_color must be a 6-digit hex color like #38bdf8")
+                base["accent_color"] = col.lower()
+        return base
+
+    def _validate_parent_department_acyclic(self, department_id, parent_department_id):
+        if not parent_department_id:
+            return
+        if parent_department_id == department_id:
+            raise ValueError("Department cannot parent itself")
+        seen = {department_id}
+        cur = parent_department_id
+        while cur:
+            if cur in seen:
+                raise ValueError("Circular chain of command detected in parent_department_id")
+            seen.add(cur)
+            row = self.db.execute(
+                "SELECT parent_department_id FROM departments WHERE id=?", (cur,)
+            ).fetchone()
+            if not row:
+                raise ValueError("Unknown parent_department_id")
+            cur = row["parent_department_id"]
+
     def _department_row(self, department_id):
         row = self.db.execute("SELECT * FROM departments WHERE id=?", (department_id,)).fetchone()
         if not row:
             raise ValueError("Unknown department")
-        return dict(row)
+        out = dict(row)
+        out.update(self._unpack_department_extras(out.get("body")))
+        return out
 
     def _record_department_revision(self, department_id, actor, reason):
         body = self._department_row(department_id)
@@ -1518,16 +1617,16 @@ class Company:
 
     def create_department(self, actor, *, department_id, name, head_title, mission, measures,
                           room_type, initially_active, default_model_profile="mock-text",
-                          parent_department_id=None, display_order=None):
+                          parent_department_id=None, display_order=None,
+                          context=None, rules=None, goals=None, chain_of_command=None,
+                          accent_color=None, starter_positions=None, auto_place_room=False):
         self._ceo_or_admin_companion(actor)
         department_id = str(department_id or "").strip()
         if not department_id or not name or not head_title or not mission or not room_type:
             raise ValueError("id, name, head_title, mission and room_type required")
         if not isinstance(measures, list):
             raise ValueError("measures must be a list")
-        if parent_department_id and not self.db.execute(
-                "SELECT 1 FROM departments WHERE id=?", (parent_department_id,)).fetchone():
-            raise ValueError("Unknown parent_department_id")
+        self._validate_parent_department_acyclic(department_id, parent_department_id)
         if self.db.execute("SELECT 1 FROM departments WHERE id=?", (department_id,)).fetchone():
             raise ValueError("Department already exists")
         status = "active" if initially_active else "dormant"
@@ -1535,13 +1634,23 @@ class Company:
         if display_order is None:
             display_order = 1 + (self.db.execute(
                 "SELECT COALESCE(MAX(display_order),-1) FROM departments").fetchone()[0])
+        extras = self._normalize_department_extras(
+            context=context, rules=rules, goals=goals,
+            chain_of_command=chain_of_command, accent_color=accent_color,
+        )
         stamp = now().isoformat()
         body = {
-            "id": department_id, "name": name, "head": head_title, "mission": mission,
-            "measures": measures, "room_type": room_type,
+            "id": department_id, "name": name.strip(), "head": head_title.strip(),
+            "mission": mission.strip(), "measures": measures, "room_type": room_type.strip(),
             "initially_active": bool(initially_active),
             "default_model_profile": default_model_profile,
+            **{k: v for k, v in extras.items() if v},
         }
+        pos_titles = []
+        if isinstance(starter_positions, str):
+            pos_titles = [p.strip() for p in starter_positions.split(",") if p.strip()]
+        elif isinstance(starter_positions, list):
+            pos_titles = [str(p).strip() for p in starter_positions if str(p).strip()]
         with self.tx():
             self.db.execute(
                 """INSERT INTO departments(
@@ -1557,8 +1666,23 @@ class Company:
                 "INSERT INTO department_seats VALUES(?,?,?,?,?,?,?,?)",
                 (f"seat:{department_id}", department_id, None, head_title.strip(),
                  seat_status, None, None, None))
+            for idx, title in enumerate(pos_titles[:12]):
+                pid = f"{department_id}:{title}"
+                self.db.execute(
+                    """INSERT OR IGNORE INTO positions(id,department_id,title,status,display_order,updated_at)
+                       VALUES(?,?,?,'active',?,?)""",
+                    (pid, department_id, title, idx, stamp),
+                )
             self._record_department_revision(department_id, actor, "created")
-            self._event("org.department_created", {"id": department_id}, actor_id=actor)
+            self._event("org.department_created", {
+                "id": department_id, "parent_department_id": parent_department_id,
+                "starter_positions": pos_titles[:12],
+            }, actor_id=actor)
+        if auto_place_room:
+            try:
+                self.place_department_room_if_missing(actor, department_id)
+            except Exception:
+                pass
         return self._department_row(department_id)
 
     def update_department(self, actor, department_id, *, reason="update", **fields):
@@ -1569,7 +1693,8 @@ class Company:
         allowed = {
             "name", "head_title", "mission", "measures", "room_type",
             "initially_active", "default_model_profile", "parent_department_id",
-            "display_order", "status",
+            "display_order", "status", "context", "rules", "goals",
+            "chain_of_command", "accent_color",
         }
         unknown = set(fields) - allowed
         if unknown:
@@ -1577,14 +1702,18 @@ class Company:
         if not fields:
             raise ValueError("No fields to update")
         if "parent_department_id" in fields and fields["parent_department_id"]:
-            if fields["parent_department_id"] == department_id:
-                raise ValueError("Department cannot parent itself")
-            if not self.db.execute(
-                    "SELECT 1 FROM departments WHERE id=?",
-                    (fields["parent_department_id"],)).fetchone():
-                raise ValueError("Unknown parent_department_id")
+            self._validate_parent_department_acyclic(department_id, fields["parent_department_id"])
         if "status" in fields and fields["status"] not in {"active", "dormant"}:
             raise ValueError("status must be active or dormant")
+        existing_extras = self._unpack_department_extras(row.get("body"))
+        extras = self._normalize_department_extras(
+            context=fields.get("context") if "context" in fields else None,
+            rules=fields.get("rules") if "rules" in fields else None,
+            goals=fields.get("goals") if "goals" in fields else None,
+            chain_of_command=fields.get("chain_of_command") if "chain_of_command" in fields else None,
+            accent_color=fields.get("accent_color") if "accent_color" in fields else None,
+            existing=existing_extras,
+        )
         stamp = now().isoformat()
         with self.tx():
             name = fields.get("name", row["name"])
@@ -1607,6 +1736,7 @@ class Company:
                 "measures": measures, "room_type": room_type,
                 "initially_active": bool(initially_active),
                 "default_model_profile": default_model_profile,
+                **{k: v for k, v in extras.items() if v},
             }
             self.db.execute(
                 """UPDATE departments SET name=?, head_title=?, mission=?, measures=?,
@@ -1970,8 +2100,8 @@ class Company:
         departments = []
         for department in self.db.execute(
                 """SELECT id, name, head_title, mission, room_type, initially_active,
-                          origin, status, display_order, parent_department_id,
-                          updated_at, updated_by
+                          default_model_profile, body, origin, status, display_order,
+                          parent_department_id, updated_at, updated_by
                    FROM departments
                    WHERE COALESCE(status, 'active') != 'retired'
                    ORDER BY COALESCE(display_order, 0), id"""):
@@ -1997,8 +2127,12 @@ class Company:
                     (department["id"],),
                 )
             ]
+            extras = self._unpack_department_extras(department["body"])
+            dept_dict = dict(department)
+            dept_dict.pop("body", None)
             departments.append({
-                **dict(department),
+                **dept_dict,
+                **extras,
                 "origin": department["origin"] or "seed",
                 "status": department["status"] or (
                     "active" if department["initially_active"] else "dormant"),
@@ -2115,6 +2249,8 @@ class Company:
         room_count = int(self.db.execute("SELECT COUNT(*) FROM floorplan_rooms").fetchone()[0])
         if room_count == 0:
             self.default_floorplan_for(who)
+        else:
+            self.upgrade_legacy_default_floorplan(who)
         if not self.list_model_profiles():
             self.seed_default_models()
         # If active provider API keys are already present and no assignments exist yet, wire them automatically.
@@ -2984,6 +3120,78 @@ class Company:
             "detail": (
                 f"Auto-configured {len(created_profiles)} new profile(s) and assigned {len(assigned)} role(s) "
                 f"(primary: {primary_id}, fast/ops: {fast_id})."
+            ),
+        }
+
+    def repair_retired_model_profiles(self, actor, *, live: bool = True):
+        """Upgrade enabled profiles pointing at retired models (e.g. gemini-2.5-pro) to live verified models."""
+        self._ceo_or_admin_companion(actor)
+        self._sync_local_secrets()
+        from .model_provider import (
+            _GEMINI_NON_TEXT_TOKENS,
+            _rank_gemini_live_candidate,
+            clear_gemini_model_cache,
+            credential_is_configured,
+            list_provider_models,
+        )
+
+        retired_gemini = {"gemini-2.5-pro", "gemini-1.5-pro", "gemini-1.5-flash", "gemini-1.0-pro"}
+        repaired = []
+        skipped = []
+        gemini_replacement = None
+
+        for prof in self.list_model_profiles():
+            body = dict(prof["body"])
+            prov = str(body.get("provider") or "").lower()
+            cur_model = str(body.get("model") or "").strip()
+            if prov != "gemini" or cur_model.lower() not in retired_gemini:
+                continue
+            if not credential_is_configured(body):
+                skipped.append({"profile_id": prof["id"], "reason": "credential_not_configured"})
+                continue
+            if gemini_replacement is None:
+                if live:
+                    cat = list_provider_models(
+                        "gemini",
+                        base_url=body.get("base_url"),
+                        credential_ref=body.get("credential_ref"),
+                        headers=body.get("headers"),
+                    )
+                    if cat.get("ok"):
+                        cands = [
+                            m for m in (cat.get("models") or [])
+                            if isinstance(m, str)
+                            and m.strip().lower() not in retired_gemini
+                            and "gemini-" in m.lower()
+                            and not any(tok in m.lower() for tok in _GEMINI_NON_TEXT_TOKENS)
+                        ]
+                        cands.sort(key=_rank_gemini_live_candidate, reverse=True)
+                        if cands:
+                            gemini_replacement = cands[0]
+                if not gemini_replacement:
+                    gemini_replacement = "gemini-3.8-flash"
+            updated_body = {**body, "model": gemini_replacement}
+            if str(updated_body.get("label") or "").startswith("Google Gemini 2.5"):
+                updated_body["label"] = f"Google Gemini ({gemini_replacement})"
+            self.upsert_model_profile(actor, prof["id"], {**updated_body, "enabled": bool(prof.get("enabled", True))})
+            repaired.append({
+                "profile_id": prof["id"],
+                "from_model": cur_model,
+                "to_model": gemini_replacement,
+            })
+
+        if repaired:
+            clear_gemini_model_cache()
+            with self.tx():
+                self._event("model.profiles_repaired", {"repaired": repaired}, actor_id=actor)
+        return {
+            "ok": True,
+            "repaired": repaired,
+            "skipped": skipped,
+            "detail": (
+                f"Repaired {len(repaired)} retired model profile(s)."
+                if repaired
+                else "All active model profiles are already current."
             ),
         }
 
@@ -4103,6 +4311,138 @@ class Company:
             )
         return {"id": room_id, "removed": True}
 
+    @staticmethod
+    def _layout_4x4_hallway_slots(departments):
+        """Compute persisted 4x4 hallway grid slots with a central 2x1 Conference room at (1,1)."""
+        grid_cols = 4
+        boardroom = next((d for d in departments if d.get("room_type") == "boardroom"), None)
+        rest = [d for d in departments if d is not boardroom]
+        extra_cells = 1 if boardroom is not None else 0
+        grid_rows = max(4, (len(departments) + extra_cells + grid_cols - 1) // grid_cols)
+        placements = []
+        if boardroom is not None:
+            placements.append({
+                "department": boardroom,
+                "grid_x": 1, "grid_y": 1, "width": 2, "height": 1,
+                "capacity": 6, "label": "Conference room",
+            })
+        cell = 0
+        for dept in rest:
+            while boardroom is not None and cell in (5, 6):
+                cell += 1
+            placements.append({
+                "department": dept,
+                "grid_x": cell % grid_cols,
+                "grid_y": cell // grid_cols,
+                "width": 1, "height": 1,
+                "capacity": 2, "label": dept["name"],
+            })
+            cell += 1
+        return grid_cols, grid_rows, placements
+
+    def upgrade_legacy_default_floorplan(self, actor):
+        """Auto-upgrade unmodified legacy 8x6 Default headquarters starter plans to the 4x4 hallway layout."""
+        plans = self.db.execute(
+            """SELECT id, name, grid_cols, grid_rows FROM floorplans
+               WHERE division_id IS NULL AND name='Default headquarters' AND grid_cols=8
+               ORDER BY created_at DESC, id DESC"""
+        ).fetchall()
+        upgraded = []
+        for fp in plans:
+            rooms = [
+                dict(r) for r in self.db.execute(
+                    "SELECT * FROM floorplan_rooms WHERE floorplan_id=? ORDER BY grid_y, grid_x, id",
+                    (fp["id"],),
+                )
+            ]
+            if len(rooms) < 7:
+                continue
+            if not all(r["width"] == 1 and r["height"] == 1 for r in rooms):
+                continue
+            if not all(r["grid_x"] + r["grid_y"] * 8 < len(rooms) for r in rooms):
+                continue
+            boardroom = next((r for r in rooms if r["room_type"] == "boardroom"), None)
+            if not boardroom:
+                continue
+            rest = [r for r in rooms if r["id"] != boardroom["id"]]
+            grid_cols = 4
+            grid_rows = max(4, (len(rooms) + 1 + grid_cols - 1) // grid_cols)
+            with self.tx():
+                self.db.execute(
+                    "UPDATE floorplans SET grid_cols=?, grid_rows=? WHERE id=?",
+                    (grid_cols, grid_rows, fp["id"]),
+                )
+                self.db.execute(
+                    """UPDATE floorplan_rooms
+                       SET grid_x=1, grid_y=1, width=2, height=1, capacity=MAX(capacity, 6), label=?
+                       WHERE id=?""",
+                    ("Conference room", boardroom["id"]),
+                )
+                cell = 0
+                for rm in rest:
+                    while cell in (5, 6):
+                        cell += 1
+                    self.db.execute(
+                        """UPDATE floorplan_rooms
+                           SET grid_x=?, grid_y=?, width=1, height=1, capacity=MAX(capacity, 2)
+                           WHERE id=?""",
+                        (cell % grid_cols, cell // grid_cols, rm["id"]),
+                    )
+                    cell += 1
+                self._event(
+                    "floorplan.upgraded_4x4",
+                    {"floorplan_id": fp["id"], "grid_cols": grid_cols, "grid_rows": grid_rows, "rooms": len(rooms)},
+                    actor_id=actor,
+                )
+            upgraded.append(fp["id"])
+        return upgraded
+
+    def place_department_room_if_missing(self, actor, department_id):
+        """Place a 1x1 office for *department_id* into the first free slot of the active default floorplan."""
+        dept = self._department_row(department_id)
+        fp = self.db.execute(
+            """SELECT id, grid_cols, grid_rows FROM floorplans
+               WHERE division_id IS NULL ORDER BY created_at DESC, id DESC LIMIT 1"""
+        ).fetchone()
+        if not fp:
+            return None
+        existing = self.db.execute(
+            "SELECT id FROM floorplan_rooms WHERE floorplan_id=? AND department_id=?",
+            (fp["id"], department_id),
+        ).fetchone()
+        if existing:
+            return dict(existing)
+        occupied = set()
+        for rm in self.db.execute(
+            "SELECT grid_x, grid_y, width, height FROM floorplan_rooms WHERE floorplan_id=?",
+            (fp["id"],),
+        ):
+            for x in range(rm["grid_x"], rm["grid_x"] + rm["width"]):
+                for y in range(rm["grid_y"], rm["grid_y"] + rm["height"]):
+                    occupied.add((x, y))
+        cols, rows = int(fp["grid_cols"]), int(fp["grid_rows"])
+        slot = None
+        for y in range(rows):
+            for x in range(cols):
+                if (x, y) not in occupied:
+                    slot = (x, y)
+                    break
+            if slot:
+                break
+        if slot is None:
+            with self.tx():
+                self.db.execute("UPDATE floorplans SET grid_rows=? WHERE id=?", (rows + 1, fp["id"]))
+            slot = (0, rows)
+        return self.upsert_floorplan_room(
+            actor, fp["id"],
+            department_id=department_id,
+            room_type=dept["room_type"],
+            label=dept["name"],
+            grid_x=slot[0], grid_y=slot[1],
+            width=1, height=1, capacity=2,
+            status="active" if dept["status"] == "active" else "inactive",
+        )
+
     def default_floorplan_for(self, actor, division_id=None):
         if division_id:
             division = self._division(division_id)
@@ -4124,42 +4464,58 @@ class Company:
                 (len(departments) + grid_cols - 1) // grid_cols,
             )
             name = f"{division['name']} headquarters"
-        else:
-            dept_count = int(self.db.execute("SELECT COUNT(*) FROM departments WHERE status!='retired'").fetchone()[0])
-            if dept_count == 0:
-                dept_file = Path(__file__).resolve().parents[1] / "config" / "departments.json"
-                if dept_file.is_file():
-                    self.seed_catalog(dept_file)
-            departments = [
-                dict(row) for row in self.db.execute(
-                    """SELECT id,name,room_type FROM departments
-                       WHERE status!='retired' ORDER BY display_order,id""")
-            ]
-            grid_cols = 8
-            grid_rows = max(6, (len(departments) + grid_cols - 1) // grid_cols)
-            name = "Default headquarters"
-        # Reuse an existing empty Default headquarters floorplan rather than stacking blank grids
-        existing_empty = None
-        if division_id is None:
-            for fp in self.db.execute("SELECT id FROM floorplans WHERE division_id IS NULL ORDER BY created_at DESC, id DESC"):
-                rc = int(self.db.execute("SELECT COUNT(*) FROM floorplan_rooms WHERE floorplan_id=?", (fp["id"],)).fetchone()[0])
-                if rc == 0:
-                    existing_empty = fp["id"]
-                    break
-        if existing_empty is not None:
-            plan = {"id": existing_empty}
-        else:
             plan = self.create_floorplan(
                 actor, name, grid_cols, grid_rows, division_id)
-        for index, department in enumerate(departments):
+            for index, department in enumerate(departments):
+                self.upsert_floorplan_room(
+                    actor, plan["id"],
+                    department_id=department["id"],
+                    room_type=department["room_type"],
+                    label=department["name"],
+                    grid_x=index % grid_cols,
+                    grid_y=index // grid_cols,
+                    width=1, height=1, capacity=1,
+                )
+            return self.get_floorplan(plan["id"])
+
+        dept_count = int(self.db.execute("SELECT COUNT(*) FROM departments WHERE status!='retired'").fetchone()[0])
+        if dept_count == 0:
+            dept_file = Path(__file__).resolve().parents[1] / "config" / "departments.json"
+            if dept_file.is_file():
+                self.seed_catalog(dept_file)
+        departments = [
+            dict(row) for row in self.db.execute(
+                """SELECT id,name,room_type FROM departments
+                   WHERE status!='retired' ORDER BY display_order,id""")
+        ]
+        grid_cols, grid_rows, placements = self._layout_4x4_hallway_slots(departments)
+        name = "Default headquarters"
+        # Reuse an existing empty Default headquarters floorplan rather than stacking blank grids
+        existing_empty = None
+        for fp in self.db.execute("SELECT id FROM floorplans WHERE division_id IS NULL ORDER BY created_at DESC, id DESC"):
+            rc = int(self.db.execute("SELECT COUNT(*) FROM floorplan_rooms WHERE floorplan_id=?", (fp["id"],)).fetchone()[0])
+            if rc == 0:
+                existing_empty = fp["id"]
+                break
+        if existing_empty is not None:
+            with self.tx():
+                self.db.execute(
+                    "UPDATE floorplans SET name=?, grid_cols=?, grid_rows=? WHERE id=?",
+                    (name, grid_cols, grid_rows, existing_empty),
+                )
+            plan = {"id": existing_empty}
+        else:
+            plan = self.create_floorplan(actor, name, grid_cols, grid_rows, None)
+        for slot in placements:
+            department = slot["department"]
             self.upsert_floorplan_room(
                 actor, plan["id"],
                 department_id=department["id"],
                 room_type=department["room_type"],
-                label=department["name"],
-                grid_x=index % grid_cols,
-                grid_y=index // grid_cols,
-                width=1, height=1, capacity=1,
+                label=slot["label"],
+                grid_x=slot["grid_x"],
+                grid_y=slot["grid_y"],
+                width=slot["width"], height=slot["height"], capacity=slot["capacity"],
             )
         return self.get_floorplan(plan["id"])
 

@@ -29,17 +29,21 @@ from company.model_provider import (
 
 
 _NON_CHAT_MODEL_TOKENS = (
-    "tts", "transcribe", "whisper", "embedding", "embed", "imagen",
+    "tts", "transcribe", "whisper", "embedding", "embed", "imagen", "image",
     "veo", "audio", "realtime", "moderation", "dall-e", "babbage", "davinci",
     "aqa", "bisect", "robotics", "computer-use", "customtools",
 )
 
 
-def _discover_fallback_model_id(body: dict[str, Any]) -> str | None:
+def _discover_fallback_model_id(body: dict[str, Any], *, exclude: set[str] | None = None) -> str | None:
     """When a configured model id returns 404, query the provider /models catalog for a live text model."""
     provider = str(body.get("provider") or "").lower()
     if provider not in ("gemini", "anthropic", "openai", "openai-compatible"):
         return None
+    skip = {m.strip().lower() for m in (exclude or set()) if m}
+    cur = str(body.get("model") or "").strip().lower()
+    if cur:
+        skip.add(cur)
     try:
         cat = list_provider_models(
             provider,
@@ -55,16 +59,17 @@ def _discover_fallback_model_id(body: dict[str, Any]) -> str | None:
         m for m in (cat.get("models") or [])
         if isinstance(m, str)
         and m.strip()
+        and m.strip().lower() not in skip
         and not any(bad in m.lower() for bad in _NON_CHAT_MODEL_TOKENS)
     ]
     if not models:
         return None
     if provider == "gemini":
         concrete = [m for m in models if "gemini-" in m.lower() and not m.lower().endswith("-latest")]
-        flash_pool = [m for m in concrete if "flash" in m.lower() and "lite" not in m.lower()]
-        pool = flash_pool or concrete or models
-        # Prefer flash models with generous quota (e.g. gemini-3-flash-preview) ahead of -latest aliases
-        pool.sort(key=lambda s: ("preview" in s.lower(), "flash" in s.lower(), s), reverse=True)
+        stable = [m for m in concrete if "preview" not in m.lower() and "-exp" not in m.lower()]
+        flash_pool = [m for m in (stable or concrete) if "flash" in m.lower() and "lite" not in m.lower()]
+        pool = flash_pool or stable or concrete or models
+        pool.sort(key=lambda s: ("preview" not in s.lower(), "flash" in s.lower(), s), reverse=True)
         return pool[0]
     if provider == "anthropic":
         preferred = [m for m in models if "claude-sonnet" in m.lower() or "claude-opus" in m.lower()]
@@ -116,14 +121,16 @@ def _extract_json_block(text: str) -> Any:
 
 
 def _model_quality_rank(profile: dict[str, Any]) -> tuple[int, int, int, str]:
-    """Higher tuple sorts first: prefer stable flagship production models over preview tiers."""
+    """Higher tuple sorts first: prefer current stable production models over preview tiers."""
     body = profile.get("body") or {}
     provider = str(body.get("provider") or "").lower()
     model = str(body.get("model") or "").lower()
     is_stable = 0 if any(tok in model for tok in ("preview", "-exp", "experimental")) else 1
     tier = 40
-    if any(k in model for k in ("claude-opus", "claude-sonnet-5", "claude-sonnet-4", "gemini-2.5-pro", "gpt-5", "o3", "gpt-4.1", "gemini-3")):
-        tier = 100
+    if any(k in model for k in ("gemini-4", "gemini-3.8", "gemini-3.7", "gemini-3.6", "gemini-3.5", "claude-opus", "claude-sonnet-5", "claude-sonnet-4", "gpt-5", "o3", "gpt-4.1")):
+        tier = 105
+    elif any(k in model for k in ("gemini-2.5-pro", "gemini-3")):
+        tier = 95
     elif any(k in model for k in ("gemini-2.5-flash", "claude-3-7", "claude-3-5", "gpt-4o", "deepseek-reasoner", "grok-3")):
         tier = 85
     elif any(k in model for k in ("gemini", "claude", "gpt-4", "llama-3.3", "qwen", "mistral-large")):

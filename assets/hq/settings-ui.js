@@ -885,6 +885,28 @@
       if (autoAssignOverwriteBtn) {
         autoAssignOverwriteBtn.addEventListener('click', () => runAutoAssign(true));
       }
+      const repairModelsBtn = document.getElementById('agent-repair-models-btn');
+      if (repairModelsBtn) {
+        repairModelsBtn.addEventListener('click', async () => {
+          const st = document.getElementById('agent-auto-assign-status');
+          if (!state.modelAssignEnabled) {
+            if (st) st.textContent = 'Repairing models requires model.assign scope.';
+            return;
+          }
+          repairModelsBtn.disabled = true;
+          if (st) st.textContent = 'Checking live provider catalogs & upgrading any retired models…';
+          try {
+            const res = await apiCmd('POST', '/api/v1/model-profiles/repair-retired', { live: true }, 'desk-repair-models');
+            const out = res.result || res;
+            if (st) st.textContent = out.detail || 'Checked model profiles.';
+            await refresh();
+          } catch (e) {
+            if (st) st.textContent = 'Repair failed: ' + (e.message || e);
+          } finally {
+            repairModelsBtn.disabled = !state.modelAssignEnabled;
+          }
+        });
+      }
       const syncKeysBtn = document.getElementById('agent-sync-keys-btn');
       if (syncKeysBtn) {
         syncKeysBtn.addEventListener('click', async () => {

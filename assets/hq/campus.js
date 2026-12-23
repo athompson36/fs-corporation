@@ -35,19 +35,45 @@
     }
     return [];
   }
+  function seatSpec(table, slot) {
+    const cx = table.grid_x + table.width / 2;
+    const cz = table.grid_y + table.height / 2;
+    const pad = 0.43 / size; // matches world-3d.js hallway inset
+    const innerW = Math.max(0.4, table.width - pad * 2);
+    const innerD = Math.max(0.4, table.height - pad * 2);
+    // Align precisely with world-3d.js conference table chairs:
+    // slots 0,1 = south side facing north; slots 2,3 = north side facing south;
+    // slot 4 = west end facing east; slot 5 = east end facing west.
+    const idx = slot % 6;
+    if (idx === 0) return { pt: [cx - innerW * 0.16, cz + innerD * 0.28], facing: 'north' };
+    if (idx === 1) return { pt: [cx + innerW * 0.16, cz + innerD * 0.28], facing: 'north' };
+    if (idx === 2) return { pt: [cx - innerW * 0.16, cz - innerD * 0.28], facing: 'south' };
+    if (idx === 3) return { pt: [cx + innerW * 0.16, cz - innerD * 0.28], facing: 'south' };
+    if (idx === 4) return { pt: [cx - innerW * 0.36, cz], facing: 'east' };
+    return { pt: [cx + innerW * 0.36, cz], facing: 'west' };
+  }
+
   function route(rooms, cols, rows, from, table, slot) {
-    const door = r => [r.grid_x+r.width/2, r.grid_y+r.height];
-    const [x,z] = door(from), [tx,tz] = door(table);
-    const seat = [tx+(slot%2 ? 1 : -1)*table.width*.16,tz-table.height/2+(slot<2 ? .17 : -.17)];
-    const approach = slot < 2 ? [seat] : [
-      [tx+(slot%2 ? 1 : -1)*table.width*.32,tz-.27],
-      [tx+(slot%2 ? 1 : -1)*table.width*.32,seat[1]],seat
+    const door = r => [r.grid_x + r.width / 2, r.grid_y + r.height];
+    const [x, z] = door(from), [tx, tz] = door(table);
+    const spec = seatSpec(table, slot);
+    const seat = spec.pt;
+    const approach = (slot % 6) < 2 ? [seat] : [
+      [tx + ((slot % 2) ? 1 : -1) * table.width * 0.32, tz - 0.24],
+      [tx + ((slot % 2) ? 1 : -1) * table.width * 0.32, seat[1]],
+      seat,
     ];
-    const start = [x,z-from.height/2+.065];
-    const hall = z === tz ? [] : corridor(rooms,cols,rows,[Math.round(x),z],[Math.round(tx),tz]);
-    const points = from.id === table.id ? [start,...approach]
-      : [start,[x,z],...hall,[tx,tz],[tx,tz-.23],...approach];
-    return points.map(([u,v]) => [(u-cols/2)*size,(v-rows/2)*size]);
+    const start = [x, z - from.height / 2 + 0.065];
+    const hall = z === tz ? [] : corridor(rooms, cols, rows, [Math.round(x), z], [Math.round(tx), tz]);
+    const points = from.id === table.id ? [start, ...approach]
+      : [start, [x, z], ...hall, [tx, tz], [tx, tz - 0.23], ...approach];
+    return points.map(([u, v]) => [(u - cols / 2) * size, (v - rows / 2) * size]);
+  }
+  function seatFacing(slot) {
+    const idx = slot % 6;
+    if (idx < 2) return 'north';
+    if (idx < 4) return 'south';
+    return idx === 4 ? 'east' : 'west';
   }
   function position(points, distance) {
     for (let i=1; i<points.length; i++) {
@@ -59,5 +85,5 @@
     const [x,z] = points.at(-1);
     return {x,z,moving:false};
   }
-  root.FSCampus = {size, layout, route, position};
+  root.FSCampus = {size, layout, route, position, seatFacing};
 })(globalThis);

@@ -311,6 +311,11 @@ All write routes require authentication, scope checks, and `Idempotency-Key` hea
 | `POST /api/v1/employees/{employee_id}/interact` | `organization.write` | Send an interactive message/directive to an employee inside the 3D HQ window using their assigned (or best active) AI model grounded in confirmed room tasks & meetings. Advisory only; records real `billed_costs` and emits `employee.interaction`. |
 | `GET /api/v1/auth/mode` | public | Report whether native `fs-tech.io` SSO (`ADR-081`) is enabled and current session status. |
 | `POST /api/v1/auth/fstech-login` / `fstech-logout` | public | Establish or clear `HttpOnly` `fstech_corp_session` cookie validated against `fs-tech.io`. |
+| `POST /api/v1/model-profiles/repair-retired` | `model.assign` | Detect enabled profiles pointing at retired models (e.g., `gemini-2.5-pro`) and upgrade them to live verified provider models (`model.profiles_repaired` audit event). |
+| `GET /api/v1/metrics/office` | `company.read` | Return event-backed Overall Office, Per-Department, and Individual `harmony`, `efficiency`, `quality`, `readiness`, and `health_index` scores with provenance evidence counts (`?period_days=30&department_id=&employee_id=`). |
+| `POST /api/v1/projects/wizard/preflight` | `project.enroll` | Read-only dependency gate checking company active state, unique project ID, policy grant coverage, dormant department status, integer-cent budget headroom, hardware platform readiness, and acyclic task dependency DAG. |
+| `POST /api/v1/projects/wizard/launch` | `project.enroll` | Idempotent atomic launch: enrolls project, optionally appends scoped policy grant & activates dormant departments, dispatches integer-cent department budgets, creates cross-department dependency requests, and optionally links a private repository assignment. |
+| `POST /api/v1/org/departments` / `PATCH /api/v1/org/departments/{id}` | `organization.write` | Create or update custom departments with `context`, `rules`, `goals`, `chain_of_command` (acyclic `parent_department_id`), `accent_color`, `starter_positions`, and `auto_place_room`. |
 
 ## Department repository commands
 

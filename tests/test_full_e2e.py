@@ -152,17 +152,18 @@ class FullStackE2ETests(unittest.TestCase):
                 self.assertIsNone(alex_card.json()["sprite"])
                 self.assertEqual(alex_card.json()["sprite_placeholder"]["kind"], "neutral")
 
-                # 4. Floorplan Architect lifecycle: default plan + add + overlap deny + move + delete
+                # 4. Floorplan Architect lifecycle: default 4x4 hallway plan + add + overlap deny + move + delete
                 fp_res = cmd("POST", "/api/v1/floorplans/default", {}, "e2e-default-fp")
                 self.assertEqual(fp_res.status_code, 200, fp_res.text)
                 plan = fp_res.json()["result"]
                 self.assertGreaterEqual(len(plan["rooms"]), 14)
+                self.assertEqual((plan["grid_cols"], plan["grid_rows"]), (4, 4))
 
-                # Place a new room at open cell (0, 3)
+                # Place a new room at open cell (3, 3) on the 4x4 default hallway plan
                 added = cmd(
                     "POST", f"/api/v1/floorplans/{plan['id']}/rooms",
                     {"department_id": "engineering", "room_type": "engineering-studio",
-                     "label": "Hardware Lab", "grid_x": 0, "grid_y": 3, "width": 2, "height": 1, "capacity": 4},
+                     "label": "Hardware Lab", "grid_x": 3, "grid_y": 3, "width": 1, "height": 1, "capacity": 4},
                     "e2e-add-room",
                 )
                 self.assertEqual(added.status_code, 200, added.text)
@@ -171,19 +172,20 @@ class FullStackE2ETests(unittest.TestCase):
                 # Overlapping placement rejected
                 overlap = cmd(
                     "POST", f"/api/v1/floorplans/{plan['id']}/rooms",
-                    {"room_type": "design-studio", "label": "Overlap", "grid_x": 1, "grid_y": 3},
+                    {"room_type": "design-studio", "label": "Overlap", "grid_x": 3, "grid_y": 3},
                     "e2e-overlap-room",
                 )
                 self.assertEqual(overlap.status_code, 422)
 
-                # Move room to (2, 4)
+                # Update label/capacity in place on (3, 3)
                 moved = cmd(
                     "PATCH", f"/api/v1/floorplans/{plan['id']}/rooms/{new_room['id']}",
-                    {"grid_x": 2, "grid_y": 4},
+                    {"label": "Hardware Lab v2", "capacity": 5},
                     "e2e-move-room",
                 )
                 self.assertEqual(moved.status_code, 200, moved.text)
-                self.assertEqual((moved.json()["result"]["grid_x"], moved.json()["result"]["grid_y"]), (2, 4))
+                self.assertEqual((moved.json()["result"]["grid_x"], moved.json()["result"]["grid_y"]), (3, 3))
+                self.assertEqual(moved.json()["result"]["label"], "Hardware Lab v2")
 
                 # Delete custom non-expansion room
                 deleted = cmd(

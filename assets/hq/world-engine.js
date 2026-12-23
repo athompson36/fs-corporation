@@ -2259,10 +2259,46 @@
         });
       });
 
+      // Campus Edit Mode collapsible sidebar (hidden by default when viewing live)
+      const editSidebar = document.getElementById('hq-edit-sidebar');
+      const editSidebarToggle = document.getElementById('hq-edit-sidebar-toggle');
+      const editSidebarClose = document.getElementById('hq-edit-sidebar-close');
+      const campusLayout = document.getElementById('hq-campus-layout');
+      function setEditSidebarOpen(open) {
+        if (!editSidebar) return;
+        const flag = !!open;
+        editSidebar.hidden = !flag;
+        if (campusLayout) campusLayout.classList.toggle('has-edit-sidebar', flag);
+        if (editSidebarToggle) {
+          editSidebarToggle.classList.toggle('active', flag);
+          editSidebarToggle.setAttribute('aria-expanded', String(flag));
+          editSidebarToggle.textContent = flag ? 'Done Editing' : 'Edit Campus';
+        }
+        if (!flag && state.architectOpen) {
+          state.architectOpen = false;
+          if (architectPanel) architectPanel.hidden = true;
+          if (architectToggle) architectToggle.classList.remove('active');
+          state.architectTool = 'inspect';
+          state.movingRoomId = null;
+          syncArchitectButtons();
+        }
+        render();
+        setTimeout(() => { window.dispatchEvent(new Event('resize')); }, 60);
+      }
+      if (editSidebarToggle) {
+        editSidebarToggle.addEventListener('click', () => {
+          setEditSidebarOpen(editSidebar ? editSidebar.hidden : false);
+        });
+      }
+      if (editSidebarClose) {
+        editSidebarClose.addEventListener('click', () => setEditSidebarOpen(false));
+      }
+
       // Architect mode controls
       if (architectToggle && architectPanel) {
         architectToggle.addEventListener('click', () => {
           if (!state.orgWriteEnabled) return;
+          if (editSidebar && editSidebar.hidden) setEditSidebarOpen(true);
           state.architectOpen = !state.architectOpen;
           architectPanel.hidden = !state.architectOpen;
           architectToggle.classList.toggle('active', state.architectOpen);

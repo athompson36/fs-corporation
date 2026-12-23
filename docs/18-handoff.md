@@ -1,5 +1,26 @@
 # Current handoff
 
+## 2026-12-22 · 0.3.98 (ADR-087)
+
+- **Gemini Retired-Model 404 Auto-Recovery & Boardroom Multi-Provider Failover (`company/model_provider.py`, `company/meetings.py`, `company/recruiting.py`, `company/core.py`):**
+  - `_complete_gemini()` parses Google's 404 replacement hint (e.g., `models/gemini-2.5-pro` → `models/gemini-3.8-flash`) and queries live `/v1beta/models` (filtering out non-text TTS/image/transcribe variants) with a 15-minute TTL cache; starter presets default to `gemini-3.8-flash` / `gemini-3.5-flash`.
+  - `company/meetings.py` now fails over cleanly across ordered policy-authorized, classification-compatible, in-budget profiles on 404/429/5xx/empty completions while staying strictly fail-closed on pause, budget, or data-classification violations.
+  - Added `POST /api/v1/model-profiles/repair-retired` (`model.assign`) and CEO Desk **Repair retired models** button.
+- **Default 4×4 Hallway Floorplan, 3D Seated Postures & Hidden Campus Edit Mode Sidebar (`company/core.py`, `assets/hq/campus.js`, `assets/hq/world-3d.js`, `assets/hq/world-engine.js`, `assets/hq/world.css`):**
+  - `default_floorplan_for()` persists the 4×4 hallway layout (`grid_cols=4, grid_rows=4`, central 2×1 `Conference room` at `(1, 1)`); `bootstrap_starter_workspace()` safely auto-upgrades unmodified legacy 8×6 starter plans in place preserving exact room IDs while leaving custom floorplans untouched.
+  - 3D employees now sit in articulated seated postures at their room desk chairs (typing/working) and walk through illuminated hallways to sit around the 6-seat central Conference Room table during active Boardroom discussions.
+  - Moved Floorplan, Architect, View, Layers, Camera, Lighting & Stage Size controls into a collapsible right-hand `#hq-edit-sidebar` hidden by default when viewing live.
+- **Guided 5-Step Project & Proposal Wizard (`company/project_wizard.py`, `assets/hq/project-wizard.js`):**
+  - Added `POST /api/v1/projects/wizard/preflight` and idempotent `POST /api/v1/projects/wizard/launch` unifying project enrollment, policy grant coverage, dormant department activation, integer-cent team budgets, acyclic task dependency DAG validation, cross-department dependency handoffs, and optional private repo assignment into one guided 5-step modal.
+- **Universal Field Hover Info Popups (`assets/hq/field-help.js`):**
+  - Added accessible `?` hover/focus/tap popovers across 45+ CEO Desk text fields & textareas with descriptions and clickable fill-in examples.
+- **Event-Backed Office Metrics (`company/metrics.py`, `assets/hq/metrics-ui.js`):**
+  - Added `GET /api/v1/metrics/office` (`company.read`) computing Overall Office, Per-Department, and Individual `Harmony`, `Efficiency`, `Quality`, `Readiness`, and `Health Index` deterministically from confirmed persisted events/records with exact provenance counts and honest `Baseline (—)` states when zero events exist.
+- **Custom Departments Builder (`company/core.py`, `company/service.py`, `company/meetings.py`, `company/repository_work.py`):**
+  - Extended `create_department()` / `update_department()` and `POST/PATCH /api/v1/org/departments` with `context`, `rules`, `goals`, `chain_of_command` (acyclic parent DAG check), `accent_color`, `starter_positions`, and `auto_place_room` (versioned in `department_revisions`, injected safely as scoped task data subordinate to root policy).
+
+**Next task** — Perform native Windows x64 Setup/Portable installation verification on a clean Windows host and confirm live protected GitHub PR delivery against an owner-designated sandbox repository.
+
 ## 2026-12-22 · 0.3.97 review build
 
 Work → Repositories links each dispatch to private Git storage. Read [setup and recovery](08-github-cursor.md#department-repository-work) and ADR-086. State uses assignment events on schema 0031. Keep private storage and the database together. Only independent Quality inspection followed by specific owner approval permits delivery. No automatic tests run on customer code.
