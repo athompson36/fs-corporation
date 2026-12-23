@@ -157,6 +157,33 @@ class HqWorldGraphicsTests(unittest.TestCase):
         self.assertIn("SpriteCustomizer", sprite_avatar)
         self.assertIn("neutral placeholder", sprite_avatar)
 
+    def test_boardroom_live_meeting_chat_extends_to_panel_bottom(self):
+        css = self.client.get("/static/hq/world.css")
+        self.assertEqual(css.status_code, 200)
+        split_at = css.text.index("@media (max-width: 920px)")
+        desktop_css = css.text[:split_at]
+        mobile_block = css.text[split_at:]
+
+        # Desktop 2-column Boardroom grid must stretch full height and let chat fill down to bottom controls
+        two_col = re.search(r"\.meet-two-col\s*\{([^}]+)\}", desktop_css)
+        self.assertIsNotNone(two_col, "missing .meet-two-col rule")
+        self.assertIn("grid-template-rows: minmax(0, 1fr);", two_col.group(1))
+
+        turns_rule = re.search(r"\.meet-turns-scroll\s*\{([^}]+)\}", desktop_css)
+        self.assertIsNotNone(turns_rule, "missing .meet-turns-scroll rule")
+        self.assertIn("flex: 1 1 0%;", turns_rule.group(1))
+        self.assertIn("max-height: none;", turns_rule.group(1))
+        self.assertNotIn("max-height: 14rem", turns_rule.group(1))
+
+        # Stacked narrow-screen fallback must switch to flex column so sidebar never overlaps chat controls
+        self.assertIn("flex-direction: column;", mobile_block)
+
+        # Boardroom controller must hide empty log when creating a meeting and scroll #meeting-turns directly
+        js = self.client.get("/static/hq/boardroom.js")
+        self.assertEqual(js.status_code, 200)
+        self.assertIn("turnsEl.hidden = !m;", js.text)
+        self.assertIn("log.scrollTop = log.scrollHeight;", js.text)
+
 
 if __name__ == "__main__":
     unittest.main()

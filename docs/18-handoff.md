@@ -8,6 +8,8 @@
 - **Real-Time Multi-Voice Employee Speech (`assets/hq/hq-audio.js`, `assets/hq/boardroom.js`, `assets/hq/world-3d.js`, `assets/hq/world-engine.js`):**
   - Implemented deterministic, collision-avoiding, register-aware per-employee voice casting over OS `SpeechSynthesis` voices (filtering out novelty voices and differentiating pitch/rate) so every employee speaks in their own recognizable voice.
   - Wired live real-time speech into Boardroom/Brainstorming turns (including when Boardroom panel is minimized/hidden via `hq-meeting` SSE refresh, smooth `waitUntilIdle()` turn pacing when unmuted, and per-turn **🔊** replay buttons) and Direct 3D Employee HUD interactions (with inline voice selector, **▶ Test Voice**, per-message replay, and animated 3D speaking halo + `🔊` nameplate over the active speaker).
+- **Full-Height Boardroom Live Meeting Chat Layout (`assets/hq/world.css`, `assets/hq/boardroom.js`, `tests/test_hq_world_graphics.py`):**
+  - Removed the `max-height: 14rem` cap on `.meet-turns-scroll` (`flex: 1 1 0%; max-height: none;`) and anchored `.meet-two-col` to `grid-template-rows: minmax(0, 1fr)` so the live meeting transcript stretches all the way to the bottom controls of `#meeting-panel` (aligned cleanly with the right sidebar actions), hides `#meeting-turns` while the new-meeting form is open, scrolls `#meeting-turns` itself to the latest live turn, and stacks cleanly without overlap below `920px`.
 
 **Next task** — Perform native Windows x64 Setup/Portable installation & OTA upgrade verification on a clean Windows host and verify live private GitHub PAT pull/inspection against an owner-designated private repository.
 

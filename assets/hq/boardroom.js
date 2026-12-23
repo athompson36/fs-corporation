@@ -425,6 +425,8 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
     const empTurns = empTurnCount(m);
     el('toggle').textContent = open ? '● Live meeting' : 'Boardroom';
     el('form').hidden = !!m || !writable || !!open;
+    const turnsEl = el('turns');
+    if (turnsEl) turnsEl.hidden = !m;
     el('start').disabled = !writable || busy;
     el('resume').hidden = !writable || !m || m !== open || !!running || empTurns >= m.limit;
     el('end').hidden = !writable || !m || m !== open;
@@ -511,8 +513,11 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
           row.append(head, text);
           log.appendChild(row);
         }
-        if (m === open && log.parentElement) {
-          log.parentElement.scrollTop = log.parentElement.scrollHeight;
+        if (m === open) {
+          log.scrollTop = log.scrollHeight;
+          if (log.parentElement) {
+            log.parentElement.scrollTop = log.parentElement.scrollHeight;
+          }
         }
       }
     }
@@ -870,14 +875,18 @@ window.createBoardroom = function (headers, world, loadActivity, onReloadAll) {
   history.onchange = () => { status.textContent = ''; draw(); };
 
   function show(flag) {
+    panel.hidden = !flag;
+    el('toggle').setAttribute('aria-expanded', String(flag));
     if (flag) {
       world()?.close3DHuds(false);
       refresh();
       renderAttendeePicker();
       renderAttachedRepo();
+      const log = el('turns');
+      if (log && !log.hidden) {
+        requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
+      }
     }
-    panel.hidden = !flag;
-    el('toggle').setAttribute('aria-expanded', String(flag));
   }
   el('toggle').onclick = () => show(panel.hidden);
   el('hide').onclick = () => show(false);
