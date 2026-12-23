@@ -136,6 +136,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <button type="button" class="ceo-status-pill ceo-metric-pill" id="hq-harmony-pill" title="Open Office Metrics">Harmony —</button>
 <button type="button" class="ceo-status-pill ceo-metric-pill" id="hq-efficiency-pill" title="Open Office Metrics">Efficiency —</button>
 <button type="button" class="chip chip-success" id="cmd-new-project-wizard-btn" data-open-project-wizard="1" disabled>+ New Project Wizard</button>
+<button type="button" class="ceo-status-pill ceo-ota-pill" id="ceo-ota-pill" hidden title="Software update available">⬆ Update</button>
 <span class="ceo-status-pill" id="ceo-auth-pill" hidden>FS-Tech.io</span>
 <button type="button" class="chip" id="ceo-signout-btn" hidden>Sign out</button>
 <span class="muted" id="ceo-command-status" style="font-size:0.78rem"></span>
@@ -1083,6 +1084,30 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </details>
 </div>
 </section>
+<section class="glass" id="ota-updates-panel" data-domain="more">
+<div class="section-header-row" style="align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem">
+<div>
+<h2 style="margin:0">Software Updates (OTA)</h2>
+<p class="muted" style="margin:0.2rem 0 0">Check the signed-checksum FS-Tech manifest, verify SHA-256 package integrity, automatically back up <code>company.db</code>, and launch the native upgrade installer.</p>
+</div>
+<div class="row" style="gap:0.45rem;flex-wrap:wrap">
+<button type="button" class="chip active" id="ota-check-btn">Check for Updates</button>
+<button type="button" class="chip" id="ota-download-btn" disabled>Download &amp; Verify SHA-256</button>
+<button type="button" class="chip chip-success" id="ota-apply-btn" disabled>Backup DB &amp; Install Update</button>
+</div>
+</div>
+<div id="ota-status-summary" style="margin-top:0.75rem"><p class="muted">Loading OTA update status…</p></div>
+<div id="ota-hosted-notice" class="ota-hosted-notice" hidden></div>
+<div id="ota-release-notes" class="ota-notes-box" hidden></div>
+<div style="margin-top:0.75rem">
+<label for="ota-artifact-select" style="display:block;font-size:0.82rem;margin-bottom:0.25rem">Release package</label>
+<select id="ota-artifact-select" style="width:100%;max-width:34rem" disabled><option value="">Check for updates to load release packages…</option></select>
+<div id="ota-artifact-meta" class="muted" style="font-size:0.78rem;margin-top:0.3rem"></div>
+</div>
+<div id="ota-auth-box" class="ota-auth-box" hidden></div>
+<div id="ota-downloaded-box" hidden></div>
+<p id="ota-feedback" class="ota-feedback" role="status" aria-live="polite"></p>
+</section>
 <section class="glass" id="diagnostics" data-domain="more"><h2>Diagnostics</h2>
 <p class="muted">Live probes, remote worker hosts, and maintenance tools. Missing endpoints show unavailable — nothing is invented.</p>
 <div class="row">
@@ -1340,6 +1365,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <a href="#pairing">Phone pairing</a>
 <a href="#agent-routing">Agent APIs &amp; roles</a>
 <a href="#settings">Settings &amp; config</a>
+<a href="#ota-updates-panel">Software Updates (OTA)</a>
 </div>
 </nav>
 </div>
@@ -1430,6 +1456,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <script src="/static/hq/field-help.js"></script>
 <script src="/static/hq/metrics-ui.js"></script>
 <script src="/static/hq/project-wizard.js"></script>
+<script src="/static/hq/ota-ui.js"></script>
 <script>
 let headers = (function () {
   const t = (localStorage.getItem('ownerToken') || '').trim();
@@ -3817,6 +3844,18 @@ async function load() {
     window.__projectWizard.setWrite(dispatchEnrollEnabled);
     window.__projectWizard.setContext({ departments: orgDepartmentsCache, localRepos: localRepoCandidates });
   }
+  if (window.createOtaUpdatesUI) {
+    if (!window.__otaUi) {
+      window.__otaUi = window.createOtaUpdatesUI({
+        getHeaders: () => headers,
+        onOpenPanel: () => {
+          if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('ota-updates-panel');
+        },
+      });
+    }
+    window.__otaUi.setWrite(deskPauseEnabled);
+    window.__otaUi.refresh(true);
+  }
   if (window.FSFieldHelp) window.FSFieldHelp.scan(document);
   if (window.FSWorldEngine && worldEngine) {
     worldEngine.setOrgWriteEnabled(orgWriteEnabled);
@@ -4385,9 +4424,14 @@ def create_app(
         req_hash = digest({"payload": payload})
 
         def execute():
+            from company.ota import OtaAuthRequiredError, OtaIntegrityError
             from company.recruiting import ProviderGenerationError
             try:
                 result, code = handler()
+            except OtaAuthRequiredError as exc:
+                raise HTTPException(status_code=401, detail=str(exc)) from exc
+            except OtaIntegrityError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             except PermissionError as exc:
                 raise HTTPException(status_code=403, detail=str(exc)) from exc
             except NotImplementedError as exc:
@@ -4965,6 +5009,168 @@ def create_app(
             return github_pat.disconnect_github_pat(company, ident["principal_id"])
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    # --- Over-The-Air (OTA) Software Updates (ADR-091) ---
+
+    @app.get("/api/v1/ota/status")
+    def ota_status_route(authorization: str | None = Header(default=None)):
+        from company import ota
+
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        return ota.get_ota_status(company, desktop_mode=desktop_mode)
+
+    @app.post("/api/v1/ota/check")
+    def ota_check_route(
+        body: Command,
+        authorization: str | None = Header(default=None),
+    ):
+        from company import ota
+
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        payload = envelope(ident, body)
+        try:
+            return ota.check_for_updates(
+                company,
+                desktop_mode=desktop_mode,
+                manifest_url=payload.get("manifest_url"),
+                channel=payload.get("channel"),
+                actor=ident["principal_id"],
+            )
+        except ota.OtaError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/ota/auth/device/start")
+    def ota_auth_device_start_route(
+        body: Command,
+        authorization: str | None = Header(default=None),
+    ):
+        from company import ota
+
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        payload = envelope(ident, body)
+        try:
+            return ota.start_device_auth(
+                company,
+                desktop_mode=desktop_mode,
+                manifest_url=payload.get("manifest_url"),
+            )
+        except ota.OtaNotAllowedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ota.OtaError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/ota/auth/device/poll")
+    def ota_auth_device_poll_route(
+        body: Command,
+        authorization: str | None = Header(default=None),
+    ):
+        from company import ota
+
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        payload = envelope(ident, body)
+        try:
+            return ota.poll_device_auth(
+                company,
+                str(payload.get("device_code") or ""),
+                desktop_mode=desktop_mode,
+                manifest_url=payload.get("manifest_url"),
+            )
+        except ota.OtaNotAllowedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ota.OtaError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/ota/auth/login")
+    def ota_auth_login_route(
+        body: Command,
+        authorization: str | None = Header(default=None),
+    ):
+        from company import ota
+
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        payload = envelope(ident, body)
+        try:
+            return ota.login_ota_account(
+                company,
+                str(payload.get("identifier") or ""),
+                str(payload.get("password") or ""),
+                desktop_mode=desktop_mode,
+                manifest_url=payload.get("manifest_url"),
+            )
+        except ota.OtaAuthRequiredError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        except ota.OtaNotAllowedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ota.OtaError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/ota/auth")
+    def ota_auth_disconnect_route(authorization: str | None = Header(default=None)):
+        from company import ota
+
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        return ota.disconnect_ota_account(company.data_dir)
+
+    @app.post("/api/v1/ota/download")
+    def ota_download_route(
+        body: Command,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        from company import ota
+
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        payload = envelope(ident, body)
+        return run(
+            ident,
+            idempotency_key,
+            payload | {"action": "ota.download"},
+            lambda: (
+                ota.download_update(
+                    company,
+                    desktop_mode=desktop_mode,
+                    artifact_id=payload.get("artifact_id"),
+                    manifest_url=payload.get("manifest_url"),
+                    channel=payload.get("channel"),
+                    actor=ident["principal_id"],
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/ota/apply")
+    def ota_apply_route(
+        body: Command,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        from company import ota
+
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        payload = envelope(ident, body)
+        return run(
+            ident,
+            idempotency_key,
+            payload | {"action": "ota.apply"},
+            lambda: (
+                ota.apply_update(
+                    company,
+                    desktop_mode=desktop_mode,
+                    artifact_id=payload.get("artifact_id"),
+                    dry_run=bool(payload.get("dry_run", False)),
+                    actor=ident["principal_id"],
+                ),
+                200,
+            ),
+        )
 
     @app.post("/api/v1/github-pat/pull")
     def github_pat_pull_route(

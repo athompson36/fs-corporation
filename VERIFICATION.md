@@ -1,5 +1,17 @@
 # Verification record
 
+## 0.4.2 · 2026-12-23
+
+- **700 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 in `.venv` (including 4 new comprehensive tests in `tests/test_ota_updates.py` covering SemVer 2.0 comparison, HTTPS/same-origin URL enforcement, OS platform artifact selection, full desktop OTA lifecycle with `fs-tech.io` device-code auth + `0600` token vault + SHA-256 streaming download + TOCTOU pre-install verification + automatic SQLite backup inside idempotent transactions + append-only `ota.*` audit events, tampered SHA-256/redirect/TOCTOU/Zip-Slip fail-closed defenses, hosted container `403` fail-closed enforcement on auth/download/apply, and `fs-corporation update check` CLI).
+- **Live `fs-tech.io` Manifest Compatibility Check**: Ran `.venv/bin/python -m company.desktop_launcher update check` directly against live `https://fs-tech.io/api/v1/updates/fs-corporation/latest.json` and confirmed clean JSON parsing, SemVer comparison, and macOS/Windows artifact selection.
+- **Bundle link & JSON check**: `.venv/bin/python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `.venv/bin/python -m company.consultant` → 0 findings.
+- **JavaScript syntax & Companion PWA build**: `node --check` passed on `assets/hq/ota-ui.js`, `assets/hq/desk-features.js`, and `DESK_HTML` inline scripts; `npm --prefix companion run build` (version lockstep **0.4.2**) built cleanly.
+- **Real Headless Chromium Playwright E2E (`e2e_v042_ota.mjs`)** across **BOTH** Native Desktop (`desktop_mode=True`) and Hosted Web (`desktop_mode=False`):
+  - Verified automatic update check surfaces top-bar **`⬆ Update v9.9.9`** pill, clicking opens **Governance & System → Software Updates (OTA)**, **Connect via Browser Code** displays `CORP-9999`, automatic polling connects FS-Tech Vault (`andrew@fs-tech.io`) with **ZERO** token exposure in browser DOM/`localStorage`, **Download & Verify SHA-256** renders exact 64-hex **`✓ SHA-256 Verified`** card, and dry-run apply creates a real verified `company-pre-9.9.9-*.db` SQLite backup.
+  - Verified Hosted Web mode deep-links `/desk#ota-updates-panel`, allows read-only **Check for Updates**, displays the **Hosted Container Deployment (Read-Only OTA Check)** notice, hides Download/Apply/Auth controls, and enforces `403` on `/api/v1/ota/download` and `/api/v1/ota/apply`.
+  - Confirmed **`0px`** horizontal overflow at desktop `1440×900` and mobile `390×844`, and **`0`** console, page, or HTTP errors (`ok: true`).
+
 ## 0.4.1 · 2026-12-22
 
 - **696 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 in `.venv` (including new `test_v041_browser_folder_upload_inline_pat_live_attendee_edit_and_run_queued` in `tests/test_v040_workflow_browser_brainstorm.py` covering multi-wave topological wizard execution across dependent tasks, `POST /api/v1/projects/{id}/run-queued`, enriched `project_detail()` readable deliverables + attached repositories, browser-picked local folder upload on hosted mode while keeping `/api/v1/local-drive/browse` strictly `403`, public GitHub URL inspection with zero token, inline `GITHUB_TOKEN` connect/disconnect with writable `0600` fallback, and live mid-meeting `update_participants`).

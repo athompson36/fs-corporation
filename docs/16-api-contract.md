@@ -340,6 +340,9 @@ All write routes require authentication, scope checks, and `Idempotency-Key` hea
 | `POST /api/v1/projects/{project_id}/run-queued` | `project.enroll` | Execute pending queued tasks for a project across topological dependency waves and run independent Quality Control on produced deliverables. |
 | `POST /api/v1/meetings/update_participants` / `ceo-message` / `synthesize` / `approve_plan` / `queue_decisions` | `company.read` / `project.enroll` | Collaborative Brainstorming actions: edit attendees live mid-meeting (`1..6` employees), post CEO interjections, synthesize editable `$ USD` plans & start dependencies, 1-click approve & launch, or send to Pending Decisions Inbox. |
 | `POST /api/v1/meetings/decisions/{decision_id}/decide` | `project.enroll` | Approve (with optional inline edited `department_budgets`) or reject a queued brainstorming `project_kickoff` decision from CEO Pending Decisions. |
+| `GET /api/v1/ota/status` / `POST /api/v1/ota/check` | `company.read` | Return cached OTA status or live-check the signed-checksum manifest (`FS_CORP_OTA_MANIFEST_URL`) comparing SemVer against installed version and recommending the host OS installer. |
+| `POST /api/v1/ota/auth/device/start` / `poll` / `login` / `DELETE /api/v1/ota/auth` | `company.pause` | Pair or disconnect an FS-Tech Downloads Vault session strictly in `0600` `<data_dir>/ota/ota-auth.json` (never returned to browser). Fails closed `403` on hosted deployments. |
+| `POST /api/v1/ota/download` / `POST /api/v1/ota/apply` | `company.pause` | Idempotent (`Idempotency-Key`) streaming download with mandatory same-origin, exact 64-hex SHA-256, and byte-size checks; `apply` re-verifies SHA-256 on disk (TOCTOU defense), backs up `company.db`, emits `ota.applied`, and launches the native installer (`dry_run: true` supported). Fails closed `403` on hosted deployments. |
 
 ## Department repository commands
 

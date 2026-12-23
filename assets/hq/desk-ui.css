@@ -2225,3 +2225,121 @@ details.desk-accordion[open] > summary {
     overflow-y: auto;
   }
 }
+/* === v0.4.2 Over-The-Air (OTA) Software Updates UI (ADR-091) === */
+.ceo-ota-pill {
+  cursor: pointer;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(56, 189, 248, 0.24));
+  border: 1px solid rgba(52, 211, 153, 0.72);
+  color: #ecfdf5;
+  font-weight: 700;
+}
+.ceo-ota-pill:hover {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.36), rgba(56, 189, 248, 0.36));
+}
+.ota-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.65rem;
+}
+.ota-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  background: rgba(10, 18, 36, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+.ota-stat span {
+  font-size: 0.74rem;
+}
+.ota-stat strong {
+  font-size: 0.96rem;
+  color: #f8fafc;
+}
+.ota-notes-box {
+  margin-top: 0.75rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.74);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+.ota-notes-box p {
+  margin: 0.3rem 0 0;
+  color: #cbd5e1;
+}
+.ota-hosted-notice {
+  margin-top: 0.75rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  color: #fef3c7;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.ota-hosted-notice a {
+  color: #7dd3fc;
+}
+.ota-auth-box {
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(10, 18, 36, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+.ota-auth-connected {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.ota-device-card {
+  margin-top: 0.6rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 9px;
+  background: rgba(30, 58, 138, 0.25);
+  border: 1px solid rgba(96, 165, 250, 0.42);
+}
+.ota-device-code-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+.ota-user-code {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 0.25rem 0.6rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(125, 211, 252, 0.5);
+  color: #7dd3fc;
+}
+.ota-verified-card {
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(6, 78, 59, 0.24);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+}
+.ota-feedback {
+  margin: 0.6rem 0 0;
+  font-size: 0.83rem;
+  min-height: 1.1rem;
+  color: #94a3b8;
+}
+.ota-feedback.is-ok {
+  color: #6ee7b7;
+}
+.ota-feedback.is-error {
+  color: #fda4af;
+}
+.ota-feedback.is-info {
+  color: #7dd3fc;
+}
+

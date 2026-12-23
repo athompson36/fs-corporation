@@ -208,8 +208,8 @@ def _run_tk_window(
         return False
 
     root.title(f"FS-Corporation {__version__}")
-    root.geometry("480x330")
-    root.minsize(440, 310)
+    root.geometry("500x375")
+    root.minsize(460, 345)
     bg = "#0b1120"
     card_bg = "#131d33"
     fg = "#f8fafc"
@@ -268,7 +268,39 @@ def _run_tk_window(
     notice_var = tk.StringVar(
         value="Local Desktop mode active — CEO Desk opens automatically with full owner access (no sign-in needed)."
     )
-    tk.Label(frame, textvariable=notice_var, font=(ui_font, 9), fg=muted, bg=bg, anchor="w", wraplength=430, justify="left").pack(fill="x", pady=(0, 10))
+    tk.Label(frame, textvariable=notice_var, font=(ui_font, 9), fg=muted, bg=bg, anchor="w", wraplength=450, justify="left").pack(fill="x", pady=(0, 8))
+
+    ota_var = tk.StringVar(value=f"Updates: checking latest release (installed v{__version__})…")
+    ota_row = tk.Frame(frame, bg=bg)
+    ota_row.pack(fill="x", pady=(0, 10))
+    ota_label = tk.Label(ota_row, textvariable=ota_var, font=(ui_font, 9, "bold"), fg=muted, bg=bg, anchor="w")
+    ota_label.pack(side="left", fill="x", expand=True)
+    ota_btn = ttk.Button(
+        ota_row,
+        text="Check Updates",
+        command=lambda: webbrowser.open(f"{base_url}/desk#ota-updates-panel"),
+        style="LauncherSecondary.TButton",
+        cursor="hand2",
+    )
+    ota_btn.pack(side="right", padx=(8, 0))
+
+    def _bg_check_ota() -> None:
+        try:
+            from company import ota
+            res = ota.check_for_updates(None, data_dir=data_dir, desktop_mode=True, timeout=6.0)
+            if res.get("update_available") and res.get("latest_version"):
+                ver = res["latest_version"]
+                root.after(0, lambda: (
+                    ota_var.set(f"Update available: v{ver} (installed v{__version__})"),
+                    ota_label.configure(fg=aurora),
+                    ota_btn.configure(text=f"Install v{ver}", style="LauncherAccent.TButton"),
+                ))
+            else:
+                root.after(0, lambda: ota_var.set(f"Up to date (v{__version__})"))
+        except Exception:
+            root.after(0, lambda: ota_var.set(f"Installed v{__version__} · offline (click to check updates)"))
+
+    threading.Thread(target=_bg_check_ota, name="fs-corp-ota-check", daemon=True).start()
 
     def copy_token() -> None:
         try:
@@ -377,6 +409,59 @@ def _run_cli_subcommand(subcmd: str, rest: list[str], data_dir: Path) -> int:
         }
         print(json.dumps(info, indent=2))
         return 0
+    if subcmd == "update":
+        from company import ota
+        from company.core import Company
+
+        up = argparse.ArgumentParser(prog="fs-corporation update")
+        up.add_argument("action", nargs="?", default="check", choices=["status", "check", "download", "apply"])
+        up.add_argument("--data-dir", default=None)
+        up.add_argument("--manifest-url", default=None)
+        up.add_argument("--channel", default=None)
+        up.add_argument("--artifact", default=None)
+        up.add_argument("--dry-run", action="store_true")
+        uargs = up.parse_args(rest)
+        ddir = Path(uargs.data_dir).expanduser() if uargs.data_dir else data_dir
+        ddir.mkdir(parents=True, exist_ok=True)
+        comp = Company(str(ddir / "company.db"))
+        try:
+            if uargs.action == "status":
+                out = ota.get_ota_status(comp, data_dir=ddir, desktop_mode=True)
+            elif uargs.action == "check":
+                out = ota.check_for_updates(
+                    comp,
+                    data_dir=ddir,
+                    desktop_mode=True,
+                    manifest_url=uargs.manifest_url,
+                    channel=uargs.channel,
+                    actor="human-ceo",
+                )
+            elif uargs.action == "download":
+                out = ota.download_update(
+                    comp,
+                    data_dir=ddir,
+                    desktop_mode=True,
+                    artifact_id=uargs.artifact,
+                    manifest_url=uargs.manifest_url,
+                    channel=uargs.channel,
+                    actor="human-ceo",
+                )
+            else:
+                out = ota.apply_update(
+                    comp,
+                    data_dir=ddir,
+                    desktop_mode=True,
+                    artifact_id=uargs.artifact,
+                    dry_run=uargs.dry_run,
+                    actor="human-ceo",
+                )
+            print(json.dumps(out, indent=2))
+            return 0
+        except (ota.OtaError, ota.OtaAuthRequiredError, ota.OtaIntegrityError, ota.OtaNotAllowedError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2), file=sys.stderr)
+            return 1
+        finally:
+            comp.close()
     if subcmd == "api-manager":
         from company.api_manager_app import main as api_manager_main
 
@@ -417,7 +502,7 @@ def _run_cli_subcommand(subcmd: str, rest: list[str], data_dir: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
-    if args_list and args_list[0] in {"serve", "demo", "status", "backup", "restore", "consultant", "doctor", "version", "api-manager"}:
+    if args_list and args_list[0] in {"serve", "demo", "status", "backup", "restore", "consultant", "doctor", "version", "api-manager", "update"}:
         return _run_cli_subcommand(args_list[0], args_list[1:], default_data_dir())
 
     parser = argparse.ArgumentParser(

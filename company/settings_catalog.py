@@ -183,6 +183,39 @@ CATALOG: dict[str, SettingDef] = {
         "restart_required": False,
         "description": "Global live model token budget across invocations (0 = unlimited)",
     },
+    "FS_CORP_OTA_ENABLED": {
+        "key": "FS_CORP_OTA_ENABLED",
+        "type": "bool",
+        "default": True,
+        "editable": True,
+        "restart_required": False,
+        "description": "Enable Over-The-Air (OTA) release update checks",
+    },
+    "FS_CORP_OTA_AUTO_CHECK": {
+        "key": "FS_CORP_OTA_AUTO_CHECK",
+        "type": "bool",
+        "default": True,
+        "editable": True,
+        "restart_required": False,
+        "description": "Automatically check for newer FS-Corporation releases when opening Desk or Launcher",
+    },
+    "FS_CORP_OTA_CHANNEL": {
+        "key": "FS_CORP_OTA_CHANNEL",
+        "type": "enum",
+        "default": "beta",
+        "enum_values": ("beta", "stable"),
+        "editable": True,
+        "restart_required": False,
+        "description": "OTA release channel (beta or stable)",
+    },
+    "FS_CORP_OTA_MANIFEST_URL": {
+        "key": "FS_CORP_OTA_MANIFEST_URL",
+        "type": "string",
+        "default": "https://fs-tech.io/api/v1/updates/fs-corporation/latest.json",
+        "editable": True,
+        "restart_required": False,
+        "description": "Signed-checksum OTA update manifest URL (HTTPS required; loopback HTTP allowed in local tests)",
+    },
 }
 
 EDITABLE_KEYS = frozenset(k for k, d in CATALOG.items() if d["editable"])
@@ -285,6 +318,9 @@ def validate_value(key: str, raw: Any) -> Any:
         if key == "MODEL_PROVIDER_BASE_URL" and raw:
             from company.model_provider import validate_base_url
             return validate_base_url(raw)
+        if key == "FS_CORP_OTA_MANIFEST_URL" and raw:
+            from company.ota import validate_ota_url
+            return validate_ota_url(raw)
         return raw
     if kind == "bool":
         return _coerce_bool(raw)

@@ -1,5 +1,17 @@
 # Current handoff
 
+## 2026-12-23 · 0.4.2 (ADR-091)
+
+- **Over-The-Air (OTA) Update Engine & Security Boundaries (`company/ota.py`, `company/settings_catalog.py`, `company/service.py`):**
+  - Built `company/ota.py` with SemVer 2.0 comparison (`parse_version`, `compare_versions`, `is_newer_version`), strict HTTPS/same-origin URL & redirect validation (plain HTTP permitted solely for loopback testing), OS platform artifact recommendation (`corp-macos-pkg`, `corp-windows-setup`, `corp-control-plane`), `0600` `<data_dir>/ota/ota-auth.json` FS-Tech Vault token store (never exposed to browser/SQLite/logs), streaming SHA-256 + exact byte-size + `X-Checksum-SHA256` verification, Zip-Slip archive extraction protection, TOCTOU pre-install SHA-256 re-verification, and safe pre-update SQLite backup (`_create_pre_update_backup()`, deadlock-safe inside `run_idempotent()` transactions).
+  - Added 4 runtime settings (`FS_CORP_OTA_ENABLED`, `FS_CORP_OTA_AUTO_CHECK`, `FS_CORP_OTA_CHANNEL`, `FS_CORP_OTA_MANIFEST_URL`) and 8 control-plane routes (`/api/v1/ota/{status,check,download,apply}` and `/api/v1/ota/auth/{device/start,device/poll,login}` + `DELETE /api/v1/ota/auth`), emitting hash-chained `ota.checked`, `ota.downloaded`, `ota.applied`, and `ota.failed` audit events.
+  - Hosted deployments (`desktop_mode=False`) cleanly support read-only `status` + `check` while failing closed (`403`) on Vault auth, binary download, and installer apply.
+- **CEO Desk UI, Native Launcher & CLI (`assets/hq/ota-ui.js`, `assets/hq/desk-features.js`, `assets/hq/desk-ui.css`, `company/desktop_launcher.py`):**
+  - Added top Command Bar notification pill (`#ceo-ota-pill`), Governance & System → **Software Updates (OTA)** panel (`#ota-updates-panel`) with hash deep-linking (`/desk#ota-updates-panel`), browser device-code pairing with live polling, direct login fallback, SHA-256 verified card, and hosted read-only banner.
+  - Added background non-blocking OTA check + button in the native Tkinter Desktop Launcher window and `fs-corporation update [status|check|download|apply]` CLI subcommands.
+
+**Next task** — Perform native Windows x64 Setup/Portable installation & OTA upgrade verification on a clean Windows host and verify live private GitHub PAT pull/inspection against an owner-designated private repository.
+
 ## 2026-12-22 · 0.4.1 (ADR-090)
 
 - **Multi-Wave Project Wizard Execution & Auto-Opening Deliverables Drawer (`company/project_wizard.py`, `company/core.py`, `assets/hq/project-wizard.js`, `assets/hq/desk-features.js`):**

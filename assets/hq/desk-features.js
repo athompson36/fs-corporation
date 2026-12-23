@@ -161,6 +161,7 @@
         subtabs: [
           { id: 'governance', label: 'Governance & Status', sections: ['governance', 'status'] },
           { id: 'settings', label: 'Settings & Config', sections: ['settings'] },
+          { id: 'updates', label: 'Software Updates (OTA)', sections: ['ota-updates-panel'] },
           { id: 'diagnostics', label: 'Diagnostics & Hosts', sections: ['diagnostics'] },
           { id: 'intel', label: 'Intelligence & Activity', sections: ['intelligence', 'activity', 'pairing'] },
         ],
@@ -189,6 +190,7 @@
       governance: { domain: 'system', subtab: 'governance' },
       status: { domain: 'system', subtab: 'governance' },
       settings: { domain: 'system', subtab: 'settings' },
+      'ota-updates-panel': { domain: 'system', subtab: 'updates' },
       diagnostics: { domain: 'system', subtab: 'diagnostics' },
       intelligence: { domain: 'system', subtab: 'intel' },
       activity: { domain: 'system', subtab: 'intel' },
@@ -2207,8 +2209,17 @@
 
     bindNavigationAndTabs();
     bindForms();
-    // Open cleanly to the primary HQ 3D Campus tab by default (no long vertical scrolling!)
-    applyDomainFilter('hq');
+    // Open cleanly to the primary HQ 3D Campus tab by default, or honor a deep-link hash (e.g. #ota-updates-panel)
+    const initialHash = (window.location.hash || '').replace(/^#/, '');
+    if (initialHash && SECTION_ROUTE[initialHash]) {
+      navigateToSection(initialHash);
+    } else {
+      applyDomainFilter('hq');
+    }
+    window.addEventListener('hashchange', () => {
+      const target = (window.location.hash || '').replace(/^#/, '');
+      if (target && SECTION_ROUTE[target]) navigateToSection(target);
+    });
 
     // Auto-detect keys added/changed in the native API Manager when returning to the CEO Desk tab
     window.addEventListener('focus', () => {
