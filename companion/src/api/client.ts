@@ -829,6 +829,30 @@ export class ApiClient {
     );
   }
 
+  approveExpansion(id: string) {
+    return this.post(`/api/v1/expansions/${encodeURIComponent(id)}/decision`, {}, `mobile-expansion-${id}`);
+  }
+
+  decideMeetingKickoff(id: string, decision: "approved" | "rejected", reason = "", plan?: Record<string, unknown>) {
+    return this.post(
+      `/api/v1/meetings/decisions/${encodeURIComponent(id)}/decide`,
+      { decision, reason, ...(plan ? { plan } : {}) },
+      `mobile-kickoff-${id}-${decision}`,
+    );
+  }
+
+  findCandidates(payload: Record<string, unknown>) {
+    return this.post<{ result?: unknown }>("/api/v1/recruiting/generate-candidates", payload, `mobile-find-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  }
+
+  hireCandidate(id: string) {
+    return this.post(`/api/v1/recruiting/candidates/${encodeURIComponent(id)}/hire`, {}, `mobile-hire-${id}`);
+  }
+
+  passCandidate(id: string) {
+    return this.post(`/api/v1/recruiting/candidates/${encodeURIComponent(id)}/dismiss`, {}, `mobile-pass-${id}`);
+  }
+
   pushSubscriptions() {
     return this.get<{ subscriptions: { id: string; endpoint: string; created_at: string; status: string }[] }>(
       "/api/v1/push/subscriptions",

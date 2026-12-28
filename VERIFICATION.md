@@ -1,5 +1,17 @@
 # Verification record
 
+## 0.4.4 · 2026-12-28
+
+- **716 unit & integration tests pass** via `PYTHONPATH=. python -m unittest discover -s tests` on Python 3.14.3 (including new `tests/test_app_shell.py` covering ADR-093 script load order, Advanced tool DOM IDs, legacy `#anchor` routes, v0.4.3 Boardroom/Audio/Wizard/Kickoff/OTA/Desktop integrations, net-spend/task-count/audio/dialog-mount/SSE-unload regressions; updated `tests/test_companion_api.py`; and expanded `tests/test_desktop_local_auth.py` verifying prompt `ManagedServer.stop()` with an active `/api/v1/events/stream` SSE client, clean SQLite closure, and thread-safe Tk teardown in `desktop_launcher.py` & `api_manager_app.py`).
+- **Bundle link & JSON check**: `python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `PYTHONPATH=. python -m company.consultant --root .` → 0 findings.
+- **JavaScript syntax & Companion PWA build**: `node --check assets/hq/*.js` passed; `npm --prefix companion run build` (version lockstep **0.4.4**) built cleanly (`16` precached entries) and `npx --no-install tsx scripts/check-url-state.mts` passed (`13/13`).
+- **Real Headless Chrome CDP E2E (`117/117` checks across `77` views)**:
+  - Exercised all 32 redesigned screens: Desk `01–24` + all `23` Advanced panels + narrow `900×800` viewport + `23 First open` (fresh DB) + `32 Sign in with fs-tech.io` (`fstech_auth_enabled`) + Companion Phone `25–31` at `390×844` and `360×800` via live `/api/v1/remote-access/redeem` pairing.
+  - Verified interactive Desk flows: Office 3D/Plan/List/Room/Change-rooms, Boardroom open/hide, Sound toggle, Voices popover, Sprite Studio open/close (`giveBack(host)` preserves `#hq-stage`), Talk dialog, Project Wizard open/Escape, Check deliverable & Finished pieces, Phone QR rendering, Global search, net spend (`$17.40` across Today/Money/Goals/Phone), and queued-task counting (`1 of 3`).
+  - Confirmed **`0px`** horizontal overflow across all desktop & mobile viewports, **`0`** uncaught exceptions, **`0`** console errors, and **`0`** HTTP `≥ 400` responses; screenshots visually inspected.
+- **Remaining manual verification**: live `fs-tech.io` SSO round-trip, physical phone Web Push delivery, and live paid AI provider inference.
+
 ## 0.4.3 · 2026-12-23
 
 - **702 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 in `.venv` (including new `tests/test_hq_audio_and_voices.py` verifying 3D Campus audio controls, `/static/hq/hq-audio.js` bundle delivery, and `node --check` syntax validation across all updated HQ JS modules).

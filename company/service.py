@@ -2,13 +2,16 @@
 from __future__ import annotations
 import argparse
 import asyncio
+import contextlib
 import contextvars
 import hashlib
 import hmac
 import json
 import os
 import secrets
+import sqlite3
 import tempfile
+import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 import httpx
@@ -45,7 +48,7 @@ DESK_HTML = """<!DOCTYPE html>
 <meta charset="utf-8"/>
 <title>FS-Corporation — CEO desk</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-<meta name="theme-color" content="#070b14"/>
+<meta name="theme-color" content="#0d0e11"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
@@ -118,6 +121,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 }
 </style>
 <link rel="stylesheet" href="/static/hq/desk-ui.css"/>
+<link rel="stylesheet" href="/static/hq/app-shell.css"/>
 </head>
 <body data-theme="cosmic-glass">
 <div class="shell">
@@ -1392,18 +1396,17 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 </div>
 <div id="fstech-auth-overlay" hidden class="fstech-auth-overlay">
 <div class="glass" style="max-width:440px;width:100%;padding:1.65rem;border-color:rgba(56,189,248,0.4);box-shadow:0 24px 70px rgba(0,0,0,0.6)">
-<p class="tag tag-proposal" style="margin:0 0 0.75rem">FS-Tech.io Single Sign-On</p>
-<h2 style="font-size:1.35rem;margin:0 0 0.4rem">Sign in to FS-Corporation CEO Desk</h2>
-<p class="muted" style="margin:0 0 1rem;font-size:0.88rem;line-height:1.5">Uses your <strong>fs-tech.io</strong> account permissions (Admin or Read-Only) directly — no keys or owner tokens to paste.</p>
+<h2 style="font-size:1.35rem;margin:0 0 0.4rem">Sign in to your company</h2>
+<p class="muted" style="margin:0 0 1rem;font-size:0.88rem;line-height:1.5">Use the same sign-in as <strong>fs-tech.io</strong>.</p>
 <form id="fstech-login-form">
-<label for="fstech-login-id">FS-Tech.io Username or Email</label>
+<label for="fstech-login-id">Username or email</label>
 <input id="fstech-login-id" type="text" autocomplete="username" placeholder="andrew or you@fs-tech.io" required/>
 <label for="fstech-login-pw">Password</label>
 <input id="fstech-login-pw" type="password" autocomplete="current-password" placeholder="Your fs-tech.io password" required/>
 <p id="fstech-login-error" class="muted" style="color:#fda4af;min-height:1.1rem;margin:0.2rem 0 0.7rem;font-size:0.84rem"></p>
 <div class="row" style="justify-content:space-between;align-items:center">
-<button type="submit" class="chip active" id="fstech-login-submit" style="padding:0.55rem 1.15rem;font-weight:700">Sign in with FS-Tech.io</button>
-<a id="fstech-portal-link" href="https://fs-tech.io/admin" target="_blank" rel="noreferrer" class="muted" style="font-size:0.8rem">Manage permissions on fs-tech.io</a>
+<button type="submit" class="chip active" id="fstech-login-submit" style="padding:0.55rem 1.15rem;font-weight:700">Sign in</button>
+<a id="fstech-portal-link" href="https://fs-tech.io/admin" target="_blank" rel="noreferrer" class="muted" style="font-size:0.8rem">Who can do what</a>
 </div>
 </form>
 </div>
@@ -1593,7 +1596,7 @@ document.getElementById('fstech-login-form').addEventListener('submit', async (e
     errEl.textContent = String(err.message || err);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Sign in with FS-Tech.io';
+    btn.textContent = 'Sign in';
   }
 });
 document.getElementById('ceo-signout-btn').addEventListener('click', async () => {
@@ -2291,7 +2294,7 @@ function renderActivityBadges(items) {
   });
 }
 async function loadActivity() {
-  if (fsTechAuthMode.fstech_auth_enabled && !window.__FS_CORP_AUTH_READY__) return;
+  if (!window.__FS_CORP_AUTH_READY__ && !(headers && headers.Authorization && headers.Authorization !== 'Bearer ')) return;
   const response = await fetch('/api/v1/activity', {headers, credentials: 'same-origin'});
   if (!response.ok) return;
   const body = await response.json();
@@ -3819,13 +3822,18 @@ async function load() {
       window.__officeMetricsUi = window.createOfficeMetricsUI({
         getHeaders: () => headers,
         onFocusDepartment: (deptId) => {
-          if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('hq');
           const targetRoom = (headquartersRooms || []).find(r => r.department_id === deptId);
+          if (window.FSApp && targetRoom) {
+            window.FSApp.go('office/room/' + encodeURIComponent(targetRoom.id));
+            return;
+          }
+          if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('hq');
           if (targetRoom && worldEngine && worldEngine.focusRoom) worldEngine.focusRoom(targetRoom.id);
         },
       });
       ['hq-harmony-pill', 'hq-efficiency-pill'].forEach(pid => {
         document.getElementById(pid)?.addEventListener('click', () => {
+          if (window.FSApp) { window.FSApp.go('settings/advanced/metrics'); return; }
           if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('office-metrics');
         });
       });
@@ -3839,13 +3847,18 @@ async function load() {
         onLaunched: () => load(),
         onViewProject: async (projectId) => {
           await load();
+          if (window.FSApp && projectId) {
+            window.FSApp.go('projects/' + encodeURIComponent(projectId));
+            return;
+          }
           if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('projects');
           if (projectId && deskFeatures && deskFeatures.openProjectDrawer) {
             setTimeout(() => deskFeatures.openProjectDrawer(projectId), 120);
           }
         },
         onKickoffBoardroom: (projectId, briefText) => {
-          if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('hq');
+          if (window.FSApp) window.FSApp.go('office');
+          else if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('hq');
           if (boardroom && boardroom.invite) {
             boardroom.invite({
               project_id: projectId,
@@ -3870,6 +3883,7 @@ async function load() {
       window.__otaUi = window.createOtaUpdatesUI({
         getHeaders: () => headers,
         onOpenPanel: () => {
+          if (window.FSApp) { window.FSApp.go('settings/advanced/updates'); return; }
           if (deskFeatures && deskFeatures.navigateToSection) deskFeatures.navigateToSection('ota-updates-panel');
         },
       });
@@ -3883,6 +3897,7 @@ async function load() {
     worldEngine.setSpriteSets(spriteSetsCatalog);
     if (data) worldEngine.setData(data);
     await loadActivity();
+    window.dispatchEvent(new Event('fs-desk-loaded'));
     return;
   }
   const svg = document.getElementById('floor');
@@ -4115,6 +4130,9 @@ async function loadDiagnostics() {
 document.getElementById('diag-refresh').addEventListener('click', () => loadDiagnostics());
 loadDiagnostics().catch(() => {});
 </script>
+<script src="/static/hq/app-shell.js"></script>
+<script src="/static/hq/app-pages.js"></script>
+<script src="/static/hq/app-money.js"></script>
 </body>
 </html>
 """
@@ -4125,7 +4143,7 @@ WELCOME_HTML = """<!DOCTYPE html>
 <meta charset="utf-8"/>
 <title>FS-Corporation</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-<meta name="theme-color" content="#070b14"/>
+<meta name="theme-color" content="#0d0e11"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
@@ -4228,8 +4246,35 @@ def create_app(
     fstech_auth: FsTechAuthClient | None = None,
     desktop_mode: bool = False,
 ) -> FastAPI:
-    app = FastAPI(title="FS-Corporation", version=__version__)
+    shutdown_flag = threading.Event()
+    shutdown_state: dict[str, object] = {"loop": None, "event": None}
+
+    def signal_shutdown() -> None:
+        shutdown_flag.set()
+        loop = shutdown_state.get("loop")
+        ev = shutdown_state.get("event")
+        if isinstance(loop, asyncio.AbstractEventLoop) and isinstance(ev, asyncio.Event) and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(ev.set)
+            except RuntimeError:
+                pass
+
+    @contextlib.asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        shutdown_state["loop"] = asyncio.get_running_loop()
+        ev = asyncio.Event()
+        if shutdown_flag.is_set():
+            ev.set()
+        shutdown_state["event"] = ev
+        try:
+            yield
+        finally:
+            signal_shutdown()
+
+    app = FastAPI(title="FS-Corporation", version=__version__, lifespan=_lifespan)
     app.state.company = company
+    app.state.shutdown_flag = shutdown_flag
+    app.state.signal_shutdown = signal_shutdown
     fstech_client = fstech_auth if fstech_auth is not None else FsTechAuthClient()
     app.state.fstech_auth = fstech_client
     desktop_session_enabled = bool(desktop_mode) and not fstech_client.enabled
@@ -4561,8 +4606,8 @@ def create_app(
             "scope": "/",
             "display": "standalone",
             "orientation": "any",
-            "background_color": "#070b14",
-            "theme_color": "#070b14",
+            "background_color": "#0d0e11",
+            "theme_color": "#0d0e11",
             "icons": [
                 {
                     "src": "/static/icons/icon-192.png",
@@ -6279,31 +6324,69 @@ def create_app(
         )
 
     @app.get("/api/v1/events/stream")
-    async def events_stream(cursor: int = 0, authorization: str | None = Header(default=None)):
+    async def events_stream(
+        request: Request,
+        cursor: int = 0,
+        authorization: str | None = Header(default=None),
+    ):
         ident = principal(authorization)
         scoped(ident, "audit.read")
         idle = float(company.effective_setting("FS_CORP_SSE_IDLE_SEC"))
 
+        async def _wait_interruptible(seconds: float) -> bool:
+            """Sleep up to *seconds*, returning False immediately on shutdown or disconnect."""
+            deadline = asyncio.get_running_loop().time() + seconds
+            while True:
+                if shutdown_flag.is_set() or await request.is_disconnected():
+                    return False
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    return True
+                step = min(remaining, 0.25)
+                ev = shutdown_state.get("event")
+                ev_loop = shutdown_state.get("loop")
+                if isinstance(ev, asyncio.Event) and ev_loop is asyncio.get_running_loop():
+                    try:
+                        await asyncio.wait_for(ev.wait(), timeout=step)
+                        return False
+                    except asyncio.TimeoutError:
+                        continue
+                await asyncio.sleep(step)
+
         async def generate():
             pos = cursor
-            while True:
-                page = company.events_page(pos, 20)
-                for item in page["items"]:
-                    pos = item["seq"]
-                    frame = {
-                        "seq": item["seq"], "kind": item["kind"], "at": item["at"]}
-                    activity = company.activity_for_event(item["seq"])
-                    if activity and activity.get("room_id"):
-                        frame["room_id"] = activity["room_id"]
-                    yield f"data: {json.dumps(frame)}\n\n"
-                if idle <= 0:
-                    return
-                if not page["items"]:
-                    await asyncio.sleep(idle)
-                if len(page["items"]) < 20:
-                    await asyncio.sleep(idle)
+            try:
+                while not shutdown_flag.is_set():
+                    if idle > 0 and await request.is_disconnected():
+                        return
+                    try:
+                        page = company.events_page(pos, 20)
+                    except sqlite3.ProgrammingError:
+                        return
+                    for item in page["items"]:
+                        pos = item["seq"]
+                        frame = {
+                            "seq": item["seq"], "kind": item["kind"], "at": item["at"]}
+                        try:
+                            activity = company.activity_for_event(item["seq"])
+                        except sqlite3.ProgrammingError:
+                            return
+                        if activity and activity.get("room_id"):
+                            frame["room_id"] = activity["room_id"]
+                        yield f"data: {json.dumps(frame)}\n\n"
+                    if idle <= 0:
+                        return
+                    if len(page["items"]) < 20:
+                        if not await _wait_interruptible(idle):
+                            return
+            except asyncio.CancelledError:
+                return
 
-        return StreamingResponse(generate(), media_type="text/event-stream")
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/api/v1/projects")
     def projects(body: Command, authorization: str | None = Header(default=None), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
@@ -7765,10 +7848,19 @@ def main():
         print("WARNING: control service bound to a non-loopback address; restrict access to your private network.",
               file=sys.stderr)
     company = Company(str(db_path))
-    bootstrap_owner(company, token_path)
-    company.bootstrap_starter_workspace("human-ceo")
-    import uvicorn
-    uvicorn.run(create_app(company), host=args.host, port=args.port, log_level="info")
+    try:
+        bootstrap_owner(company, token_path)
+        company.bootstrap_starter_workspace("human-ceo")
+        import uvicorn
+        uvicorn.run(
+            create_app(company),
+            host=args.host,
+            port=args.port,
+            log_level="info",
+            timeout_graceful_shutdown=2,
+        )
+    finally:
+        company.close()
 
 
 if __name__ == "__main__":

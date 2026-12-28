@@ -5,6 +5,8 @@ import http.cookiejar
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -203,6 +205,76 @@ class DesktopLocalAuthTests(unittest.TestCase):
                     self.assertIn("gemini", body["providers"])
             finally:
                 srv.stop()
+
+    def test_managed_server_stops_promptly_with_active_sse_stream_and_closes_db(self):
+        port, reused = select_port("127.0.0.1", 18915)
+        self.assertFalse(reused)
+        old_idle = os.environ.get("FS_CORP_SSE_IDLE_SEC")
+        os.environ["FS_CORP_SSE_IDLE_SEC"] = "5"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                dd = Path(td) / "sse-shutdown-data"
+                srv = ManagedServer(host="127.0.0.1", port=port, data_dir=dd)
+                try:
+                    health = srv.start(timeout=15.0)
+                    self.assertTrue(health["ok"])
+                    jar = http.cookiejar.CookieJar()
+                    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+                    with opener.open(f"http://127.0.0.1:{port}/desk", timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+
+                    stream_ready = threading.Event()
+                    stream_done = threading.Event()
+
+                    def _hold_sse():
+                        try:
+                            with opener.open(f"http://127.0.0.1:{port}/api/v1/events/stream?cursor=0", timeout=10) as st:
+                                line = st.readline()
+                                if line:
+                                    stream_ready.set()
+                                while st.readline():
+                                    pass
+                        except Exception:
+                            pass
+                        finally:
+                            stream_ready.set()
+                            stream_done.set()
+
+                    client_thread = threading.Thread(target=_hold_sse, daemon=True)
+                    client_thread.start()
+                    self.assertTrue(stream_ready.wait(timeout=4.0), "SSE stream did not start")
+
+                    t0 = time.monotonic()
+                    srv.stop(timeout=5.0)
+                    elapsed = time.monotonic() - t0
+
+                    self.assertLess(elapsed, 2.5, f"ManagedServer.stop() hung with active SSE ({elapsed:.2f}s)")
+                    self.assertFalse(srv._thread.is_alive(), "Uvicorn thread stayed alive after stop()")
+                    self.assertTrue(srv._company_closed, "ManagedServer leaked open Company SQLite connection")
+                    self.assertTrue(stream_done.wait(timeout=2.0), "SSE client did not receive EOF on shutdown")
+                    # Second stop() must remain a safe idempotent no-op
+                    srv.stop(timeout=2.0)
+                finally:
+                    srv.stop(timeout=2.0)
+        finally:
+            if old_idle is None:
+                os.environ.pop("FS_CORP_SSE_IDLE_SEC", None)
+            else:
+                os.environ["FS_CORP_SSE_IDLE_SEC"] = old_idle
+
+    def test_tk_launcher_and_api_manager_close_paths_are_thread_safe_and_idempotent(self):
+        root = Path(__file__).resolve().parents[1]
+        launcher_src = (root / "company" / "desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("ota_queue: queue.SimpleQueue", launcher_src)
+        bg_fn = launcher_src[launcher_src.index("def _bg_check_ota"):launcher_src.index("def _poll_ota_queue")]
+        self.assertNotIn("root.after(", bg_fn, "Background OTA thread must never call Tk root.after() directly")
+        self.assertIn('root.createcommand("tk::mac::Quit", quit_app)', launcher_src)
+        self.assertIn("root.after_cancel(", launcher_src)
+
+        api_mgr_src = (root / "company" / "api_manager_app.py").read_text(encoding="utf-8")
+        self.assertIn("self._closing", api_mgr_src)
+        self.assertIn("self.root.after_cancel(", api_mgr_src)
+        self.assertIn('self.root.createcommand("tk::mac::Quit", self._on_close)', api_mgr_src)
 
 
 if __name__ == "__main__":

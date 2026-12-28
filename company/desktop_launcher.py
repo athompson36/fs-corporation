@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import queue
 import signal
 import socket
 import subprocess
@@ -119,9 +120,25 @@ class ManagedServer:
         self.token_path = data_dir / "owner.token"
         self.log_file = log_file
         self._server = None
+        self._app = None
+        self._company = None
         self._thread: threading.Thread | None = None
         self._error: BaseException | None = None
         self._ready = threading.Event()
+        self._stop_lock = threading.Lock()
+        self._company_closed = False
+
+    def _close_company_once(self) -> None:
+        with self._stop_lock:
+            if self._company_closed or self._company is None:
+                return
+            self._company_closed = True
+            comp = self._company
+            self._company = None
+        try:
+            comp.close()
+        except Exception:
+            pass
 
     def start(self, timeout: float = 20.0) -> dict:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -138,9 +155,16 @@ class ManagedServer:
         import uvicorn
 
         company = Company(str(self.db_path))
-        bootstrap_owner(company, self.token_path)
-        company.bootstrap_starter_workspace("human-ceo")
-        app = create_app(company, desktop_mode=(self.host in LOOPBACK_HOSTS))
+        self._company = company
+        self._company_closed = False
+        try:
+            bootstrap_owner(company, self.token_path)
+            company.bootstrap_starter_workspace("human-ceo")
+            app = create_app(company, desktop_mode=(self.host in LOOPBACK_HOSTS))
+            self._app = app
+        except BaseException:
+            self._close_company_once()
+            raise
 
         log_config = uvicorn.config.LOGGING_CONFIG.copy()
         if self.log_file is not None:
@@ -153,6 +177,7 @@ class ManagedServer:
             port=self.port,
             log_level="warning" if self.log_file is not None else "info",
             log_config=log_config,
+            timeout_graceful_shutdown=2,
         )
         server = uvicorn.Server(config)
         # Prevent uvicorn from trying to install signal handlers from a non-main thread.
@@ -165,6 +190,7 @@ class ManagedServer:
             except BaseException as exc:  # pragma: no cover - surfaced to caller
                 self._error = exc
             finally:
+                self._close_company_once()
                 self._ready.set()
 
         self._thread = threading.Thread(target=_run, name="fs-corp-uvicorn", daemon=True)
@@ -173,18 +199,43 @@ class ManagedServer:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self._error is not None:
+                self.stop(timeout=2.0)
                 raise RuntimeError(f"Control service failed to start: {self._error}") from self._error
             health = probe_health(self.host, self.port, timeout=0.5)
             if health is not None:
                 return health
             time.sleep(0.15)
+        self.stop(timeout=2.0)
         raise RuntimeError(f"Control service did not become healthy on http://{self.host}:{self.port} within {timeout}s.")
 
     def stop(self, timeout: float = 5.0) -> None:
-        if self._server is not None:
-            self._server.should_exit = True
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=timeout)
+        app = self._app
+        if app is not None:
+            sig = getattr(app.state, "signal_shutdown", None)
+            if callable(sig):
+                try:
+                    sig()
+                except Exception:
+                    pass
+            flag = getattr(app.state, "shutdown_flag", None)
+            if flag is not None:
+                try:
+                    flag.set()
+                except Exception:
+                    pass
+        server = self._server
+        if server is not None:
+            server.should_exit = True
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            grace = min(timeout, 2.5)
+            thread.join(timeout=grace)
+            if thread.is_alive() and server is not None:
+                server.force_exit = True
+                remaining = max(0.5, timeout - grace)
+                thread.join(timeout=remaining)
+        if thread is None or not thread.is_alive():
+            self._close_company_once()
 
 
 def _run_tk_window(
@@ -284,25 +335,52 @@ def _run_tk_window(
     )
     ota_btn.pack(side="right", padx=(8, 0))
 
+    closing = {"flag": False}
+    ota_queue: queue.SimpleQueue[tuple[str, str | None]] = queue.SimpleQueue()
+    ota_poll_after_id: dict[str, str | None] = {"id": None}
+
     def _bg_check_ota() -> None:
         try:
             from company import ota
             res = ota.check_for_updates(None, data_dir=data_dir, desktop_mode=True, timeout=6.0)
             if res.get("update_available") and res.get("latest_version"):
-                ver = res["latest_version"]
-                root.after(0, lambda: (
-                    ota_var.set(f"Update available: v{ver} (installed v{__version__})"),
-                    ota_label.configure(fg=aurora),
-                    ota_btn.configure(text=f"Install v{ver}", style="LauncherAccent.TButton"),
-                ))
+                ota_queue.put(("update", str(res["latest_version"])))
             else:
-                root.after(0, lambda: ota_var.set(f"Up to date (v{__version__})"))
+                ota_queue.put(("uptodate", None))
         except Exception:
-            root.after(0, lambda: ota_var.set(f"Installed v{__version__} · offline (click to check updates)"))
+            ota_queue.put(("offline", None))
 
+    def _poll_ota_queue() -> None:
+        ota_poll_after_id["id"] = None
+        if closing["flag"]:
+            return
+        try:
+            kind, ver = ota_queue.get_nowait()
+        except queue.Empty:
+            if not closing["flag"]:
+                try:
+                    ota_poll_after_id["id"] = root.after(150, _poll_ota_queue)
+                except tk.TclError:
+                    pass
+            return
+        try:
+            if kind == "update" and ver:
+                ota_var.set(f"Update available: v{ver} (installed v{__version__})")
+                ota_label.configure(fg=aurora)
+                ota_btn.configure(text=f"Install v{ver}", style="LauncherAccent.TButton")
+            elif kind == "uptodate":
+                ota_var.set(f"Up to date (v{__version__})")
+            else:
+                ota_var.set(f"Installed v{__version__} · offline (click to check updates)")
+        except tk.TclError:
+            pass
+
+    ota_poll_after_id["id"] = root.after(150, _poll_ota_queue)
     threading.Thread(target=_bg_check_ota, name="fs-corp-ota-check", daemon=True).start()
 
     def copy_token() -> None:
+        if closing["flag"]:
+            return
         try:
             tok = token_path.read_text(encoding="utf-8").strip()
             if not tok:
@@ -312,13 +390,38 @@ def _run_tk_window(
             root.clipboard_append(tok)
             root.update()
             notice_var.set("Owner token copied to clipboard (never stored in browser URL).")
-        except OSError as exc:
-            notice_var.set(f"Could not read owner token: {exc}")
+        except (OSError, tk.TclError) as exc:
+            try:
+                notice_var.set(f"Could not read owner token: {exc}")
+            except tk.TclError:
+                pass
 
     def quit_app() -> None:
+        if closing["flag"]:
+            return
+        closing["flag"] = True
+        aid = ota_poll_after_id.get("id")
+        if aid is not None:
+            ota_poll_after_id["id"] = None
+            try:
+                root.after_cancel(aid)
+            except tk.TclError:
+                pass
+        try:
+            root.withdraw()
+            root.update_idletasks()
+        except tk.TclError:
+            pass
         if managed is not None:
-            managed.stop()
-        root.destroy()
+            managed.stop(timeout=4.0)
+        try:
+            root.quit()
+        except tk.TclError:
+            pass
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass
 
     btn_row1 = tk.Frame(frame, bg=bg)
     btn_row1.pack(fill="x", pady=(0, 8))
@@ -386,7 +489,15 @@ def _run_tk_window(
     ).pack(side="left", expand=True, fill="x")
 
     root.protocol("WM_DELETE_WINDOW", quit_app)
-    root.mainloop()
+    if sys.platform == "darwin":
+        try:
+            root.createcommand("tk::mac::Quit", quit_app)
+        except Exception:
+            pass
+    try:
+        root.mainloop()
+    finally:
+        quit_app()
     return True
 
 

@@ -88,6 +88,7 @@
 | ADR-084 | 2026-12-21 | Self-healing department seats on Quick Hire & one-click Quick Hire All Available Seats for minimum operating staffing | Add `Company.ensure_department_seat()` + catalog seat backfill in `bootstrap_starter_workspace()` so `appoint_head()` and Recruiting Quick Hire never fail with `Seat missing; seed catalog first`; fix `list_openings()` filled-head status check (`active`/`filled`) and expose `minimum_operating_openings`; add fail-closed `POST /api/v1/recruiting/quick-hire-all` (`quick_hire_all_operating_seats`) that ranks competing draft applicants by mission/skill fit and AI-generates elite Department Heads for all remaining vacant operating department seats in batches. |
 | ADR-085 | 2026-12-22 | Guided Desk and event-backed boardroom discussions | Preserve policy checks, explicit model invocation and saved Architect coordinates. |
 | ADR-086 | 2026-12-22 | Private assignment repositories and exact owner approval | Keep drafts out of upstream history and enforce separate review and delivery commands. |
+| ADR-093 | 2026-12-27 | Plain-language graphite-and-blue app shell over CEO Desk & Companion PWA (v0.4.4) | Five places (Today, Office, Projects, People, Money) + Settings drawn over existing panels with full v0.4.3 Boardroom/Audio/Wizard/Repo/Metrics/OTA/Desktop-auth integration; no endpoint, schema, or scope changes. |
 
 ### ADR-010 detail
 
@@ -1822,6 +1823,20 @@ action to hire the best candidates for the minimum operating positions across al
 **Consequences.** Version lockstepped at **0.3.95** (no Alembic revision required). Quick Hire works
 reliably on both fresh and upgraded databases, and a single click staffs all 14 core operating
 department head seats with top-ranked existing applicants and AI-generated Department Heads.
+
+### ADR-093 — Plain-Language Graphite-and-Blue App Shell over CEO Desk & Companion PWA (v0.4.4)
+
+**Context.** The CEO Desk and Companion PWA exposed every operational capability across internal headings and long tabbed panels, requiring an owner to know internal system structure to locate pending approvals, budgets, or staff records. A plain-language five-place redesign (originally drafted on v0.3.95 as proposed ADR-085) needed to be audited and forward-ported onto the v0.4.3 codebase without losing v0.3.96–v0.4.3 capabilities (Boardroom Brainstorming, Department Repositories, 5-Step Project Wizard, Office Metrics, Native Desktop zero-sign-in loopback auth, OTA Software Updates, and 3D Campus Audio & Multi-Voice Speech).
+
+**Decision.**
+- **Desk Shell (`assets/hq/app-shell.js`, `app-pages.js`, `app-money.js`, `app-shell.css`, `assets/hq/fonts/inter-latin.woff2`):** Draw five plain-language places (**Today**, **Office**, **Projects**, **People**, **Money**) plus **Settings** on top of `/desk` in graphite-and-blue with bundled Inter typography (and aligned 3D campus cosmic palette in `world-3d.js`). Preserve every existing `DESK_HTML` panel, ID, scope gate, and script intact in `.fs-attic`, borrowing panels on demand under **Settings → System → Advanced** and routing all legacy `#anchor` links (including `#ota-updates-panel`, `#repository-work`, `#office-metrics`).
+- **v0.3.96–v0.4.3 Integration:** Keep `#meeting-panel` (Boardroom Brainstorming) and `#hq-audio-popover` (3D Campus Audio & Voices) visible when opened on the Office stage with toolbar controls for Boardroom, Sound Mute/Unmute, and Voices; handle `project_kickoff` Brainstorming decisions in Today (with editable practice budgets and `POST /api/v1/meetings/decisions/{id}/decide`); surface the Guided 5-Step Project Wizard, Repositories, `run-queued` execution, readable deliverables, and Event-Backed Office Metrics under Projects/Goals; surface Software Updates (OTA) in the top bar and Settings → System; and honor `desktop_mode` / `local-desktop` zero-sign-in sessions in Settings → System.
+- **Companion Phone Shell (`companion/src/phone/*`, `companion/src/App.tsx`, `companion/src/api/client.ts`, `companion/src/styles.css`, `companion/src/world/HqWorldView.tsx`):** Present the matching five-place bottom bar (`Today · Office · Projects · People · Money`) plus Settings gear, kickoff decision review, 360px touch-safe wrapping, and `#/detail?tab=...` access to every detailed panel.
+- **No API, database schema, or permission changes:** Every action calls existing fail-closed endpoints, stays disabled without the required scope, keeps real / set-aside / practice money separately labelled, and never invents operational state.
+
+**Alternatives considered.** Extracting the v0.3.95 redesign archive directly (rejected — would discard eight releases from v0.3.96–v0.4.3). Rewriting legacy panels in place (rejected — higher regression risk across 700+ existing tests and deep links).
+
+**Consequences.** Version lockstepped at **0.4.4** across `company/__init__.py`, `pyproject.toml`, and `companion/package.json` (Alembic remains at `0031`). Supersedes the visual styling of cosmic midnight / Syne / Manrope on Desk and Companion while retaining all underlying behavior and tests.
 
 ### ADR-092 — 3D Campus Audio Controls, Procedural Worker Action SFX & Real-Time Multi-Voice Employee Speech (v0.4.3)
 

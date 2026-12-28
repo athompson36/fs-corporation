@@ -476,6 +476,9 @@ class ApiManagerWindow:
         self.backend = backend
         self.state: dict = {}
         self.selected_profile_id: str | None = None
+        self._closing = False
+        self._refresh_after_id: str | None = None
+        self._auto_close_after_id: str | None = None
         self.ui_font = (
             "Helvetica Neue"
             if sys.platform == "darwin"
@@ -500,8 +503,13 @@ class ApiManagerWindow:
         self.refresh_all()
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        if sys.platform == "darwin":
+            try:
+                self.root.createcommand("tk::mac::Quit", self._on_close)
+            except Exception:
+                pass
         if auto_close_ms is not None:
-            self.root.after(auto_close_ms, self._on_close)
+            self._auto_close_after_id = self.root.after(auto_close_ms, self._on_close)
         else:
             self._schedule_auto_refresh()
 
@@ -1779,18 +1787,54 @@ class ApiManagerWindow:
             self._set_status(f"Save failed: {exc}", error=True)
 
     def _schedule_auto_refresh(self) -> None:
-        self.root.after(15000, self._tick_refresh)
+        if self._closing:
+            return
+        try:
+            self._refresh_after_id = self.root.after(15000, self._tick_refresh)
+        except self.tk.TclError:
+            self._refresh_after_id = None
 
     def _tick_refresh(self) -> None:
-        self.refresh_all()
-        self._schedule_auto_refresh()
+        self._refresh_after_id = None
+        if self._closing:
+            return
+        try:
+            self.refresh_all()
+        except Exception:
+            pass
+        if not self._closing:
+            self._schedule_auto_refresh()
 
     def _on_close(self) -> None:
-        self.backend.close()
-        self.root.destroy()
+        if self._closing:
+            return
+        self._closing = True
+        for attr in ("_refresh_after_id", "_auto_close_after_id"):
+            aid = getattr(self, attr, None)
+            if aid is not None:
+                setattr(self, attr, None)
+                try:
+                    self.root.after_cancel(aid)
+                except self.tk.TclError:
+                    pass
+        try:
+            self.backend.close()
+        except Exception:
+            pass
+        try:
+            self.root.quit()
+        except self.tk.TclError:
+            pass
+        try:
+            self.root.destroy()
+        except self.tk.TclError:
+            pass
 
     def run(self) -> None:
-        self.root.mainloop()
+        try:
+            self.root.mainloop()
+        finally:
+            self._on_close()
 
 
 def main(argv: list[str] | None = None) -> int:

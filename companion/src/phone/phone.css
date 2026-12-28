@@ -1,0 +1,63 @@
+/* Phone screens. Graphite and blue; the detailed panels take the same colours from styles.css. */
+.fsx { font: 16px/1.4 var(--font-body); color: var(--soft); min-height: 100dvh; background: var(--bg); }
+.fsx main { min-height: 100dvh; max-width: 32rem; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(100px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 14px; }
+.fsx :where(h1, h2, p) { margin: 0; }
+.fsx h1 { font: 700 28px/1.15 var(--font-display); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.fsx h2 { font: 600 15px/1.4 var(--font-display); margin: 4px 2px -6px; }
+.fsx .crd h2 { margin: 0 0 6px; }
+.fsx b { font-weight: 600; }
+.fsx .m { color: var(--muted); } .fsx .s { font-size: 13px; } .fsx .a { color: var(--act); } .fsx .w { color: var(--warning); }
+.fsx .n { color: var(--num); font-weight: 600; font-variant-numeric: tabular-nums; }
+.fsx .i { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
+.fsx main > button, .fsx .rw, .fsx .gear, .fsx .bt, .fsx .bk, .fsx .sw, .fsx .bar5 button { font: inherit; }
+.fsx .ph-hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 2px; }
+.fsx .ph-hd p { margin-top: 4px; }
+.fsx .gear { width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 14px; background: var(--raise); color: var(--muted); display: grid; place-items: center; flex: none; }
+.fsx .lbl { font: 400 16px/1.4 var(--font-body); letter-spacing: 0; color: var(--muted); }
+.fsx .big { display: block; font-size: 34px; font-weight: 700; letter-spacing: -.02em; line-height: 1.25; margin-top: 4px; }
+.fsx .big28 { display: block; font-size: 28px; font-weight: 700; letter-spacing: -.02em; line-height: 1.25; }
+.fsx .big44 { display: block; font-size: 44px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
+.fsx .crd { display: block; width: 100%; background: var(--card); color: inherit; border: 0; border-radius: 18px; padding: 16px; text-align: left; font: inherit; min-width: 0; }
+.fsx button.crd { cursor: pointer; }
+.fsx .crd.new { background: var(--tint); }
+.fsx .crd .mtr { margin-top: 10px; }
+.fsx .lst { padding: 2px 16px; }
+.fsx .rw { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 68px; padding: 10px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: inherit; text-align: left; }
+.fsx .rw:first-child { border-top: 0; }
+.fsx .t { flex: 1; min-width: 0; } .fsx .rw .t > * { display: block; overflow-wrap: anywhere; }
+.fsx .ico { width: 42px; height: 42px; border-radius: 12px; background: var(--raise); color: var(--muted); display: grid; place-items: center; flex: none; }
+.fsx .ico.w { background: var(--warnbg); } .fsx .ico.a { background: var(--tint); }
+.fsx .face { border-radius: 12px; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: var(--raise); flex: none; }
+.fsx .fl { display: flex; align-items: center; gap: 12px; } .fsx .sb { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .fsx .wrap { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.fsx .prg { margin-top: 14px; } .fsx .prg .mtr { margin: 0; }
+.fsx .mtr { height: 6px; border-radius: 9px; background: var(--raise); overflow: hidden; } .fsx .mtr i { display: block; height: 6px; border-radius: 9px; background: var(--act); } .fsx .mtr i.y { background: var(--warning); }
+.fsx .kv { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--line); } .fsx .crd > .kv:first-child { border-top: 0; } .fsx .kv > :last-child { text-align: right; overflow-wrap: anywhere; } .fsx .kv .v { font-weight: 600; }
+.fsx .pill { min-height: 28px; border-radius: 9px; padding: 0 10px; font-size: 13px; font-weight: 500; background: var(--raise); color: var(--muted); display: inline-flex; align-items: center; white-space: nowrap; flex: none; } .fsx .pill:empty { display: none; } .fsx .pill.w { background: var(--warnbg); color: var(--warning); } .fsx .pill.a { background: var(--tint); color: var(--act); }
+.fsx .bt { min-height: 48px; border-radius: 12px; padding: 0 16px; border: 1px solid var(--line); background: none; color: var(--soft); font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; }
+.fsx .bt.lg { min-height: 52px; } .fsx .bt.pri { background: var(--act); color: var(--on); border: 0; } .fsx .bt.ok { background: var(--tint); color: var(--act); border-color: transparent; } .fsx .bt.stop { color: var(--red); border-color: var(--red); } .fsx .bt.red { background: var(--red); color: #240506; border: 0; }
+.fsx .bk { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; min-height: 44px; padding: 0 8px 0 0; margin: -6px 0 -8px -4px; border: 0; background: none; color: var(--muted); }
+.fsx .pairc { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.fsx .stack { display: flex; flex-direction: column; gap: 12px; }
+.fsx .foot { position: sticky; bottom: calc(84px + env(safe-area-inset-bottom)); margin-top: auto; padding: 12px 0; background: var(--bg); display: flex; flex-direction: column; gap: 12px; }
+.fsx .say { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fsx label { font-size: 13px; color: var(--muted); margin: 0; } .fsx label > :is(input, select, textarea) { margin-top: 6px; }
+.fsx .sw { width: 46px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 20px; background: var(--raise); position: relative; flex: none; } .fsx .sw::after { content: ""; position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 20px; background: var(--muted); } .fsx .sw.on { background: var(--act); } .fsx .sw.on::after { left: 22px; background: #fff; } .fsx .sw::before { content: ""; position: absolute; inset: -8px 0; }
+.fsx .off { background: var(--warnbg); color: var(--warning); border-radius: 12px; padding: 10px 14px; font-size: 13px; }
+.fsx .bar5 { position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; justify-content: center; padding: 8px 6px calc(8px + env(safe-area-inset-bottom)); min-height: 72px; background: var(--bg); border-top: 1px solid var(--line); }
+.fsx .bar5 button { flex: 1; max-width: 110px; min-height: 52px; padding: 0; border: 0; background: none; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; font-weight: 500; position: relative; } .fsx .bar5 .on { color: var(--act); }
+.fsx .bdg { position: absolute; top: 0; left: calc(50% + 6px); background: var(--warning); color: var(--bg); border-radius: 9px; font-size: 11px; font-weight: 700; min-width: 18px; line-height: 18px; text-align: center; padding: 0 4px; z-index: 1; }
+.fsx .tst { position: fixed; left: 16px; right: 16px; bottom: calc(92px + env(safe-area-inset-bottom)); z-index: 5; max-width: 30rem; margin: 0 auto; background: var(--raise); border-radius: 14px; padding: 14px 16px; font-weight: 500; box-shadow: 0 16px 40px rgba(0, 0, 0, .5); } .fsx .tst.bad { background: var(--redbg); }
+.fsx .sheet { width: 100%; max-width: 32rem; margin: auto auto 0; border: 0; border-radius: 22px 22px 0 0; background: var(--card); color: var(--soft); padding: 24px 16px calc(20px + env(safe-area-inset-bottom)); } .fsx .sheet::backdrop { background: rgba(0, 0, 0, .6); } .fsx .sheet h2 { font-size: 20px; margin: 0 0 8px; } .fsx .sheet form > * + .stack, .fsx .sheet label { display: block; margin-top: 16px; } .fsx .sheet .stack { display: flex; margin-top: 18px; }
+.fsx :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--act); outline-offset: 2px; }
+.fsx button:disabled { opacity: .45; }
+.fsx .world .card { margin: 0; padding: 0; border: 0; background: none; } .fsx .world .section-head { justify-content: flex-start; } .fsx .world .section-head h2 { display: none; }
+.fsx .old { min-width: 0; } .fsx .old h1 { font-size: 20px; }
+@media (min-width: 720px) { .fsx main:has(.old) { max-width: 52rem; } }
+.app.connect .card { display: grid; gap: 10px; }
+.app.connect input { min-height: 48px; width: 100%; font-size: 16px; }
+.app.connect .actions button { min-height: 48px; width: 100%; }
+.fsx .world .chip-row .chip:not(.primary) { background: transparent; }
+.fsx .world .chip-row .chip.primary { background: var(--tint); color: #5b9bff; border-color: transparent; }
+@media (max-width: 360px) {
+  .fsx .bar5 button { font-size: 10px; line-height: 1.1; white-space: normal; overflow-wrap: anywhere; }
+}

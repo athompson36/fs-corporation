@@ -332,31 +332,31 @@ class CompanionApiTests(unittest.TestCase):
             Path(__file__).resolve().parents[1] / "companion" / "src" / "App.tsx"
         ).read_text()
         self.assertIn("const PRIMARY_TABS", app_source)
-        self.assertIn("const WORK_TABS", app_source)
-        self.assertIn("const MORE_TABS", app_source)
+        self.assertIn("const DETAIL_TABS", app_source)
         primary = re.search(r"const PRIMARY_TABS[^=]*= \[(.*?)\];", app_source, re.S).group(1)
-        self.assertEqual(len(re.findall(r'\["', primary)), 4)
-        self.assertIn('["dashboard", "Home"]', primary)
-        self.assertIn('["work", "Work"]', primary)
+        self.assertEqual(len(re.findall(r'\["', primary)), 5)
+        self.assertIn('["today", "Today"]', primary)
+        self.assertIn('["office", "Office"]', primary)
+        self.assertIn('["projects", "Projects"]', primary)
         self.assertIn('["people", "People"]', primary)
         self.assertIn('["money", "Money"]', primary)
         self.assertNotIn('["workers", "Workers"]', primary)
-        self.assertIn('["projects", "Projects"]', app_source)  # inside WORK_TABS
+        detail = re.search(r"const DETAIL_TABS[^=]*= \[(.*?)\];", app_source, re.S).group(1)
+        self.assertIn('["projects", "Projects"]', detail)
+        self.assertIn('["finance", "Money"]', detail)
         self.assertIn('tab === "finance"', app_source)
-        self.assertNotIn('["finance", "Finance"]', re.search(r"const MORE_TABS[^=]*= \[(.*?)\];", app_source, re.S).group(1))
-        self.assertIn("selectTab(lastWorkTab)", app_source)
-        self.assertIn("selectTab(lastMoreTab)", app_source)
+        self.assertIn("<Phone", app_source)
         self.assertIn("HomePanel", app_source)
 
     def test_companion_styles_size_every_field_for_touch(self):
-        css = (
-            Path(__file__).resolve().parents[1] / "companion" / "src" / "styles.css"
-        ).read_text()
+        root = Path(__file__).resolve().parents[1] / "companion" / "src"
+        css = (root / "styles.css").read_text()
+        phone_css = (root / "phone" / "phone.css").read_text()
         self.assertIn("input, select, textarea, button {", css)
         self.assertIn("font-size: 16px", css)
         self.assertIn("min-height: 44px", css)
-        self.assertIn("env(safe-area-inset-bottom)", css)
-        narrow = re.search(r"@media \(max-width: 360px\) \{(.*?)\n\}", css, re.S).group(1)
+        self.assertIn("env(safe-area-inset-bottom)", phone_css)
+        narrow = re.search(r"@media \(max-width: 360px\) \{(.*?)\n\}", phone_css, re.S).group(1)
         self.assertIn("white-space: normal", narrow)
         self.assertIn("overflow-wrap: anywhere", narrow)
 

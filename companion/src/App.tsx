@@ -40,6 +40,8 @@ import { HomePanel } from "./HomePanel";
 import { OrgPanel } from "./OrgPanel";
 import { ProjectsPanel, type LocalCandidate } from "./ProjectsPanel";
 import { WorkersPanel } from "./WorkersPanel";
+import { Phone } from "./phone/Phone";
+import { useRoute } from "./phone/route";
 import {
   canApprove,
   canAssignModels,
@@ -63,26 +65,26 @@ import {
 
 type Tab = CompanionTab;
 
-/** Primary bar labels. `work`/`people`/`money` are group sentinels for the bar only. */
+/** The bar at the bottom of the phone. */
 const PRIMARY_TABS: [string, string][] = [
-  ["dashboard", "Home"],
-  ["work", "Work"],
+  ["today", "Today"],
+  ["office", "Office"],
+  ["projects", "Projects"],
   ["people", "People"],
   ["money", "Money"],
 ];
 
-const primaryLabel = Object.fromEntries(PRIMARY_TABS) as Record<string, string>;
-
-const WORK_TABS: [Tab, string][] = [
+/** Panels with every control. They open from the plain screens and from Settings, System. */
+const DETAIL_TABS: [Tab, string][] = [
+  ["dashboard", "Company status"],
   ["projects", "Projects"],
-  ["corporate", "Corporate"],
+  ["organization", "Departments and jobs"],
+  ["corporate", "Company plans"],
   ["workers", "Workers"],
-];
-
-const MORE_TABS: [Tab, string][] = [
-  ["decisions", "Decisions"],
-  ["inbox", "Inbox"],
-  ["diagnostics", "Diagnostics"],
+  ["finance", "Money"],
+  ["decisions", "Everything waiting"],
+  ["inbox", "Questions"],
+  ["diagnostics", "Checks"],
   ["settings", "Settings"],
 ];
 
@@ -118,6 +120,7 @@ export default function App() {
   );
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [manualTicket, setManualTicket] = useState("");
   const [dashboard, setDashboard] = useState<Record<string, unknown> | null>(null);
@@ -192,8 +195,6 @@ export default function App() {
   const [feedApproveId, setFeedApproveId] = useState("");
   const [feedApproveUrl, setFeedApproveUrl] = useState("https://");
   const [modelProfiles, setModelProfiles] = useState<Record<string, unknown>[]>([]);
-  const [lastWorkTab, setLastWorkTab] = useState<Tab>("projects");
-  const [lastMoreTab, setLastMoreTab] = useState<Tab>("decisions");
   const [formStatus, setFormStatus] = useState<Record<string, FormStatus>>({});
   const [backendVersion, setBackendVersion] = useState<string | null>(null);
   const [authMode, setAuthMode] = useState<AuthModeInfo | null>(null);
@@ -386,6 +387,7 @@ export default function App() {
     }
     setError(null);
     setOffline(false);
+    setSignedOut(false);
     try {
       const [d, p, dec, own, org, heads, local, score, objs, packs, divs, promos, staffing, xd, act, hq, measures, sprites] =
         await Promise.all([
@@ -439,6 +441,8 @@ export default function App() {
       }
     } catch (e) {
       setOffline(true);
+      // The server answered but no longer accepts this phone's key.
+      setSignedOut(e instanceof Error && e.message.startsWith("401"));
       setError(e instanceof Error ? e.message : String(e));
     }
   }, [api, settings.token]);
@@ -549,11 +553,6 @@ export default function App() {
   }, [tab, settings.token, loadCompanySettings]);
 
   useEffect(() => {
-    if (MORE_TABS.some(([t]) => t === tab)) setLastMoreTab(tab);
-    if (WORK_TABS.some(([t]) => t === tab)) setLastWorkTab(tab);
-  }, [tab]);
-
-  useEffect(() => {
     const manualOwnerToken = Boolean(settings.token) && !scopes?.length;
     if (!settings.token || (!canPause(scopes) && !manualOwnerToken)) {
       setPushStatus(
@@ -650,6 +649,29 @@ export default function App() {
     },
     [tab, canManageOrg, panelMode],
   );
+
+  const [route, go] = useRoute(initialUrl.tab !== "dashboard");
+  const openDetail = useCallback((next: Tab, opts: { mode?: PanelMode; group?: string; project?: string; worker?: string; section?: string } = {}) => {
+    const canonical = stateAfterTabChange(
+      { tab: tab as CompanionTab, project: opts.project ?? null, mode: panelMode, cluster: corporateCluster, group: manageGroup },
+      next,
+    );
+    const mode = opts.mode ?? "browse";
+    tabRef.current = next;
+    modeRef.current = mode;
+    setTab(next);
+    setSelectedProject(opts.project ?? null);
+    setPanelMode(mode);
+    setCorporateCluster(canonical.cluster);
+    const group = opts.group ?? defaultGroupFor(next, mode) ?? canonical.group ?? "catalog";
+    setManageGroup(group);
+    if (opts.worker) setWorkerLookupId(opts.worker);
+    if (opts.section) setSettingsSection(opts.section as typeof settingsSection);
+    go("detail", serializeCompanionSearch({ tab: next, project: opts.project ?? null, mode, cluster: canonical.cluster, group }));
+  }, [tab, panelMode, corporateCluster, manageGroup, go, settingsSection]);
+  const base = useMemo(() => ({
+    dashboard, projects, decisions, inbox, organization, promotions, activity: activityItems, headquarters, measurements: workOrderMeasurements,
+  }), [dashboard, projects, decisions, inbox, organization, promotions, activityItems, headquarters, workOrderMeasurements]);
 
   const runAction = useCallback(
     async (key: string, success: string, action: () => Promise<unknown>): Promise<boolean> => {
@@ -808,19 +830,55 @@ export default function App() {
   const canEditSettings = canPause(scopes);
   const canApproveFeeds = canEnroll(scopes);
   const canOperateFeeds = canPause(scopes);
-  const isWorkTab = WORK_TABS.some(([t]) => t === tab);
-  const isMoreTab = MORE_TABS.some(([t]) => t === tab);
-  const moreCount = decisions.length + inbox.length;
+
+  async function enablePush() {
+    try {
+      const msg = await ensureWebPushRegistration(api);
+      setPushStatus(msg);
+      const r = await api.pushSubscriptions();
+      setPushSubscriptions(r.subscriptions.map((s) => ({ id: s.id, endpoint: s.endpoint })));
+    } catch (e) {
+      setPushStatus(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function sendTestPush() {
+    try {
+      const body = await api.pushNotify(`Companion test ${new Date().toLocaleTimeString()}`);
+      const deliveries = body.result?.deliveries || body.deliveries || [];
+      if (!deliveries.length) {
+        setPushStatus("Test push returned no deliveries.");
+        return;
+      }
+      const statuses = [...new Set(deliveries.map((d) => d.status))];
+      if (statuses.includes("applied")) {
+        setPushStatus(`Test push applied (${deliveries.length} delivery). Check OS notification.`);
+      } else if (statuses.every((s) => s === "failed")) {
+        setPushStatus(`Test push failed: ${statuses.join(", ")}. Server could not deliver.`);
+      } else {
+        setPushStatus(`Test push statuses: ${statuses.join(", ")}.`);
+      }
+    } catch (e) {
+      setPushStatus(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function disconnect() {
+    if (settings.token === FSTECH_COOKIE_SENTINEL) await fsTechLogout(settings.baseUrl);
+    sessionSyncedFor.current = null;
+    setSession(null);
+    save({ baseUrl: settings.baseUrl, token: "" });
+  }
 
   if (!settings.token) {
     return (
-      <div className="app" data-theme="cosmic-glass">
-        <h1>FS-Corporation</h1>
+      <div className="app connect" data-theme="cosmic-glass">
+        <h1>Connect this phone</h1>
         {authMode?.fstech_auth_enabled ? (
           <section className="card">
             <h2>Sign in with FS-Tech.io</h2>
             <p className="lede">
-              Uses your <strong>fs-tech.io</strong> permissions (Admin or Read-Only) directly — no keys or tokens to paste.
+              Use the same sign-in as <strong>fs-tech.io</strong>.
             </p>
             {error && <p className="error">{error}</p>}
             <form onSubmit={handleFsTechSignIn}>
@@ -851,14 +909,14 @@ export default function App() {
               </div>
             </form>
             <details style={{ marginTop: "1rem" }}>
-              <summary className="muted">Or pair with a mobile QR ticket</summary>
-              <label htmlFor="manual-ticket">Pairing ticket</label>
+              <summary className="muted">Connect with a code instead</summary>
+              <label htmlFor="manual-ticket">Code</label>
               <input
                 id="manual-ticket"
                 type="text"
                 value={manualTicket}
                 onChange={(e) => setManualTicket(e.target.value)}
-                placeholder="ticket from desk"
+                placeholder="Code from the computer"
               />
               <div className="actions">
                 <button
@@ -866,25 +924,25 @@ export default function App() {
                   disabled={pairing || !manualTicket.trim()}
                   onClick={() => applyPairing(manualTicket.trim(), settings.baseUrl)}
                 >
-                  Pair device
+                  Connect
                 </button>
               </div>
             </details>
           </section>
         ) : (
           <section className="card">
-            <p className="lede">Scan the pairing QR from the CEO desk to connect this device.</p>
-            {pairing && <p className="muted">Redeeming pairing ticket…</p>}
+            <p className="lede">On the computer, open Settings, then Phones, and make a square. Point this phone’s camera at it.</p>
+            {pairing && <p className="muted">Connecting…</p>}
             {error && <p className="error">{error}</p>}
-            <label htmlFor="manual-ticket">Or paste pairing ticket (dev)</label>
+            <label htmlFor="manual-ticket">Or paste the code</label>
             <input
               id="manual-ticket"
               type="text"
               value={manualTicket}
               onChange={(e) => setManualTicket(e.target.value)}
-              placeholder="ticket from desk (not shown in QR)"
+              placeholder="Code from the computer"
             />
-            <label htmlFor="pair-base">API base URL</label>
+            <label htmlFor="pair-base">Computer’s address</label>
             <input
               id="pair-base"
               type="text"
@@ -898,7 +956,7 @@ export default function App() {
                 disabled={pairing || !manualTicket.trim()}
                 onClick={() => applyPairing(manualTicket.trim(), settings.baseUrl)}
               >
-                Pair device
+                Connect
               </button>
             </div>
           </section>
@@ -907,47 +965,9 @@ export default function App() {
     );
   }
 
-  return (
-    <div className="app" data-theme="cosmic-glass">
-      {tab !== "dashboard" && (
-        <h1>FS-Corporation {accessBadge && <span className="tag tag-proposal">{accessBadge}</span>}</h1>
-      )}
-      {offline && <div className="offline">Cannot reach control service</div>}
+  const panel = (
+    <div data-theme="cosmic-glass">
       {error && <p className="error">{error}</p>}
-
-      {isWorkTab && (
-        <div className="segmented" role="tablist" aria-label="Work sections">
-          {WORK_TABS.map(([t, label]) => (
-            <button
-              key={t}
-              type="button"
-              role="tab"
-              aria-selected={tab === t}
-              className={tab === t ? "active" : ""}
-              onClick={() => selectTab(t)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {isMoreTab && (
-        <div className="segmented" role="tablist" aria-label="More sections">
-          {MORE_TABS.map(([t, label]) => (
-            <button
-              key={t}
-              type="button"
-              role="tab"
-              aria-selected={tab === t}
-              className={tab === t ? "active" : ""}
-              onClick={() => selectTab(t)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
 
       {tab === "dashboard" && (
         // HomePanel owns the "Needs you" queue and the only Home page title.
@@ -1339,16 +1359,7 @@ export default function App() {
               <button type="button" onClick={refresh}>Test connection</button>
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    const msg = await ensureWebPushRegistration(api);
-                    setPushStatus(msg);
-                    const r = await api.pushSubscriptions();
-                    setPushSubscriptions(r.subscriptions.map((s) => ({ id: s.id, endpoint: s.endpoint })));
-                  } catch (e) {
-                    setPushStatus(e instanceof Error ? e.message : String(e));
-                  }
-                }}
+                onClick={enablePush}
               >
                 Enable push
               </button>
@@ -1356,26 +1367,7 @@ export default function App() {
                 <button
                   type="button"
                   className="primary"
-                  onClick={async () => {
-                    try {
-                      const body = await api.pushNotify(`Companion test ${new Date().toLocaleTimeString()}`);
-                      const deliveries = body.result?.deliveries || body.deliveries || [];
-                      if (!deliveries.length) {
-                        setPushStatus("Test push returned no deliveries.");
-                        return;
-                      }
-                      const statuses = [...new Set(deliveries.map((d) => d.status))];
-                      if (statuses.includes("applied")) {
-                        setPushStatus(`Test push applied (${deliveries.length} delivery). Check OS notification.`);
-                      } else if (statuses.every((s) => s === "failed")) {
-                        setPushStatus(`Test push failed: ${statuses.join(", ")}. Server could not deliver.`);
-                      } else {
-                        setPushStatus(`Test push statuses: ${statuses.join(", ")}.`);
-                      }
-                    } catch (e) {
-                      setPushStatus(e instanceof Error ? e.message : String(e));
-                    }
-                  }}
+                  onClick={sendTestPush}
                 >
                   Send test push
                 </button>
@@ -1610,41 +1602,31 @@ export default function App() {
       <p className="app-version muted" aria-live="polite">
         {backendVersion ? `v${backendVersion}` : ""}
       </p>
-      <nav className="tabs" aria-label="Primary">
-        <button type="button" className={tab === "dashboard" ? "active" : ""} onClick={() => selectTab("dashboard")}>
-          {primaryLabel.dashboard}
-          {moreCount > 0 && <span className="tab-badge">{moreCount}</span>}
-        </button>
-        <button
-          type="button"
-          className={isWorkTab ? "active" : ""}
-          onClick={() => selectTab(lastWorkTab)}
-        >
-          {primaryLabel.work}
-        </button>
-        <button
-          type="button"
-          className={tab === "organization" ? "active" : ""}
-          onClick={() => selectTab("organization")}
-        >
-          {primaryLabel.people}
-        </button>
-        <button
-          type="button"
-          className={tab === "finance" ? "active" : ""}
-          onClick={() => selectTab("finance")}
-        >
-          {primaryLabel.money}
-        </button>
-        <button
-          type="button"
-          className={isMoreTab ? "active" : ""}
-          onClick={() => selectTab(lastMoreTab)}
-        >
-          More
-        </button>
-      </nav>
     </div>
+  );
+
+  return (
+    <Phone
+      api={api}
+      route={route}
+      tabs={PRIMARY_TABS}
+      base={base}
+      scopes={scopes}
+      spriteSets={spriteSets}
+      session={session}
+      version={backendVersion}
+      pushStatus={pushStatus}
+      pushOn={pushSubscriptions.length > 0}
+      offline={offline}
+      signedOut={signedOut}
+      onRefresh={refresh}
+      onEnablePush={enablePush}
+      onTestPush={sendTestPush}
+      onDisconnect={disconnect}
+      go={go}
+      open={openDetail}
+      detail={{ title: DETAIL_TABS.find(([t]) => t === tab)?.[1] ?? "Details", body: panel }}
+    />
   );
 }
 

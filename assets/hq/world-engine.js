@@ -72,6 +72,8 @@
       drag: null,
       sseAbort: null,
       sseConnected: false,
+      sseReconnectTimer: null,
+      unloading: false,
       lastEventCursor: 0,
       reloadTimer: null,
       lastDataAt: 0,
@@ -89,6 +91,8 @@
     const onOpenRoom = opts.onOpenRoom || (() => {});
     const onOpenWorker = opts.onOpenWorker || (() => {});
     const onReloadAll = opts.onReloadAll || (() => {});
+    // The owner app shows rooms and people on its own pages. It returns true when it has taken the click.
+    const appTakes = (kind, id) => Boolean(global.FSAppOpen && global.FSAppOpen(kind, id));
     const onOrgWriteRevoked = opts.onOrgWriteRevoked || (() => {});
 
     const stageEl = document.getElementById('hq-stage');
@@ -235,6 +239,7 @@
         onSelectRoom: (room) => handleRoomSelect(room),
         onSelectWorker: (worker) => {
           state.selectedWorkerId = worker.employee_id;
+          if (appTakes('person', worker.employee_id)) return;
           if (state.mode === '3d') {
             open3DWorkerHud(worker.employee_id);
           } else {
@@ -1060,8 +1065,8 @@
       state.selectedRoomId = room.id;
       if (world3d && state.mode === '3d') {
         world3d.zoomIntoRoom(room);
-        open3DRoomHud(room.id);
-      } else {
+        if (!appTakes('zoomed', room.id)) open3DRoomHud(room.id);
+      } else if (!appTakes('zoomed', room.id)) {
         onOpenRoom(room.id);
       }
     }
@@ -1330,6 +1335,7 @@
         return;
       }
       render();
+      if (appTakes('room', room.id)) return;
       if (state.mode === '3d' && roomHudEl) {
         open3DRoomHud(room.id);
       } else {
@@ -1600,6 +1606,7 @@
               enableActivation(spriteGroup, (event) => {
                 if (event && event.stopPropagation) event.stopPropagation();
                 state.selectedWorkerId = worker.employee_id;
+                if (appTakes('person', worker.employee_id)) return;
                 onOpenWorker(worker.employee_id);
               }, (worker.display_name || worker.employee_id) + ' (' + worker.position_id + ')');
               spriteGroup.addEventListener('mouseenter', (ev) => {
@@ -1993,6 +2000,7 @@
             enableActivation(sg, (event) => {
               if (event && event.stopPropagation) event.stopPropagation();
               state.selectedWorkerId = worker.employee_id;
+              if (appTakes('person', worker.employee_id)) return;
               onOpenWorker(worker.employee_id);
             }, worker.display_name || worker.employee_id);
             g.appendChild(sg);
@@ -2223,7 +2231,31 @@
     }
 
     // Authenticated SSE stream reader using fetch() (supports both fs-tech.io HttpOnly cookies and Bearer tokens)
+    function cleanupStream() {
+      state.unloading = true;
+      if (state.sseReconnectTimer) {
+        clearTimeout(state.sseReconnectTimer);
+        state.sseReconnectTimer = null;
+      }
+      if (state.reloadTimer) {
+        clearTimeout(state.reloadTimer);
+        state.reloadTimer = null;
+      }
+      if (state.sseAbort) {
+        state.sseAbort.abort();
+        state.sseAbort = null;
+      }
+      state.sseConnected = false;
+    }
+    window.addEventListener('pagehide', cleanupStream);
+    window.addEventListener('beforeunload', cleanupStream);
+
     async function connectEventStream() {
+      if (state.unloading) return;
+      if (state.sseReconnectTimer) {
+        clearTimeout(state.sseReconnectTimer);
+        state.sseReconnectTimer = null;
+      }
       if (state.sseAbort) state.sseAbort.abort();
       const hdrs = getHeaders() || {};
       const hasBearer = Boolean(hdrs.Authorization && hdrs.Authorization !== 'Bearer ');
@@ -2284,13 +2316,22 @@
             } catch (e) { /* ignore malformed frame */ }
           }
         }
-      } catch (err) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || state.unloading) return;
         state.sseConnected = false;
         if (liveDot) liveDot.classList.add('is-polling');
         if (liveText) liveText.textContent = 'Polling (10s)';
-        setTimeout(() => {
-          if (state.sseAbort === controller) connectEventStream();
+        state.sseReconnectTimer = setTimeout(() => {
+          state.sseReconnectTimer = null;
+          if (!state.unloading && state.sseAbort === controller) connectEventStream();
+        }, 4000);
+      } catch (err) {
+        if (controller.signal.aborted || state.unloading) return;
+        state.sseConnected = false;
+        if (liveDot) liveDot.classList.add('is-polling');
+        if (liveText) liveText.textContent = 'Polling (10s)';
+        state.sseReconnectTimer = setTimeout(() => {
+          state.sseReconnectTimer = null;
+          if (!state.unloading && state.sseAbort === controller) connectEventStream();
         }, 8000);
       }
     }
@@ -2793,6 +2834,7 @@
             'Content-Type': 'application/json',
             'Idempotency-Key': 'desk-sprite-' + employeeId + '-' + Date.now(),
           }, getHeaders()),
+          credentials: 'same-origin',
           body: JSON.stringify({ payload: draft }),
         });
         if (res.status === 403) {

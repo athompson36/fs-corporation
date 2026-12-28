@@ -1,5 +1,9 @@
 # User experience specification
 
+## App shell (ADR-093, v0.4.4)
+
+Desk and phone share five plain-language places — **Today** (what needs the owner's OK), **Office** (the 3D campus, Boardroom Brainstorming, and campus audio/voices), **Projects** (work under way, Guided 5-Step Project Wizard, Repositories, Goals & Office Metrics, and News), **People** (Staff, Departments, Hiring), and **Money** (This month, Bills, Limits) — plus **Settings** (AI, Rules, Phones, Connections, System & Software Updates). Screens use graphite-and-blue Inter typography and everyday wording while preserving every underlying panel, DOM ID, scope gate, and script under **Settings → System → Advanced** on Desk and **"detailed"** links (`#/detail?tab=...`) on Phone.
+
 ## Product navigation
 
 CEO desk sidebar grouped as **Home · Work · People · Money · More**, with nested anchors matching the companion domains. Home is hybrid (metrics + Decisions/Consultant first, Headquarters high); Scorecard sits under Work with Projects, Cross-department, Corporate upgrades and People/staffing; People holds Organization and Head inbox; Money is **Finance** (section id remains `#budget`); More holds Intelligence, Diagnostics, Activity and Pairing. Default to meaningful work and decisions, not engine configuration.

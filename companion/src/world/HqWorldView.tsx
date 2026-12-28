@@ -170,9 +170,9 @@ export function HqWorldView({
   }, [rooms]);
 
   return (
-    <div className="card hq-companion-world">
+    <div className="card hq-companion-world" role="group" aria-label="Interactive HQ world">
       <div className="section-head">
-        <h2>Interactive HQ world</h2>
+        <h2>The building</h2>
         <div className="chip-row">
           {(["iso", "plan", "list"] as ViewMode[]).map((m) => (
             <button
@@ -181,14 +181,12 @@ export function HqWorldView({
               className={`chip ${viewMode === m ? "primary" : ""}`}
               onClick={() => setViewMode(m)}
             >
-              {m === "iso" ? "Isometric" : m === "plan" ? "2D Plan" : "List"}
+              {m === "iso" ? "Building" : m === "plan" ? "Plan" : "List"}
             </button>
           ))}
         </div>
       </div>
-      <p className="muted" style={{ marginTop: 0 }}>
-        Persisted floorplans, architectural interiors, and character sprites. Occupancy is not running-model count.
-      </p>
+      <p className="muted" style={{ marginTop: 0 }}>Seeing someone in a room doesn’t mean an AI is running.</p>
 
       {floorplans.length > 1 && (
         <div style={{ marginBottom: "0.5rem" }}>

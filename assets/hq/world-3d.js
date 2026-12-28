@@ -53,15 +53,15 @@
 
   const LIGHTING_THEMES = {
     cosmic: {
-      skyTop: '#040814',
-      skyBot: '#0d1a34',
-      podiumTop: '#0e172a',
-      podiumSide: '#080e1c',
-      gridStroke: 'rgba(96, 165, 250, 0.14)',
+      skyTop: '#0d0e11',
+      skyBot: '#0d0e11',
+      podiumTop: '#17181c',
+      podiumSide: '#111216',
+      gridStroke: 'rgba(255, 255, 255, 0.05)',
       ambient: 0.52,
       lightDir: [-0.55, 0.78, -0.45],
       wireframe: false,
-      stars: true,
+      stars: false,
     },
     dusk: {
       skyTop: '#0b1022',
@@ -871,8 +871,8 @@
 
       // Subtle atmospheric glow behind campus
       const rad = ctx.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.48, Math.max(w, h) * 0.58);
-      rad.addColorStop(0, state.lighting === 'dusk' ? 'rgba(251,191,36,0.10)' : 'rgba(59,130,246,0.14)');
-      rad.addColorStop(0.6, 'rgba(139,92,246,0.06)');
+      rad.addColorStop(0, state.lighting === 'dusk' ? 'rgba(251,191,36,0.10)' : 'rgba(59,130,246,0.07)');
+      rad.addColorStop(0.6, 'rgba(59,130,246,0.03)');
       rad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = rad;
       ctx.fillRect(0, 0, w, h);

@@ -1,7 +1,22 @@
 @import "../../assets/cosmic-glass-tokens.css";
 @import "../../assets/brand-fonts.css";
 
+@font-face {
+  font-family: Inter;
+  src: url("../../assets/hq/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* Graphite and blue, over the shared tokens. */
 :root {
+  --bg: #0d0e11; --card: #17181c; --raise: #202227; --line: #26282e; --act: #5b9bff; --on: #07142b;
+  --tint: #15233c; --num: #b9d2ff; --warnbg: #2c2718; --red: #ff5a5f; --redbg: #33191b;
+  --midnight: #0d0e11; --midnight-elev: #17181c; --wash: #0d0e11; --glass: #17181c; --glass-border: #26282e;
+  --cosmic: #5b9bff; --cosmic-deep: #15233c; --ultraviolet: #5b9bff; --aurora: #5b9bff;
+  --soft: #f3f4f6; --muted: #9a9fa9; --warning: #ffcf4a;
+  --font-display: Inter, system-ui, sans-serif; --font-body: Inter, system-ui, sans-serif;
+  color-scheme: dark;
   font-family: var(--font-body);
   background: var(--wash);
   color: var(--soft);
@@ -39,12 +54,10 @@ h2 { font-size: 0.95rem; margin: 0 0 0.35rem; }
 
 .card {
   background: var(--glass);
-  backdrop-filter: blur(16px);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-glass, 1rem);
   padding: 0.85rem;
   margin: 0.55rem 0;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
 }
 
 .section-head {
@@ -117,7 +130,7 @@ h2 { font-size: 0.95rem; margin: 0 0 0.35rem; }
 
 .list-row.active {
   border-color: var(--cosmic);
-  background: rgba(59, 130, 246, 0.16);
+  background: var(--tint);
 }
 
 .list-row .muted {
@@ -146,7 +159,7 @@ h2 { font-size: 0.95rem; margin: 0 0 0.35rem; }
   box-shadow: none;
 }
 
-.error { color: #f8a8a8; }
+.error { color: #ff8a8e; }
 .offline {
   background: rgba(245, 185, 66, 0.12);
   border: 1px solid rgba(245, 185, 66, 0.35);
@@ -168,7 +181,7 @@ input, select, textarea, button {
   font-size: 16px;
   border-radius: 0.7rem;
   border: 1px solid var(--glass-border);
-  background: rgba(8, 12, 22, 0.65);
+  background: var(--bg);
   color: var(--soft);
   padding: 0.55rem 0.7rem;
   min-height: 44px;
@@ -211,17 +224,17 @@ button:disabled { opacity: 0.5; cursor: default; }
 button.primary {
   background: var(--cosmic);
   border-color: var(--cosmic);
-  color: #fff;
+  color: var(--on);
 }
 
 button.approve {
   background: transparent;
-  border-color: rgba(52, 211, 153, 0.55);
+  border-color: var(--act);
   color: var(--aurora);
 }
 
 button.danger {
-  background: rgba(8, 12, 22, 0.7);
+  background: var(--bg);
   border-color: var(--glass-border);
   color: var(--soft);
 }
@@ -242,7 +255,7 @@ button.danger {
   margin: 0 0 0.6rem;
   border: 1px solid var(--glass-border);
   border-radius: 0.85rem;
-  background: rgba(8, 12, 22, 0.55);
+  background: var(--bg);
   overflow-x: auto;
 }
 
@@ -260,7 +273,7 @@ button.danger {
 .segmented button.active {
   color: var(--soft);
   border-color: var(--cosmic);
-  background: rgba(59, 130, 246, 0.16);
+  background: var(--tint);
 }
 
 .tag {
@@ -271,72 +284,10 @@ button.danger {
   margin-bottom: 0.35rem;
 }
 .tag-success { color: var(--aurora); border: 1px solid rgba(52, 211, 153, 0.4); }
-.tag-proposal { color: #d8c4ff; border: 1px solid rgba(139, 92, 246, 0.45); }
+.tag-proposal { color: var(--num); border: 1px solid var(--line); }
 .tag-warning { color: var(--warning); border: 1px solid rgba(245, 185, 66, 0.4); }
 
-nav.tabs {
-  display: flex;
-  gap: 0.3rem;
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  min-height: 56px;
-  padding: 0.35rem max(0.6rem, env(safe-area-inset-left))
-    calc(0.35rem + env(safe-area-inset-bottom)) max(0.6rem, env(safe-area-inset-right));
-  background: rgba(7, 11, 20, 0.92);
-  border-top: 1px solid var(--glass-border);
-  backdrop-filter: blur(16px);
-  z-index: 2;
-}
-
-.app-version {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: calc(56px + env(safe-area-inset-bottom));
-  margin: 0;
-  padding: 0.2rem 1rem;
-  text-align: center;
-  font-size: 0.72rem;
-  background: rgba(7, 11, 20, 0.85);
-  border-top: 1px solid transparent;
-  z-index: 2;
-  pointer-events: none;
-}
-
-nav.tabs button {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 48px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  padding: 0.35rem 0.15rem;
-  border-radius: 0.7rem;
-  font-size: 0.78rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-nav.tabs button.active {
-  color: var(--soft);
-  border-color: var(--cosmic);
-  background: rgba(59, 130, 246, 0.16);
-}
-
-.tab-badge {
-  display: inline-block;
-  margin-left: 0.25rem;
-  min-width: 1.15rem;
-  padding: 0 0.25rem;
-  border-radius: 999px;
-  background: var(--cosmic);
-  color: #fff;
-  font-size: 0.68rem;
-  line-height: 1.15rem;
-}
+.app-version { text-align: center; font-size: 0.72rem; }
 
 label { display: block; margin: 0.5rem 0 0.25rem; font-size: 0.85rem; }
 textarea { min-height: 4.5rem; }
@@ -355,7 +306,7 @@ button.chip {
   padding: 0.35rem 0.7rem;
   border-radius: 0.55rem;
   border: 1px solid var(--glass-border);
-  background: rgba(59, 130, 246, 0.12);
+  background: var(--tint);
   color: var(--soft);
   font-size: 0.9rem;
 }
@@ -367,35 +318,17 @@ button.chip {
 }
 .badge-dormant { color: #f0b429; }
 
-/* At iPhone SE widths, compact primary labels and permit wrapping to reduce
-   truncation risk with six tabs. The secondary switcher wraps instead of scrolling. */
+/* At iPhone SE widths the switchers wrap instead of scrolling. */
 @media (max-width: 360px) {
-  nav.tabs button {
-    font-size: 0.64rem;
-    line-height: 1.05;
-    padding: 0.35rem 0.05rem;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
   .segmented { flex-wrap: wrap; overflow-x: visible; }
   .segmented button { flex: 1 1 45%; font-size: 0.78rem; }
-}
-
-/* Landscape iPhone: the bar shrinks so content keeps most of the height. */
-@media (max-height: 460px) {
-  nav.tabs { min-height: 46px; }
-  nav.tabs button { min-height: 38px; font-size: 0.72rem; }
-  .app { padding-bottom: calc(3.75rem + env(safe-area-inset-bottom)); }
 }
 
 .hq-companion-stage {
   position: relative;
   border-radius: 0.8rem;
   border: 1px solid var(--glass-border);
-  background:
-    radial-gradient(420px 220px at 20% 10%, rgba(59, 130, 246, 0.16), transparent 60%),
-    radial-gradient(360px 200px at 85% 90%, rgba(139, 92, 246, 0.14), transparent 60%),
-    #060a14;
+  background: var(--bg);
   overflow: hidden;
   margin-top: 0.45rem;
 }
