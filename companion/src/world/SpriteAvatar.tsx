@@ -1,5 +1,22 @@
-import { useMemo, useState } from "react";
-import type { SpriteSetSpec, WorkerSpriteData } from "../api/client";
+import { useEffect, useId, useMemo, useState } from "react";
+import { resolveSpriteBlobUrl, type CustomSpriteImageMeta, type SpriteSetSpec, type WorkerSpriteData } from "../api/client";
+
+function useCustomSpriteUrl(customImage: CustomSpriteImageMeta | null | undefined): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  const key = customImage?.url ? `${customImage.url}#${customImage.sha256 || ""}` : "";
+  useEffect(() => {
+    let active = true;
+    if (!customImage?.url) {
+      setUrl(null);
+      return () => { active = false; };
+    }
+    resolveSpriteBlobUrl(customImage).then((resolved) => {
+      if (active) setUrl(resolved);
+    });
+    return () => { active = false; };
+  }, [key]);
+  return url;
+}
 
 type PaletteSpec = {
   primary: string;
@@ -94,6 +111,8 @@ export function SpriteFigureGroup({
   const acc = extractAccessories(sprite?.accessories);
   const actColor = activityKind ? ACTIVITY_COLORS[activityKind] : null;
   const covered = acc.headwear.some((h) => ["cap", "beanie", "hardhat"].includes(h));
+  const customUrl = useCustomSpriteUrl(sprite?.custom_image);
+  const clipId = useId();
 
   return (
     <g>
@@ -105,7 +124,16 @@ export function SpriteFigureGroup({
           <circle cx={0} cy={-31} r={1.8} fill={actColor} />
         </g>
       )}
-      {!sprite ? (
+      {customUrl ? (
+        <g>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={-16} y={-26} width={32} height={43} rx={5} />
+            </clipPath>
+          </defs>
+          <image href={customUrl} x={-16} y={-26} width={32} height={43} preserveAspectRatio="xMidYMid meet" clipPath={`url(#${clipId})`} />
+        </g>
+      ) : !sprite ? (
         <g>
           <path
             d="M -10 16 C -11 6 -10 -3 0 -4 C 10 -3 11 6 10 16 Z"
@@ -259,6 +287,8 @@ export function SpriteAvatar({
   activityKind?: string | null;
 }) {
   const pal = PALETTES[(sprite?.palette || "neutral")] || PALETTES.neutral;
+  const customUrl = useCustomSpriteUrl(sprite?.custom_image);
+  const clipId = useId();
   return (
     <svg
       viewBox="-30 -40 60 72"
@@ -269,14 +299,25 @@ export function SpriteAvatar({
       style={{ display: "block", borderRadius: "0.7rem", flex: "0 0 auto" }}
     >
       <rect x={-28} y={-38} width={56} height={68} rx={10} fill="#0c1220" stroke={pal.highlight} strokeWidth={0.9} />
-      <g transform="translate(0, 2) scale(1.22)">
-        <SpriteFigureGroup
-          employeeId={employeeId}
-          displayName={displayName}
-          sprite={sprite}
-          activityKind={activityKind}
-        />
-      </g>
+      {customUrl ? (
+        <g>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={-26} y={-36} width={52} height={64} rx={8} />
+            </clipPath>
+          </defs>
+          <image href={customUrl} x={-26} y={-36} width={52} height={64} preserveAspectRatio="xMidYMid meet" clipPath={`url(#${clipId})`} />
+        </g>
+      ) : (
+        <g transform="translate(0, 2) scale(1.22)">
+          <SpriteFigureGroup
+            employeeId={employeeId}
+            displayName={displayName}
+            sprite={sprite}
+            activityKind={activityKind}
+          />
+        </g>
+      )}
     </svg>
   );
 }

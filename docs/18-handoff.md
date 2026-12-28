@@ -1,5 +1,19 @@
 # Current handoff
 
+## 2026-12-28 · 0.4.5 (ADR-094) — Custom Workers from Documented `.md` Blueprints + Sprite Images
+
+- **Documented Format & Starter Template ([docs/27-custom-worker-format.md](27-custom-worker-format.md), [examples/custom-worker-template.md](../examples/custom-worker-template.md)):**
+  - Defined canonical `format_version: 1` Markdown blueprint specification (YAML frontmatter + optional `# Name` and `## Sections`) covering every employee attribute: identity (`id`, `display_name`), role (`department`, `title` / `position_id`, `assign_as_head`, `additional_positions`), career (`seniority`, `career_level`), persona (`headline`, `background`, `viewpoint`, `growth_focus`, `communication_style`, `work_style`, `personality_traits`, `skills`, `strengths`, `responsibilities`, `operating_guidelines`, `decision_principles`, `tools`, `tags`, `custom_attributes`), routing (`model_profile`), voice casting (`voice.register/pitch/rate/voice_hint`), layered sprite fallback (`sprite`), initial performance `goals`, and optional custom sprite image (`PNG`/`WebP`/`JPEG`, `16–2048 px`, `<= 2 MB`).
+- **Backend, Migration `0032`, API & CLI (`company/custom_worker.py`, `alembic/versions/0032_worker_sprite_images.py`, `company/schema.py`, `company/migrate.py`, `company/core.py`, `company/service.py`, `company/recruiting.py`, `company/meetings.py`, `company/__main__.py`):**
+  - Added pure-Python stdlib YAML-frontmatter + Markdown parser and magic-byte PNG/WebP/JPEG validator (rejecting SVG/HTML/XML), atomic `create_custom_worker()` inside `with company.tx():` emitting `worker.custom_blueprint_created`, and round-trip `export_worker_markdown()`.
+  - Added additive forward-only Alembic migration `0032_worker_sprite_images` (`worker_sprite_images` BLOB table included in SQLite `backup`/`restore`), wired `custom_image` metadata + `voice` hints into `_worker_sprite()`, `development_roster()`, `room_detail()`, `floorplan()`, `worker_card()`, 3D employee chat, and Boardroom turns (strictly subordinated to root policy).
+  - Exposed 7 REST endpoints (`/api/v1/workers/blueprint/template`, `.../preview`, `POST /api/v1/workers/custom`, `GET /api/v1/workers/{id}/blueprint.md`, `GET/POST/DELETE /api/v1/workers/{id}/sprite-image`) and CLI commands (`import-worker`, `export-worker`, `worker-template`).
+- **Desk, 2D/3D HQ Canvas, Voice Casting & Mobile Companion PWA (`assets/hq/sprites.js`, `world-3d.js`, `hq-audio.js`, `world-engine.js`, `app-shell.js`, `app-pages.js`, `app-shell.css`, `companion/src/api/client.ts`, `companion/src/world/SpriteAvatar.tsx`, `companion/src/phone/Pages.tsx`):**
+  - Added authenticated `blob:` URL caching for custom sprite images across Desk 2D SVG, 3D Isometric Campus (depth-sorted 2.5D upright character standees), People portraits, Sprite Studio (upload/replace/remove), and Mobile Companion PWA.
+  - Added **Create from `.md` + sprite** dialogs with live preview & validation on both Desk and Phone **People → Hire**, **Download `.md`** blueprint export on employee profile pages, and blueprint voice casting (`register`, `pitch`, `rate`, `voice_hint`) in `hq-audio.js`.
+
+**Next task** — Verify interactive native Windows installer upgrade from `0.4.4` → `0.4.5` and live `fs-tech.io` SSO/push flows on physical devices when convenient.
+
 ## 2026-12-28 · 0.4.4 (ADR-093) — Full E2E Audit & Shutdown Crash Fixes
 
 - **Closing / Shutdown Crash & Leak Fixes (`company/service.py`, `company/desktop_launcher.py`, `company/api_manager_app.py`, `assets/hq/world-engine.js`):**

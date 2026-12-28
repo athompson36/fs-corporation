@@ -195,7 +195,7 @@ class CareerLadderApiAndMigrationTests(unittest.TestCase):
         self.assertIn("/api/v1/promotions?status=pending", desk)
 
     def test_file_database_migrates_through_0020(self):
-        self.assertEqual(HEAD_REVISION, "0031_recruiting_and_interactions")
+        self.assertEqual(HEAD_REVISION, "0032_worker_sprite_images")
         with tempfile.TemporaryDirectory() as directory:
             company = Company(str(Path(directory) / "career.db"))
             try:

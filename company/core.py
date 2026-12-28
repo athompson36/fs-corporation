@@ -4118,6 +4118,7 @@ class Company:
                     "personality_traits": traits,
                     "skills": custom_skills,
                     "work_style": attrs.get("work_style") or "",
+                    "voice": attrs.get("voice") if isinstance(attrs.get("voice"), dict) else {},
                     "sprite": self._worker_sprite(employee["id"]),
                 })
         open_sessions = []
@@ -4663,6 +4664,7 @@ class Company:
                     emp["personality_traits"] = attrs.get("personality_traits") if isinstance(attrs.get("personality_traits"), list) else []
                     emp["skills"] = attrs.get("skills") if isinstance(attrs.get("skills"), list) else []
                     emp["work_style"] = attrs.get("work_style") or ""
+                    emp["voice"] = attrs.get("voice") if isinstance(attrs.get("voice"), dict) else {}
                     emp["sprite"] = self._worker_sprite(emp["id"])
                     staff.append(emp)
                     actor_ids.add(emp["id"])
@@ -5318,11 +5320,42 @@ class Company:
             except Exception:
                 sd["accessories"]={}
             sprites[sd["employee_id"]]=sd
+        from urllib.parse import quote as _url_quote
+        for img in self.db.execute(
+            "SELECT employee_id,filename,mime_type,width,height,sha256,size_bytes,updated_at FROM worker_sprite_images"
+        ):
+            eid = img["employee_id"]
+            meta = {
+                "url": f"/api/v1/workers/{_url_quote(str(eid), safe='')}/sprite-image?v={str(img['sha256'])[:12]}",
+                "filename": str(img["filename"]),
+                "mime_type": str(img["mime_type"]),
+                "width": int(img["width"]),
+                "height": int(img["height"]),
+                "size_bytes": int(img["size_bytes"]),
+                "sha256": str(img["sha256"]),
+                "updated_at": str(img["updated_at"]),
+            }
+            if eid in sprites:
+                sprites[eid]["custom_image"] = meta
+            else:
+                sprites[eid] = {
+                    "employee_id": eid,
+                    "sprite_set": "default",
+                    "body": "round",
+                    "palette": "cosmic",
+                    "accessories": {},
+                    "custom_image": meta,
+                }
         employees=[]
         for e in self.db.execute(
-            "SELECT id, position_id, display_name, background, hired_at, status, headline FROM employees ORDER BY hired_at, id"
+            "SELECT id, position_id, display_name, background, hired_at, status, headline, attributes FROM employees ORDER BY hired_at, id"
         ):
             ed=dict(e)
+            try:
+                eattrs = json.loads(ed.pop("attributes", None) or "{}")
+            except Exception:
+                eattrs = {}
+            ed["voice"] = eattrs.get("voice") if isinstance(eattrs.get("voice"), dict) else {}
             ed["sprite"]=sprites.get(ed["id"])
             employees.append(ed)
         return {"employees":employees,"assignments":assignments,"acquired":acquired}
@@ -6080,14 +6113,126 @@ class Company:
             result[field] = json.loads(result[field])
         return result
 
+    def _worker_sprite_image_meta(self, employee_id):
+        row = self.db.execute(
+            """SELECT employee_id, filename, mime_type, width, height, sha256, size_bytes, updated_at
+               FROM worker_sprite_images WHERE employee_id=?""",
+            (employee_id,),
+        ).fetchone()
+        if not row:
+            return None
+        from urllib.parse import quote as _url_quote
+        sha = str(row["sha256"])
+        return {
+            "url": f"/api/v1/workers/{_url_quote(str(employee_id), safe='')}/sprite-image?v={sha[:12]}",
+            "filename": str(row["filename"]),
+            "mime_type": str(row["mime_type"]),
+            "width": int(row["width"]),
+            "height": int(row["height"]),
+            "size_bytes": int(row["size_bytes"]),
+            "sha256": sha,
+            "updated_at": str(row["updated_at"]),
+        }
+
     def _worker_sprite(self, employee_id):
         row = self.db.execute(
             "SELECT * FROM worker_sprites WHERE employee_id=?", (employee_id,)).fetchone()
+        custom_img = self._worker_sprite_image_meta(employee_id)
         if not row:
-            return None
+            if not custom_img:
+                return None
+            return {
+                "employee_id": employee_id,
+                "sprite_set": "default",
+                "body": "round",
+                "palette": "cosmic",
+                "accessories": {},
+                "custom_image": custom_img,
+            }
         result = dict(row)
         result["accessories"] = json.loads(result["accessories"])
+        if custom_img:
+            result["custom_image"] = custom_img
         return result
+
+    def get_worker_sprite_image(self, employee_id):
+        row = self.db.execute(
+            """SELECT employee_id, filename, mime_type, width, height, sha256,
+                      size_bytes, image_bytes, updated_by, updated_at
+               FROM worker_sprite_images WHERE employee_id=?""",
+            (employee_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def set_worker_sprite_image(self, actor, employee_id, image_bytes, filename="sprite.png"):
+        self._hr_or_ceo(actor)
+        if not self.db.execute(
+                "SELECT 1 FROM employees WHERE id=?", (employee_id,)).fetchone():
+            raise ValueError("Employee not found")
+        from company.custom_worker import validate_sprite_image
+        validated = validate_sprite_image(image_bytes, filename=filename)
+        stamp = now().isoformat()
+        with self.tx():
+            self.db.execute(
+                """INSERT INTO worker_sprite_images(
+                     employee_id, filename, mime_type, width, height, sha256,
+                     size_bytes, image_bytes, updated_by, updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(employee_id) DO UPDATE SET
+                     filename=excluded.filename,
+                     mime_type=excluded.mime_type,
+                     width=excluded.width,
+                     height=excluded.height,
+                     sha256=excluded.sha256,
+                     size_bytes=excluded.size_bytes,
+                     image_bytes=excluded.image_bytes,
+                     updated_by=excluded.updated_by,
+                     updated_at=excluded.updated_at""",
+                (
+                    employee_id,
+                    validated["filename"],
+                    validated["mime_type"],
+                    validated["width"],
+                    validated["height"],
+                    validated["sha256"],
+                    validated["size_bytes"],
+                    validated["bytes"],
+                    actor,
+                    stamp,
+                ),
+            )
+            self._event(
+                "worker.sprite_image_updated",
+                {
+                    "employee_id": employee_id,
+                    "filename": validated["filename"],
+                    "mime_type": validated["mime_type"],
+                    "width": validated["width"],
+                    "height": validated["height"],
+                    "sha256": validated["sha256"],
+                    "size_bytes": validated["size_bytes"],
+                },
+                actor_id=actor,
+            )
+        return self._worker_sprite_image_meta(employee_id)
+
+    def delete_worker_sprite_image(self, actor, employee_id):
+        self._hr_or_ceo(actor)
+        if not self.db.execute(
+                "SELECT 1 FROM employees WHERE id=?", (employee_id,)).fetchone():
+            raise ValueError("Employee not found")
+        with self.tx():
+            cur = self.db.execute(
+                "DELETE FROM worker_sprite_images WHERE employee_id=?", (employee_id,)
+            )
+            removed = cur.rowcount > 0
+            if removed:
+                self._event(
+                    "worker.sprite_image_removed",
+                    {"employee_id": employee_id},
+                    actor_id=actor,
+                )
+        return {"employee_id": employee_id, "removed": removed, "sprite": self._worker_sprite(employee_id)}
 
     @staticmethod
     def _validate_sprite_accessories(layers, accessories):
@@ -6281,7 +6426,18 @@ class Company:
             "personality_traits": personality_traits,
             "communication_style": attrs.get("communication_style") or "",
             "work_style": attrs.get("work_style") or "",
+            "seniority": attrs.get("seniority") or "",
             "custom_skills": custom_skills,
+            "responsibilities": attrs.get("responsibilities") if isinstance(attrs.get("responsibilities"), list) else [],
+            "operating_guidelines": attrs.get("operating_guidelines") if isinstance(attrs.get("operating_guidelines"), list) else [],
+            "decision_principles": attrs.get("decision_principles") if isinstance(attrs.get("decision_principles"), list) else [],
+            "tools": attrs.get("tools") if isinstance(attrs.get("tools"), list) else [],
+            "tags": attrs.get("tags") if isinstance(attrs.get("tags"), list) else [],
+            "voice": attrs.get("voice") if isinstance(attrs.get("voice"), dict) else {},
+            "custom_attributes": attrs.get("custom_attributes") if isinstance(attrs.get("custom_attributes"), dict) else {},
+            "blueprint_format_version": attrs.get("blueprint_format_version"),
+            "blueprint_sha256": attrs.get("blueprint_sha256"),
+            "created_from": attrs.get("created_from"),
             "skills": skills,
             "position_assignments": assignments,
             "ladder": self.employee_ladder(employee_id),

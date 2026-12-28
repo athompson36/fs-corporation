@@ -38,6 +38,7 @@ APP_INCLUDE_DIRS = [
     "assets",
     "company",
     "config",
+    "examples",
     "fixtures",
     "prompts",
     "templates",

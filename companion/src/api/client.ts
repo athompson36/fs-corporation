@@ -104,8 +104,38 @@ function headers(token: string, idempotency?: string): HeadersInit {
   return h;
 }
 
+let activeSpriteSettings: Settings | null = null;
+const spriteBlobCache = new Map<string, Promise<string | null>>();
+
+export function resolveSpriteBlobUrl(
+  customImage: CustomSpriteImageMeta | null | undefined,
+): Promise<string | null> {
+  if (!customImage?.url) return Promise.resolve(null);
+  const raw = customImage.url;
+  if (/^(blob:|data:)/.test(raw)) return Promise.resolve(raw);
+  const base = (activeSpriteSettings?.baseUrl || "").replace(/\/$/, "");
+  const fullUrl = base && raw.startsWith("/") ? `${base}${raw}` : raw;
+  const cacheKey = `${fullUrl}#${customImage.sha256 || ""}`;
+  const existing = spriteBlobCache.get(cacheKey);
+  if (existing) return existing;
+  const req = fetch(fullUrl, {
+    headers: headers(activeSpriteSettings?.token || ""),
+    credentials: "same-origin",
+  })
+    .then((r) => (r.ok ? r.blob() : null))
+    .then((blob) => (blob ? URL.createObjectURL(blob) : null))
+    .catch(() => null);
+  spriteBlobCache.set(cacheKey, req);
+  req.then((val) => {
+    if (!val) spriteBlobCache.delete(cacheKey);
+  });
+  return req;
+}
+
 export class ApiClient {
-  constructor(private settings: Settings) {}
+  constructor(private settings: Settings) {
+    activeSpriteSettings = settings;
+  }
 
   private url(path: string) {
     const base = this.settings.baseUrl.replace(/\/$/, "");
@@ -187,6 +217,59 @@ export class ApiClient {
 
   workersStatus() {
     return this.get<Record<string, unknown>>("/api/v1/workers/status");
+  }
+
+  workerBlueprintTemplate() {
+    return this.get<{
+      format_version: number;
+      filename: string;
+      markdown: string;
+      departments: { id: string; name: string; head_title: string; status: string }[];
+    }>("/api/v1/workers/blueprint/template");
+  }
+
+  previewCustomWorker(payload: {
+    markdown: string;
+    sprite_image_base64?: string;
+    sprite_filename?: string;
+    overrides?: Record<string, unknown>;
+  }) {
+    return this.post<{
+      valid: boolean;
+      errors: string[];
+      warnings: string[];
+      parsed: Record<string, unknown>;
+      sprite_image_meta: CustomSpriteImageMeta | null;
+      resolved: Record<string, unknown>;
+    }>("/api/v1/workers/blueprint/preview", payload);
+  }
+
+  createCustomWorker(payload: {
+    markdown: string;
+    sprite_image_base64?: string;
+    sprite_filename?: string;
+    overrides?: Record<string, unknown>;
+  }) {
+    return this.post<{
+      result?: { employee_id: string; worker_card?: WorkerCard };
+      employee_id?: string;
+      worker_card?: WorkerCard;
+    }>("/api/v1/workers/custom", payload, `worker-custom-${Date.now()}`);
+  }
+
+  uploadWorkerSpriteImage(employeeId: string, spriteImageBase64: string, filename = "sprite.png") {
+    return this.post(
+      `/api/v1/workers/${encodeURIComponent(employeeId)}/sprite-image`,
+      { sprite_image_base64: spriteImageBase64, filename },
+      `worker-sprite-img-${employeeId}-${Date.now()}`,
+    );
+  }
+
+  deleteWorkerSpriteImage(employeeId: string) {
+    return this.delete(
+      `/api/v1/workers/${encodeURIComponent(employeeId)}/sprite-image`,
+      `worker-sprite-img-del-${employeeId}-${Date.now()}`,
+    );
   }
 
   workerCard(employeeId: string) {
@@ -1255,11 +1338,23 @@ export type ActivityItem = {
   participants?: string[];
 };
 
+export type CustomSpriteImageMeta = {
+  url: string;
+  filename: string;
+  mime_type: string;
+  width: number;
+  height: number;
+  size_bytes: number;
+  sha256: string;
+  updated_at?: string;
+};
+
 export type WorkerSpriteData = {
   sprite_set: string;
   body: string | null;
   palette: string | null;
   accessories: Record<string, unknown> | unknown[];
+  custom_image?: CustomSpriteImageMeta | null;
 };
 
 export type SpriteSetSpec = {
@@ -1381,11 +1476,14 @@ export type WorkerCard = {
     department_id: string;
     title: string;
   }[];
-  sprite: {
-    sprite_set: string;
-    body: string | null;
-    palette: string | null;
-    accessories: Record<string, unknown> | unknown[];
-  } | null;
+  responsibilities?: string[];
+  operating_guidelines?: string[];
+  decision_principles?: string[];
+  tools?: string[];
+  tags?: string[];
+  seniority?: string;
+  voice?: Record<string, unknown>;
+  custom_attributes?: Record<string, unknown>;
+  sprite: WorkerSpriteData | null;
   sprite_placeholder: { kind: "neutral"; label: string };
 };

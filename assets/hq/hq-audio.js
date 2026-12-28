@@ -401,33 +401,43 @@
     function computeAutoProfile(emp, usedVoiceURIs) {
       const empId = String(emp?.employee_id || emp?.id || emp?.name || 'employee');
       const h = hashString(empId);
-      const register = guessRegister(emp);
+      const bpVoice = (emp && emp.voice && typeof emp.voice === 'object') ? emp.voice : {};
+      const bpReg = String(bpVoice.register || '').toLowerCase();
+      const register = (bpReg === 'female' || bpReg === 'male' || bpReg === 'neutral') ? bpReg : guessRegister(emp);
       const pools = splitVoicePools();
 
-      const preferred = register === 'female' ? pools.female : pools.male;
+      const preferred = register === 'female' ? pools.female : register === 'male' ? pools.male : pools.neutral;
       let chosen = null;
-      const unusedPreferred = preferred.filter((v) => !usedVoiceURIs.has(v.voiceURI || v.name));
-      const unusedNeutral = pools.neutral.filter((v) => !usedVoiceURIs.has(v.voiceURI || v.name));
-      const unusedAll = pools.all.filter((v) => !usedVoiceURIs.has(v.voiceURI || v.name));
-      const pickFrom = unusedPreferred.length
-        ? unusedPreferred
-        : unusedNeutral.length
-        ? unusedNeutral
-        : preferred.length
-        ? preferred
-        : unusedAll.length
-        ? unusedAll
-        : pools.all;
-      if (pickFrom.length) {
-        chosen = pickFrom[h % pickFrom.length];
-        if (chosen) usedVoiceURIs.add(chosen.voiceURI || chosen.name);
+      const hint = String(bpVoice.voice_hint || '').trim().toLowerCase();
+      if (hint && pools.all.length) {
+        chosen = pools.all.find((v) => String(v.name || '').toLowerCase().includes(hint)) || null;
       }
+      if (!chosen) {
+        const unusedPreferred = preferred.filter((v) => !usedVoiceURIs.has(v.voiceURI || v.name));
+        const unusedNeutral = pools.neutral.filter((v) => !usedVoiceURIs.has(v.voiceURI || v.name));
+        const unusedAll = pools.all.filter((v) => !usedVoiceURIs.has(v.voiceURI || v.name));
+        const pickFrom = unusedPreferred.length
+          ? unusedPreferred
+          : unusedNeutral.length
+          ? unusedNeutral
+          : preferred.length
+          ? preferred
+          : unusedAll.length
+          ? unusedAll
+          : pools.all;
+        if (pickFrom.length) {
+          chosen = pickFrom[h % pickFrom.length];
+        }
+      }
+      if (chosen) usedVoiceURIs.add(chosen.voiceURI || chosen.name);
 
-      // Subtle distinct pitch & rate per employee so even when OS voice count < staff count, every employee sounds distinct
-      const pitchBase = register === 'female' ? 1.06 : 0.91;
+      // Subtle distinct pitch & rate per employee (or explicit blueprint voice hints when configured)
+      const pitchBase = register === 'female' ? 1.06 : register === 'neutral' ? 1.0 : 0.91;
       const pitchJitter = (((h >> 4) % 9) - 4) * 0.028; // -0.112 .. +0.112
-      const pitch = Math.round(Math.max(0.80, Math.min(1.24, pitchBase + pitchJitter)) * 100) / 100;
-      const rate = Math.round((0.97 + (((h >> 10) % 7) * 0.022)) * 100) / 100; // 0.97 .. 1.10
+      const rawPitch = Number.isFinite(Number(bpVoice.pitch)) ? Number(bpVoice.pitch) : (pitchBase + pitchJitter);
+      const pitch = Math.round(Math.max(0.80, Math.min(1.24, rawPitch)) * 100) / 100;
+      const rawRate = Number.isFinite(Number(bpVoice.rate)) ? Number(bpVoice.rate) : (0.97 + (((h >> 10) % 7) * 0.022));
+      const rate = Math.round(Math.max(0.85, Math.min(1.25, rawRate)) * 100) / 100;
 
       return {
         employeeId: empId,
@@ -435,11 +445,11 @@
         departmentId: String(emp?.department_id || ''),
         voice: chosen,
         voiceURI: chosen ? (chosen.voiceURI || chosen.name) : `synth-${register}-${(h % 8) + 1}`,
-        voiceName: chosen ? chosen.name : `${register === 'female' ? 'Alto' : 'Baritone'} Voice #${(h % 8) + 1}`,
+        voiceName: chosen ? chosen.name : `${register === 'female' ? 'Alto' : register === 'neutral' ? 'Studio' : 'Baritone'} Voice #${(h % 8) + 1}`,
         pitch,
         rate,
         register,
-        customized: false,
+        customized: Boolean(bpVoice.register || bpVoice.pitch || bpVoice.rate || bpVoice.voice_hint),
       };
     }
 

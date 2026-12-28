@@ -299,8 +299,12 @@ export function Person({ v, base, go, open, id, card }: PageProps & { id: string
       {known ? <div><Pill tone={tone}>{t}</Pill></div> : null}
       {up ? <List><Row lead={<Ico n="up" tone="a" />} t="Up for a promotion" s={v.step(up)} onClick={() => go(`today/promotion/${up.id}`)} /></List> : null}
       {card?.identity ? <Card><h2>About {String(p.display_name).split(" ")[0]}</h2><p className="say">{card.identity.background}</p>
+        {card.seniority ? <Kv k="Experience">{words(card.seniority)}</Kv> : null}
         <Kv k="Good at">{[...[card.strengths || []].flat(), ...(card.skills || []).map((x) => x.name)].join(", ") || "Not written down"}</Kv>
-        <Kv k="Jobs">{(card.position_assignments || []).map((x) => x.title).join(", ") || "None"}</Kv></Card> : null}
+        <Kv k="Jobs">{(card.position_assignments || []).map((x) => x.title).join(", ") || "None"}</Kv>
+        {(card.responsibilities || []).length ? <Kv k="Responsibilities">{(card.responsibilities || []).slice(0, 3).join(" · ")}</Kv> : null}
+        {card.sprite?.custom_image ? <Kv k="Sprite image">{`${card.sprite.custom_image.filename} (${card.sprite.custom_image.width}×${card.sprite.custom_image.height})`}</Kv> : null}
+      </Card> : null}
       <Btn tone="ok" onClick={() => open("organization", { mode: "manage", group: "lookup", worker: id })}>Change their look or details</Btn></>
   );
 }
@@ -323,10 +327,52 @@ export function Hire({ v, d, api, scopes, go, run, busy }: PageProps) {
   const people = ((d.candidates?.candidates || []) as Any[]).filter((c) => c.status === "draft" || c.status === "applicant");
   const ready = Boolean(o.api_connection?.connected && o.best_model); const ok = canManageOrganization(scopes);
   const [f, set] = useState({ job: "", focus: "", count: "3" });
+  const [cwOpen, setCwOpen] = useState(false);
+  const [cwMd, setCwMd] = useState("");
+  const [cwSpriteB64, setCwSpriteB64] = useState<string | null>(null);
+  const [cwSpriteName, setCwSpriteName] = useState<string | null>(null);
+  const [cwPrev, setCwPrev] = useState<{ valid: boolean; errors: string[]; warnings: string[]; parsed?: Any; resolved?: Any } | null>(null);
   const find = (e: FormEvent) => {
     e.preventDefault();
     const [dept, pos] = f.job.split("||");
     void run("Here’s who we found.", () => api.findCandidates({ count: Number(f.count), focus_notes: f.focus.trim(), ...(dept ? { department_id: dept } : {}), ...(pos ? { position_id: pos } : {}) }));
+  };
+  const loadTemplate = async () => {
+    try {
+      const tpl = await api.workerBlueprintTemplate();
+      setCwMd(tpl.markdown || "");
+      const pr = await api.previewCustomWorker({
+        markdown: tpl.markdown || "",
+        ...(cwSpriteB64 ? { sprite_image_base64: cwSpriteB64, sprite_filename: cwSpriteName || "sprite.png" } : {}),
+      });
+      setCwPrev(pr);
+    } catch { /* surfaced if user submits */ }
+  };
+  const validateBlueprint = async (mdText: string, spB64: string | null, spName: string | null) => {
+    if (!mdText.trim()) return;
+    try {
+      const pr = await api.previewCustomWorker({
+        markdown: mdText,
+        ...(spB64 ? { sprite_image_base64: spB64, sprite_filename: spName || "sprite.png" } : {}),
+      });
+      setCwPrev(pr);
+    } catch (err) {
+      setCwPrev({ valid: false, errors: [err instanceof Error ? err.message : String(err)], warnings: [] });
+    }
+  };
+  const submitCustomWorker = (e: FormEvent) => {
+    e.preventDefault();
+    void run("Custom worker hired.", async () => {
+      await api.createCustomWorker({
+        markdown: cwMd,
+        ...(cwSpriteB64 ? { sprite_image_base64: cwSpriteB64, sprite_filename: cwSpriteName || "sprite.png" } : {}),
+      });
+      setCwOpen(false);
+      setCwMd("");
+      setCwSpriteB64(null);
+      setCwSpriteName(null);
+      setCwPrev(null);
+    }, "people");
   };
   const job = (id: unknown) => String(id || "").split(":")[1] || words(id);
   return (
@@ -341,7 +387,49 @@ export function Hire({ v, d, api, scopes, go, run, busy }: PageProps) {
         <label>Anyone in mind? (optional)<input value={f.focus} placeholder="Patient, knows small electronics" onChange={(e) => set({ ...f, focus: e.target.value })} /></label>
         <label>How many<select value={f.count} onChange={(e) => set({ ...f, count: e.target.value })}>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{plural(n, "person", "people")}</option>)}</select></label>
         <Btn tone={people.length ? "ok lg" : "pri lg"} submit disabled={busy || !ready || !ok}>{busy ? "Looking" : people.length ? "Find more people" : "Find people"}</Btn>
-      </form></>
+      </form>
+      <Card>
+        <h2>Create from .md + sprite</h2>
+        <p className="m s">Upload a Markdown worker blueprint (.md) and optional PNG, WebP, or JPEG sprite image.</p>
+        {!cwOpen ? (
+          <Btn tone="ok" disabled={!ok} onClick={() => { setCwOpen(true); if (!cwMd) void loadTemplate(); }}>Import custom worker</Btn>
+        ) : (
+          <form className="stack" onSubmit={submitCustomWorker}>
+            <label>Blueprint (.md file)<input type="file" accept=".md,.markdown,text/markdown,text/plain" onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              const r = new FileReader();
+              r.onload = () => { const t = String(r.result || ""); setCwMd(t); void validateBlueprint(t, cwSpriteB64, cwSpriteName); };
+              r.readAsText(file);
+            }} /></label>
+            <label>Sprite image (optional PNG/WebP/JPEG)<input type="file" accept="image/png,image/webp,image/jpeg" onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) { setCwSpriteB64(null); setCwSpriteName(null); return; }
+              setCwSpriteName(file.name);
+              const r = new FileReader();
+              r.onload = () => { const b = String(r.result || ""); setCwSpriteB64(b); void validateBlueprint(cwMd, b, file.name); };
+              r.readAsDataURL(file);
+            }} /></label>
+            {cwSpriteB64 ? <div className="fl"><img src={cwSpriteB64} alt={cwSpriteName || "sprite"} style={{ width: 48, height: 48, objectFit: "contain", borderRadius: 8, background: "#0c1220" }} /><span className="m s">{cwSpriteName}</span></div> : null}
+            <label>Markdown blueprint<textarea required rows={8} value={cwMd} onChange={(e) => setCwMd(e.target.value)} style={{ fontFamily: "ui-monospace, monospace", fontSize: 12 }} /></label>
+            <div className="pairc">
+              <Btn onClick={() => void validateBlueprint(cwMd, cwSpriteB64, cwSpriteName)}>Validate</Btn>
+              <Btn onClick={() => void loadTemplate()}>Load example</Btn>
+            </div>
+            {cwPrev ? (
+              <div className="stack">
+                <Pill tone={cwPrev.valid ? "a" : "w"}>{cwPrev.valid ? `Ready: ${String(cwPrev.parsed?.display_name || "Worker")}` : `${cwPrev.errors.length} error(s)`}</Pill>
+                {cwPrev.errors.map((err, i) => <p key={i} className="w s">{err}</p>)}
+                {cwPrev.warnings.map((w, i) => <p key={i} className="m s">{w}</p>)}
+              </div>
+            ) : null}
+            <div className="pairc">
+              <Btn tone="pri" submit disabled={busy || !ok || !cwMd.trim()}>Create &amp; hire</Btn>
+              <Btn onClick={() => setCwOpen(false)}>Cancel</Btn>
+            </div>
+          </form>
+        )}
+      </Card></>
   );
 }
 

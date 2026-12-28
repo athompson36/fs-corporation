@@ -2690,6 +2690,9 @@
       const canWrite = !!state.orgWriteEnabled;
       const sets = state.spriteSets || [];
       const employeeId = card.identity.id;
+      if (spriteApi && spriteApi.setAuthHeadersProvider) {
+        spriteApi.setAuthHeadersProvider(getHeaders);
+      }
 
       // Draft sprite state initialized from persisted worker sprite
       const existing = card.sprite;
@@ -2853,6 +2856,138 @@
       saveRow.appendChild(saveBtn);
       saveRow.appendChild(statusMsg);
       studio.appendChild(saveRow);
+
+      // Custom sprite image uploader (PNG / WebP / JPEG)
+      const imgSection = document.createElement('div');
+      imgSection.className = 'hq-studio-row';
+      imgSection.style.marginTop = '0.75rem';
+      imgSection.style.paddingTop = '0.65rem';
+      imgSection.style.borderTop = '1px solid rgba(148,163,184,0.18)';
+      const imgLbl = document.createElement('span');
+      imgLbl.className = 'hq-studio-label';
+      imgLbl.textContent = 'Custom sprite image (PNG / WebP / JPEG)';
+      imgSection.appendChild(imgLbl);
+
+      const curCustom = existing && existing.custom_image ? existing.custom_image : null;
+      const imgInfo = document.createElement('div');
+      imgInfo.className = 'muted';
+      imgInfo.style.fontSize = '0.82rem';
+      imgInfo.style.marginBottom = '0.35rem';
+      imgInfo.textContent = curCustom
+        ? `Active custom image: ${curCustom.filename} (${curCustom.width}×${curCustom.height}, ${Math.round((curCustom.size_bytes || 0) / 1024)} KB)`
+        : 'None uploaded — using layered sprite above. Upload a PNG, WebP, or JPEG (16–2048px, max 2 MB).';
+      imgSection.appendChild(imgInfo);
+
+      const imgRow = document.createElement('div');
+      imgRow.className = 'row';
+      const fileInput = document.createElement('input');
+      fileInput.type = 'file';
+      fileInput.accept = 'image/png,image/webp,image/jpeg';
+      fileInput.id = 'worker-sprite-image-file';
+      fileInput.style.maxWidth = '240px';
+      let pendingDataUrl = null;
+      let pendingFilename = null;
+
+      const uploadBtn = document.createElement('button');
+      uploadBtn.type = 'button';
+      uploadBtn.className = 'chip active';
+      uploadBtn.id = 'worker-upload-sprite-image-btn';
+      uploadBtn.textContent = 'Upload image';
+      uploadBtn.disabled = true;
+
+      fileInput.addEventListener('change', () => {
+        const f = fileInput.files && fileInput.files[0];
+        if (!f) {
+          pendingDataUrl = null;
+          pendingFilename = null;
+          uploadBtn.disabled = true;
+          return;
+        }
+        pendingFilename = f.name;
+        const reader = new FileReader();
+        reader.onload = () => {
+          pendingDataUrl = String(reader.result || '');
+          uploadBtn.disabled = !pendingDataUrl;
+          imgInfo.textContent = `Selected: ${f.name} (${Math.round(f.size / 1024)} KB) — click Upload image to save.`;
+          if (previewHost && spriteApi && pendingDataUrl) {
+            previewHost.innerHTML = '';
+            previewHost.appendChild(spriteApi.renderPortraitSvg({
+              employee_id: employeeId,
+              display_name: card.identity.display_name,
+              sprite: Object.assign({}, draft, { custom_image: { url: pendingDataUrl, sha256: 'preview-' + Date.now() } }),
+            }, { size: 108, reducedMotion: isReduced() }));
+          }
+        };
+        reader.readAsDataURL(f);
+      });
+
+      uploadBtn.addEventListener('click', async () => {
+        if (!pendingDataUrl) return;
+        statusMsg.textContent = ' Uploading custom sprite image…';
+        uploadBtn.disabled = true;
+        try {
+          const res = await fetch('/api/v1/workers/' + encodeURIComponent(employeeId) + '/sprite-image', {
+            method: 'POST',
+            headers: Object.assign({
+              'Content-Type': 'application/json',
+              'Idempotency-Key': 'desk-sprite-img-' + employeeId + '-' + Date.now(),
+            }, getHeaders()),
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              payload: { sprite_image_base64: pendingDataUrl, filename: pendingFilename || 'sprite.png' },
+            }),
+          });
+          if (res.status === 403) {
+            onOrgWriteRevoked();
+            statusMsg.textContent = ' 403: HR or CEO authority required.';
+            return;
+          }
+          if (!res.ok) {
+            const errTxt = await res.text();
+            statusMsg.textContent = ' ' + errTxt;
+            uploadBtn.disabled = false;
+            return;
+          }
+          statusMsg.textContent = ' Custom sprite image saved.';
+          await onReloadAll();
+          if (options && options.onSaved) options.onSaved();
+        } catch (err) {
+          statusMsg.textContent = ' Upload failed: ' + (err && err.message ? err.message : String(err));
+          uploadBtn.disabled = false;
+        }
+      });
+
+      imgRow.appendChild(fileInput);
+      imgRow.appendChild(uploadBtn);
+
+      if (curCustom) {
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'chip';
+        removeBtn.id = 'worker-remove-sprite-image-btn';
+        removeBtn.textContent = 'Remove custom image';
+        removeBtn.addEventListener('click', async () => {
+          statusMsg.textContent = ' Removing custom sprite image…';
+          const res = await fetch('/api/v1/workers/' + encodeURIComponent(employeeId) + '/sprite-image', {
+            method: 'DELETE',
+            headers: Object.assign({
+              'Idempotency-Key': 'desk-sprite-img-del-' + employeeId + '-' + Date.now(),
+            }, getHeaders()),
+            credentials: 'same-origin',
+          });
+          if (!res.ok) {
+            statusMsg.textContent = ' ' + await res.text();
+            return;
+          }
+          statusMsg.textContent = ' Custom sprite image removed.';
+          await onReloadAll();
+          if (options && options.onSaved) options.onSaved();
+        });
+        imgRow.appendChild(removeBtn);
+      }
+
+      imgSection.appendChild(imgRow);
+      studio.appendChild(imgSection);
       container.appendChild(studio);
     }
 

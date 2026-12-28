@@ -6,6 +6,146 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
+  // Authenticated custom sprite image cache (supports session cookies, /corp-demo proxy, and Bearer tokens)
+  const imageCache = new Map(); // cacheKey -> { blobUrl, img, loaded, failed, promise }
+  const imageListeners = new Set();
+  let authHeadersProvider = () => {
+    try {
+      return typeof global.headers === 'object' && global.headers ? global.headers : {};
+    } catch (_) {
+      return {};
+    }
+  };
+
+  function setAuthHeadersProvider(fn) {
+    if (typeof fn === 'function') authHeadersProvider = fn;
+  }
+
+  function subscribeImageLoad(cb) {
+    if (typeof cb !== 'function') return () => {};
+    imageListeners.add(cb);
+    return () => imageListeners.delete(cb);
+  }
+
+  function notifyImageLoad(cacheKey, entry) {
+    imageListeners.forEach((cb) => {
+      try { cb(cacheKey, entry); } catch (_) { /* ignore listener errors */ }
+    });
+  }
+
+  function resolveApiUrl(url) {
+    const raw = String(url || '').trim();
+    if (!raw) return '';
+    if (/^(blob:|data:|https?:)/.test(raw)) return raw;
+    // Respect reverse-proxy prefix like /corp-demo/desk -> /corp-demo/api/v1/...
+    const p = (global.location && global.location.pathname) || '';
+    const idx = p.indexOf('/desk');
+    const prefix = idx > 0 ? p.slice(0, idx) : '';
+    if (prefix && raw.startsWith('/') && !raw.startsWith(prefix + '/')) {
+      return prefix + raw;
+    }
+    return raw;
+  }
+
+  function getCustomSpriteEntry(customImage) {
+    if (!customImage || !customImage.url) return null;
+    const url = resolveApiUrl(customImage.url);
+    const cacheKey = customImage.sha256 ? `${url}#${customImage.sha256}` : url;
+    let entry = imageCache.get(cacheKey);
+    if (entry) return entry;
+
+    entry = { blobUrl: null, img: null, loaded: false, failed: false, promise: null, url };
+    imageCache.set(cacheKey, entry);
+
+    // Direct data:/blob: URLs (e.g. live upload preview) need no network fetch
+    if (/^(data:|blob:)/.test(url)) {
+      entry.blobUrl = url;
+      const im = new Image();
+      im.onload = () => {
+        entry.loaded = true;
+        entry.img = im;
+        notifyImageLoad(cacheKey, entry);
+      };
+      im.onerror = () => { entry.failed = true; };
+      im.src = url;
+      entry.img = im;
+      entry.promise = Promise.resolve(entry);
+      return entry;
+    }
+
+    let hdrs = {};
+    try { hdrs = Object.assign({}, authHeadersProvider() || {}); } catch (_) { hdrs = {}; }
+    entry.promise = fetch(url, { credentials: 'same-origin', headers: hdrs })
+      .then((res) => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.blob();
+      })
+      .then((blob) => {
+        const blobUrl = URL.createObjectURL(blob);
+        entry.blobUrl = blobUrl;
+        return new Promise((resolve) => {
+          const im = new Image();
+          im.onload = () => {
+            entry.img = im;
+            entry.loaded = true;
+            notifyImageLoad(cacheKey, entry);
+            resolve(entry);
+          };
+          im.onerror = () => {
+            entry.failed = true;
+            resolve(entry);
+          };
+          im.src = blobUrl;
+        });
+      })
+      .catch(() => {
+        entry.failed = true;
+        // Allow retry on subsequent sign-in if previously failed with 401
+        setTimeout(() => {
+          if (imageCache.get(cacheKey) === entry && entry.failed) imageCache.delete(cacheKey);
+        }, 4000);
+        return entry;
+      });
+    return entry;
+  }
+
+  let clipSeq = 0;
+  function attachCustomSpriteImage(parentG, customImage, rect, radius, fallbackGroup) {
+    const entry = getCustomSpriteEntry(customImage);
+    if (!entry || entry.failed) return false;
+    const clipId = 'hq-csp-' + (++clipSeq);
+    const defs = el('defs', {}, parentG);
+    const cp = el('clipPath', { id: clipId }, defs);
+    el('rect', { x: rect.x, y: rect.y, width: rect.w, height: rect.h, rx: radius || 6 }, cp);
+
+    const imgEl = el('image', {
+      x: rect.x,
+      y: rect.y,
+      width: rect.w,
+      height: rect.h,
+      preserveAspectRatio: 'xMidYMid meet',
+      'clip-path': `url(#${clipId})`,
+      class: 'hq-custom-sprite-img',
+    }, parentG);
+
+    const applyHref = (href) => {
+      if (!href) return;
+      imgEl.setAttribute('href', href);
+      try { imgEl.setAttributeNS(XLINK_NS, 'href', href); } catch (_) { /* SVG2 href is enough */ }
+      if (fallbackGroup) fallbackGroup.setAttribute('opacity', '0');
+    };
+
+    if (entry.blobUrl && entry.loaded) {
+      applyHref(entry.blobUrl);
+    } else if (entry.promise) {
+      entry.promise.then((res) => {
+        if (res && res.blobUrl && !res.failed) applyHref(res.blobUrl);
+      });
+    }
+    return true;
+  }
 
   const PALETTES = {
     lagoon: { primary: "#0891b2", secondary: "#155e75", highlight: "#a5f3fc", trim: "#083344", accent: "#22d3ee", glow: "rgba(147,197,253,.45)" },
@@ -380,6 +520,7 @@
 
     const sprite = worker && worker.sprite ? worker.sprite : null;
     const name = (worker && (worker.display_name || worker.employee_id)) || 'Worker';
+    const customImg = sprite && sprite.custom_image && sprite.custom_image.url ? sprite.custom_image : null;
 
     if (!sprite) {
       // Honest neutral placeholder silhouette — never pretends a sprite is configured
@@ -408,6 +549,7 @@
       txt.textContent = initialsOf(name);
     } else {
       const pal = resolvePalette(sprite);
+      const fallbackLayer = el('g', {}, animWrap);
       const tone = HEAD_TONES[hashString(worker.employee_id || name) % HEAD_TONES.length];
       const acc = normalizeAccessories(sprite.accessories);
 
@@ -415,10 +557,10 @@
       el('circle', { cx: 0, cy: -4, r: 16, fill: pal.glow, opacity: '0.2' }, animWrap);
 
       // Body layer
-      drawBody(animWrap, sprite.body, pal);
+      drawBody(fallbackLayer, sprite.body, pal);
 
       // Neck
-      el('rect', { x: -2.4, y: -7.2, width: 4.8, height: 3.4, rx: 1, fill: tone.shade }, animWrap);
+      el('rect', { x: -2.4, y: -7.2, width: 4.8, height: 3.4, rx: 1, fill: tone.shade }, fallbackLayer);
 
       // Head base
       el('circle', {
@@ -426,7 +568,7 @@
         fill: tone.face,
         stroke: pal.highlight,
         'stroke-width': '0.9',
-      }, animWrap);
+      }, fallbackLayer);
 
       // Hair crown (only when not covered by full helmet/beanie/cap)
       const covered = acc.headwear.some((h) => ['cap', 'beanie', 'hardhat'].includes(h));
@@ -434,11 +576,11 @@
         el('path', {
           d: 'M -8.6 -15.5 C -8.6 -23.5 8.6 -23.5 8.6 -15.5 C 5 -19 -5 -19 -8.6 -15.5 Z',
           fill: tone.hair,
-        }, animWrap);
+        }, fallbackLayer);
       }
 
       // Eyes & expression
-      const eyes = el('g', { class: reducedMotion ? '' : 'hq-eye-blink' }, animWrap);
+      const eyes = el('g', { class: reducedMotion ? '' : 'hq-eye-blink' }, fallbackLayer);
       el('circle', { cx: -3.1, cy: -14.2, r: 1.25, fill: '#0f172a' }, eyes);
       el('circle', { cx: 3.1, cy: -14.2, r: 1.25, fill: '#0f172a' }, eyes);
       el('circle', { cx: -2.7, cy: -14.6, r: 0.42, fill: '#ffffff' }, eyes);
@@ -448,12 +590,17 @@
       el('path', {
         d: activityKind === 'context_request' ? 'M -2 -10 Q 0 -11 2 -10' : 'M -2.4 -10.5 Q 0 -8.8 2.4 -10.5',
         fill: 'none', stroke: tone.shade, 'stroke-width': '1', 'stroke-linecap': 'round',
-      }, animWrap);
+      }, fallbackLayer);
 
       // Accessory layers
-      drawEyewear(animWrap, acc.eyewear);
-      drawHeadwear(animWrap, acc.headwear, pal);
-      drawBadges(animWrap, acc.badge);
+      drawEyewear(fallbackLayer, acc.eyewear);
+      drawHeadwear(fallbackLayer, acc.headwear, pal);
+      drawBadges(fallbackLayer, acc.badge);
+
+      // Custom uploaded PNG/WebP/JPEG sprite image (seamlessly replaces layered SVG once loaded)
+      if (customImg) {
+        attachCustomSpriteImage(animWrap, customImg, { x: -16, y: -26, w: 32, h: 43 }, 5, fallbackLayer);
+      }
     }
 
     if (showNameplate) {
@@ -506,6 +653,24 @@
       el('circle', { cx: sx, cy: sy, r: 0.9, fill: pal.highlight, opacity: '0.45' }, svg);
     });
 
+    const customImg = worker && worker.sprite && worker.sprite.custom_image && worker.sprite.custom_image.url
+      ? worker.sprite.custom_image
+      : null;
+
+    if (customImg) {
+      const fallbackGroup = createSpriteGroup(worker, {
+        x: 0,
+        y: 2,
+        scale: 1.25,
+        activityKind: options.activityKind || null,
+        reducedMotion: !!options.reducedMotion,
+        showNameplate: false,
+      });
+      svg.appendChild(fallbackGroup);
+      attachCustomSpriteImage(svg, customImg, { x: -26, y: -36, w: 52, h: 64 }, 8, fallbackGroup);
+      return svg;
+    }
+
     const group = createSpriteGroup(worker, {
       x: 0,
       y: 2,
@@ -526,5 +691,8 @@
     normalizeAccessories,
     resolvePalette,
     initialsOf,
+    setAuthHeadersProvider,
+    getCustomSpriteEntry,
+    subscribeImageLoad,
   };
 })(window);

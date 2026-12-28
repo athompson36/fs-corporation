@@ -625,7 +625,39 @@
         });
       }
 
-      if (!hasSprite) {
+      const customImgMeta = worker.sprite && worker.sprite.custom_image && worker.sprite.custom_image.url
+        ? worker.sprite.custom_image
+        : null;
+      const customImgEntry = customImgMeta && global.FSWorldSprites && global.FSWorldSprites.getCustomSpriteEntry
+        ? global.FSWorldSprites.getCustomSpriteEntry(customImgMeta)
+        : null;
+      const hasLoadedCustomImg = Boolean(customImgEntry && customImgEntry.loaded && customImgEntry.img);
+
+      if (hasLoadedCustomImg) {
+        // Crisp 2.5D upright custom sprite standee depth-sorted right inside the 3D office
+        const footProj = project(wx, wy + 0.02 + seatDrop + bob, wz, basis);
+        const topSpriteProj = project(wx, wy + 0.88 + seatDrop + bob, wz, basis);
+        if (footProj && topSpriteProj) {
+          const im = customImgEntry.img;
+          const standeeH = Math.max(22, Math.min(130, Math.abs(footProj.y - topSpriteProj.y)));
+          const aspect = (im.naturalWidth && im.naturalHeight) ? (im.naturalWidth / im.naturalHeight) : 1;
+          const standeeW = Math.max(18, Math.min(standeeH * 1.4, standeeH * aspect));
+          polys.push({
+            customSprite: {
+              img: im,
+              x: footProj.x - standeeW * 0.5,
+              y: footProj.y - standeeH,
+              w: standeeW,
+              h: standeeH,
+              isSelected,
+              isHovered,
+              accent: pal ? pal.accent : '#60a5fa',
+            },
+            depth: (footProj.z + topSpriteProj.z) * 0.5 - 0.06,
+            workerId: worker.employee_id,
+          });
+        }
+      } else if (!hasSprite) {
         // Honest neutral wireframe placeholder silhouette when no sprite is set
         pushBox(polys, wx - 0.14, wy + 0.08 + seatDrop + bob, wz - 0.11, wx + 0.14, wy + 0.48 + seatDrop + bob, wz + 0.11, '#64748b', {
           basis, alpha: 0.45, stroke: isSelected ? '#ffffff' : '#cbd5e1', strokeW: 1.0, workerId: worker.employee_id,
@@ -1218,9 +1250,20 @@
         }
       }
 
-      // 4. Depth-sort & draw all 3D polygons (painter's algorithm)
+      // 4. Depth-sort & draw all 3D polygons and 2.5D custom worker sprites (painter's algorithm)
       polys.sort((a, b) => b.depth - a.depth);
       for (const p of polys) {
+        if (p.customSprite) {
+          const cs = p.customSprite;
+          ctx.save();
+          if (cs.isSelected || cs.isHovered) {
+            ctx.shadowColor = cs.isSelected ? '#ffffff' : cs.accent;
+            ctx.shadowBlur = cs.isSelected ? 12 : 8;
+          }
+          ctx.drawImage(cs.img, cs.x, cs.y, cs.w, cs.h);
+          ctx.restore();
+          continue;
+        }
         ctx.beginPath();
         ctx.moveTo(p.pts[0][0], p.pts[0][1]);
         for (let i = 1; i < p.pts.length; i++) ctx.lineTo(p.pts[i][0], p.pts[i][1]);

@@ -574,4 +574,4 @@ Selected GitHub repository/fork IDs and App installation; exact enabled provider
 
 ## Immediate next implementation task
 
-**0.4.4 Plain-Language App Shell Redesign (ADR-093) integrated on branch `feat/plain-language-redesign`.** Remaining owner verification before release/installer rebuild: live `fs-tech.io` admin & read-only SSO sign-in, live phone pairing & push alert, live paid AI chat/hiring/invoice/budget-close check, and optional macOS/Windows installer & `SHA256SUMS` rebuild once accepted.
+**0.4.5 Custom Workers from Documented `.md` Blueprints + Sprite Images (ADR-094, Alembic `0032`)** is implemented, verified, and deployed on `fs-dev` and `fs-tech.io` (see [docs/27-custom-worker-format.md](27-custom-worker-format.md)). Remaining external/manual owner checks: live `fs-tech.io` admin & read-only SSO sign-in, physical phone Web Push delivery, and native Windows host installer interactive check.

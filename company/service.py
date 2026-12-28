@@ -7280,6 +7280,183 @@ def create_app(
         scoped(ident, "company.read")
         return company.list_sprite_sets()
 
+    @app.get("/api/v1/workers/blueprint/template")
+    def worker_blueprint_template_route(
+            raw: bool = Query(default=False),
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped_any(ident, "organization.read", "company.read")
+        from company.custom_worker import worker_blueprint_template
+        tpl = worker_blueprint_template(company)
+        if raw:
+            return Response(
+                content=tpl["markdown"],
+                media_type="text/markdown; charset=utf-8",
+                headers={
+                    "Content-Disposition": 'attachment; filename="custom-worker-template.md"',
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        return tpl
+
+    @app.post("/api/v1/workers/blueprint/preview")
+    def worker_blueprint_preview_route(
+            body: Command,
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "organization.read")
+        payload = envelope(ident, body)
+        from company.custom_worker import preview_custom_worker
+        res = preview_custom_worker(
+            company,
+            str(payload.get("markdown") or ""),
+            sprite_image_base64=payload.get("sprite_image_base64"),
+            sprite_filename=payload.get("sprite_filename") or payload.get("filename"),
+            overrides=payload.get("overrides") if isinstance(payload.get("overrides"), dict) else None,
+        )
+        res.pop("_validated_image", None)
+        return res
+
+    @app.post("/api/v1/workers/custom")
+    def create_custom_worker_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(
+                default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        markdown_text = str(payload.get("markdown") or "")
+        sprite_b64 = payload.get("sprite_image_base64")
+        sprite_filename = payload.get("sprite_filename") or payload.get("filename")
+        overrides = payload.get("overrides") if isinstance(payload.get("overrides"), dict) else None
+        from company.custom_worker import create_custom_worker, parse_worker_markdown
+        # Enforce model.assign scope if blueprint or overrides request a direct model pin
+        pre = parse_worker_markdown(markdown_text, overrides=overrides)
+        if pre.get("parsed", {}).get("model_profile"):
+            scoped(ident, "model.assign")
+        idem_payload = {
+            "action": "worker.custom.create",
+            "markdown_sha256": hashlib.sha256(markdown_text.encode("utf-8")).hexdigest(),
+            "sprite_sha256": (
+                hashlib.sha256(str(sprite_b64).encode("utf-8")).hexdigest()
+                if sprite_b64
+                else None
+            ),
+            "sprite_filename": sprite_filename,
+            "overrides": overrides,
+        }
+        return run(
+            ident,
+            idempotency_key,
+            idem_payload,
+            lambda: (
+                create_custom_worker(
+                    company,
+                    ident["principal_id"],
+                    markdown_text,
+                    sprite_image_base64=sprite_b64,
+                    sprite_filename=sprite_filename,
+                    overrides=overrides,
+                ),
+                201,
+            ),
+        )
+
+    @app.get("/api/v1/workers/{employee_id}/blueprint.md")
+    def export_worker_blueprint_route(
+            employee_id: str,
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "organization.read")
+        from company.custom_worker import export_worker_markdown
+        try:
+            md_text = export_worker_markdown(company, employee_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        safe_name = "".join(ch if (ch.isalnum() or ch in "._-") else "-" for ch in employee_id).strip(".-") or "worker"
+        return Response(
+            content=md_text,
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_name}.md"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.get("/api/v1/workers/{employee_id}/sprite-image")
+    def get_worker_sprite_image_route(
+            employee_id: str,
+            request: Request,
+            authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped_any(ident, "company.read", "organization.read")
+        row = company.get_worker_sprite_image(employee_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Custom sprite image not found")
+        etag = f'"{row["sha256"][:24]}"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag})
+        return Response(
+            content=bytes(row["image_bytes"]),
+            media_type=str(row["mime_type"]),
+            headers={
+                "ETag": etag,
+                "Cache-Control": "private, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'",
+            },
+        )
+
+    @app.post("/api/v1/workers/{employee_id}/sprite-image")
+    def set_worker_sprite_image_route(
+            employee_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(
+                default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        sprite_b64 = payload.get("sprite_image_base64")
+        if not sprite_b64 or not isinstance(sprite_b64, str):
+            raise HTTPException(status_code=422, detail="sprite_image_base64 is required")
+        filename = payload.get("filename") or payload.get("sprite_filename") or "sprite.png"
+        from company.custom_worker import decode_sprite_image_base64
+        idem_payload = {
+            "action": "worker.sprite_image.set",
+            "employee_id": employee_id,
+            "filename": filename,
+            "image_hash": hashlib.sha256(sprite_b64.encode("utf-8")).hexdigest(),
+        }
+
+        def _apply():
+            decoded = decode_sprite_image_base64(sprite_b64, filename=filename)
+            meta = company.set_worker_sprite_image(
+                ident["principal_id"],
+                employee_id,
+                decoded["bytes"],
+                filename=decoded["filename"],
+            )
+            return {"employee_id": employee_id, "custom_image": meta, "sprite": company._worker_sprite(employee_id)}, 200
+
+        return run(ident, idempotency_key, idem_payload, _apply)
+
+    @app.delete("/api/v1/workers/{employee_id}/sprite-image")
+    def delete_worker_sprite_image_route(
+            employee_id: str,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(
+                default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "worker.sprite_image.delete", "employee_id": employee_id},
+            lambda: (company.delete_worker_sprite_image(ident["principal_id"], employee_id), 200),
+        )
+
     @app.get("/api/v1/workers/{employee_id}/card")
     def worker_card(
             employee_id: str,

@@ -681,12 +681,19 @@
     const jobsToo = (x.position_assignments || []).map((a) => a.title).filter((t) => t && t.toLowerCase() !== personJob(i).toLowerCase());
     const skills = [...new Set((x.custom_skills || []).concat((x.skills || []).map((s) => s.name)).filter(Boolean))];
     const model = x.assigned_model && (typeof x.assigned_model === 'string' ? x.assigned_model : x.assigned_model.profile_id || x.assigned_model.model);
-    return `<button type="button" class="bk" data-go="people">${ic('back', 18)}People</button><div class="hd"><div class="fl who">${face(Object.assign({}, i, { sprite: x.sprite }), 84)}<div><h1 tabindex="-1">${esc(i.display_name)}</h1><p class="m">${esc(`${personJob(i)}, ${deptName(dp)}.`)} ${esc(i.background || i.headline || '')}</p></div></div><div class="r">${btn('Change how they look', { act: 'look', arg: id })}${btn('Talk to ' + first, { c: 'pri', i: 'q', act: 'talk', arg: id })}</div></div>`
+    const voice = x.voice && typeof x.voice === 'object' ? x.voice : {};
+    const voiceSummary = [voice.register ? cap(voice.register) : '', voice.voice_hint || '', voice.pitch ? `pitch ${voice.pitch}` : '', voice.rate ? `rate ${voice.rate}` : ''].filter(Boolean).join(', ');
+    const customImg = x.sprite && x.sprite.custom_image ? x.sprite.custom_image : null;
+    const customAttrs = x.custom_attributes && typeof x.custom_attributes === 'object' ? Object.entries(x.custom_attributes) : [];
+    return `<button type="button" class="bk" data-go="people">${ic('back', 18)}People</button><div class="hd"><div class="fl who">${face(Object.assign({}, i, { sprite: x.sprite }), 84)}<div><h1 tabindex="-1">${esc(i.display_name)}</h1><p class="m">${esc(`${personJob(i)}, ${deptName(dp)}.`)} ${esc(i.background || i.headline || '')}</p></div></div><div class="r">${btn('Download .md', { i: 'doc', act: 'exportWorkerMd', arg: id })}${btn('Change how they look', { act: 'look', arg: id })}${btn('Talk to ' + first, { c: 'pri', i: 'q', act: 'talk', arg: id })}</div></div>`
       + two(col(promo ? card(`<div class="fl">${ico('up', 'a')}<div class="t"><h2>Up for a promotion</h2><p class="m s">${esc(cap(levelName(id, promo.from_level)))} to ${esc(levelName(id, promo.to_level))}</p></div>${btn('Not yet', { act: 'notYet', arg: promo.id, scope: 'organization.write' })}${btn('Promote', { c: 'pri', act: 'promote', arg: promo.id, scope: 'organization.write' })}</div>`) : '',
         sec('Working on'), work.length || now.length ? list(...work.map(([t, pid]) => row(ico('box'), taskName(t), projName(pid), taskPill(t.status), { go: 'projects/' + enc(pid) })), ...(work.length ? [] : now.map((a) => row(ico('clock'), doing(a), 'Since ' + clock(a.started_at), pill('Working', 'a'))))) : card('<p class="m">Free for new work.</p>'),
+        (x.responsibilities || []).length || (x.operating_guidelines || []).length || (x.decision_principles || []).length
+          ? sec('Role blueprint') + card(`${(x.responsibilities || []).length ? `<h3>Responsibilities</h3><ul class="cw-ul">${x.responsibilities.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}${(x.operating_guidelines || []).length ? `<h3>Operating guidelines</h3><ul class="cw-ul">${x.operating_guidelines.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}${(x.decision_principles || []).length ? `<h3>Decision principles</h3><ul class="cw-ul">${x.decision_principles.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}`)
+          : '',
         `<div class="sb sec"><h2>Goals</h2>${link('Add a goal', { act: 'pGoal', arg: id, scope: 'organization.write' })}</div>`, goalsL.length ? list(...goalsL.map((g) => row(ico('flag'), g.title, `Set by ${who(g.set_by)}. ${g.period}`, num('Target ' + g.target)))) : card('<p class="m">No goals set.</p>'),
         sec('Training'), card(`${kv('Finished', plural((c.tr.records || []).filter((r) => r.certified_at).length, 'lesson'))}${kv('Still to do', (c.tr.due || []).length ? c.tr.due.map(words).join(', ') : 'Nothing')}`)),
-      col(card(`<h2>About ${esc(first)}</h2>${kv('Reports to', d ? 'Head of ' + d.name : 'Nobody')}${lad.current_level ? kv('Level', `${lad.current_level.level_index}, ${lad.current_level.title}`) : ''}${kv('Thinks with', model ? A.aiName(model) : 'Not set')}${kv('Good at', skills.slice(0, 5).join(', ') || 'Not written down')}${kv('Manner', (x.personality_traits || []).map((t, n) => (n ? t.toLowerCase() : cap(t))).join(', ') || 'Not written down')}${x.work_style ? kv('Works', x.work_style) : ''}${x.communication_style ? kv('Talks', x.communication_style) : ''}${x.viewpoint ? kv('Point of view', x.viewpoint) : ''}${jobsToo.length ? kv('Also does', jobsToo.join(', ')) : ''}<div class="kv">${link('Change these', { act: 'editPerson', arg: id, scope: 'organization.write' })}</div>`),
+      col(card(`<h2>About ${esc(first)}</h2>${kv('Reports to', d ? 'Head of ' + d.name : 'Nobody')}${x.seniority ? kv('Experience', cap(x.seniority)) : ''}${lad.current_level ? kv('Level', `${lad.current_level.level_index}, ${lad.current_level.title}`) : ''}${kv('Thinks with', model ? A.aiName(model) : 'Not set')}${kv('Good at', skills.slice(0, 6).join(', ') || 'Not written down')}${kv('Manner', (x.personality_traits || []).map((t, n) => (n ? t.toLowerCase() : cap(t))).join(', ') || 'Not written down')}${x.work_style ? kv('Works', x.work_style) : ''}${x.communication_style ? kv('Talks', x.communication_style) : ''}${x.viewpoint ? kv('Point of view', x.viewpoint) : ''}${(x.tools || []).length ? kv('Tools', x.tools.join(', ')) : ''}${voiceSummary ? kv('Voice', voiceSummary) : ''}${customImg ? kv('Custom sprite', `${customImg.filename} (${customImg.width}×${customImg.height})`) : ''}${jobsToo.length ? kv('Also does', jobsToo.join(', ')) : ''}${customAttrs.map(([k, v]) => kv(words(k), String(v))).join('')}<div class="kv">${link('Change these', { act: 'editPerson', arg: id, scope: 'organization.write' })}</div>`),
         card(`<h2>Last review</h2>${rev ? `<div class="big">${esc(rev.score)}</div><p class="m s">out of 100. ${esc(who(rev.reviewer))}, ${esc(day(rev.at))}</p>` : '<p class="m s">Not reviewed yet.</p>'}${btn('Write a review', { c: 'wide', act: 'review', arg: id, scope: 'organization.write' })}`),
         !promo && lad.next_level ? btn(`Put up for level ${lad.next_level.level_index}`, { c: 'wide', act: 'putUp', arg: `${id}|${lad.next_level.id}`, scope: 'organization.write' }) : ''));
   }
@@ -768,9 +775,125 @@
     return hd(cs.length ? `${plural(cs.length, 'person', 'people')} for ${targets.length === 1 ? 'one job' : plural(targets.length, 'job')}` : 'Find someone new', cs.length ? `${targets.length === 1 ? jobName(targets[0]) + ', ' + deptName(cs[0].target_department_id) + '. ' : ''}${by ? 'Written for you by ' + A.aiName(by) + '.' : ''}` : ready ? 'Say which job, and your AI suggests people to choose from.' : 'Connect an AI in Settings first. It writes the people you choose from.', H3('people/hire'))
       + card(`<form data-form="find" class="g find4">${fld('Job to fill', 'job', { v: pick ? jv(pick) : '', opts: [['', 'Any empty job']].concat(jobs.map((x) => [jv(x), `${x.title}, ${x.department_name}${x.vacant ? '' : ' (one more)'}`])) })}${fld('Anyone in mind? (optional)', 'focus', { ph: 'Patient, knows small electronics' })}${fld('How many', 'count', { v: 3, opts: [1, 2, 3, 4, 5].map((x) => [x, plural(x, 'person', 'people')]) })}${btn(cs.length ? 'Find more people' : 'Find people', { c: cs.length ? 'ok' : 'pri', submit: true, scope: 'organization.write', off: !ready })}</form><p class="err" role="alert"></p>`)
       + (cs.length ? `<div class="g three">${cs.map(cardOf).join('')}</div>` : '')
+      + card(`<div class="fl">${ico('doc', 'a')}<div class="t"><h2>Create a custom worker from .md + sprite</h2><p class="m s">Upload a Markdown worker blueprint (<code>.md</code>) and optional PNG, WebP, or JPEG sprite image to create a fully developed employee with all attributes, traits, skills, voice, goals, and appearance.</p></div><div class="fl wrap">${btn('Download .md template', { i: 'doc', act: 'dlTemplate' })}${btn('Create from .md + sprite', { c: 'pri', i: 'plus', act: 'customWorker', scope: 'organization.write' })}</div></div>`)
       + (n ? card(`<div class="fl">${ico('people')}<div class="t"><h2>${n === 1 ? 'One department has' : n + ' departments have'} no one in charge</h2><p class="m s">${esc(miss.length ? miss.map((x) => x.department_name || deptName(x.department_id)).join(', ') + '. ' : '')}We can pick the best person for each.</p></div>${btn(n === 1 ? 'Fill it' : `Fill all ${n}`, { c: 'ok', act: 'fillAll', arg: n, scope: 'organization.write', off: !ready })}</div>`) : '')
       + `<div class="fl">${btn('Write someone’s details yourself', { c: 'pl', act: 'byHand', scope: 'organization.write' })}${btn('See everyone you hired or passed on', { c: 'pl', go: 'settings/advanced/hiring' })}</div>`;
   }
+  acts.dlTemplate = async () => { await A.downloadText('workers/blueprint/template?raw=1', 'custom-worker-template.md'); toast('Template downloaded.'); };
+  acts.exportWorkerMd = async (id) => { await A.downloadText(`workers/${enc(id)}/blueprint.md`, `${id}.md`); toast('Worker blueprint downloaded.'); };
+  acts.customWorker = async () => {
+    let tplData = S.cache['cw:tpl'];
+    if (!tplData) {
+      try { tplData = await get('workers/blueprint/template'); S.cache['cw:tpl'] = tplData; } catch (_) { tplData = { markdown: '', departments: [] }; }
+    }
+    const st = { spriteB64: null, spriteName: null };
+    S.cache['cw:state'] = st;
+    dialog(
+      `${dlgHead('Create custom worker from .md + sprite', 'Follows docs/27-custom-worker-format.md (format_version: 1).')}`
+      + `<form data-form="customWorker" id="cw-form">`
+      + `<div class="cw-grid">`
+      + `<div class="cw-drop"><label class="fld"><span class="lb">Worker blueprint (.md)</span><input type="file" id="cw-md-file" accept=".md,.markdown,text/markdown,text/plain"/></label><div class="fl wrap"><button type="button" class="b" id="cw-load-example">Load example</button><button type="button" class="b" data-act="dlTemplate">Download template</button></div></div>`
+      + `<div class="cw-drop"><label class="fld"><span class="lb">Custom sprite image (optional · PNG, WebP, JPEG)</span><input type="file" id="cw-sprite-file" accept="image/png,image/webp,image/jpeg"/></label><div class="fl" id="cw-sprite-preview"><span class="m s">16–2048 px, max 2 MB. Square transparent PNG/WebP looks best in 2D &amp; 3D HQ.</span></div></div>`
+      + `</div>`
+      + `<label class="fld"><span class="lb">Markdown blueprint content</span><textarea name="markdown" id="cw-md-text" class="cw-md" rows="13" required placeholder="Paste or upload a worker .md blueprint with --- YAML frontmatter --- and ## sections"></textarea></label>`
+      + `<div class="fl sb"><button type="button" class="b ok" id="cw-validate-btn">Validate &amp; preview</button><span class="m s" id="cw-status"></span></div>`
+      + `<div id="cw-preview-box" class="cw-prev" hidden></div>`
+      + `<p class="err" role="alert"></p>`
+      + `<div class="fl end">${btn('Cancel', { act: 'close' })}${btn('Create & hire worker', { c: 'pri', submit: true, scope: 'organization.write' })}</div>`
+      + `</form>`,
+      {
+        wide: true,
+        after: (el) => {
+          const mdInput = el.querySelector('#cw-md-file');
+          const spInput = el.querySelector('#cw-sprite-file');
+          const mdArea = el.querySelector('#cw-md-text');
+          const spPrev = el.querySelector('#cw-sprite-preview');
+          const prevBox = el.querySelector('#cw-preview-box');
+          const stEl = el.querySelector('#cw-status');
+          const renderPrev = (res) => {
+            prevBox.hidden = false;
+            const p = res.parsed || {};
+            const r = res.resolved || {};
+            const errs = res.errors || [];
+            const warns = res.warnings || [];
+            prevBox.innerHTML = `<div class="fl sb"><strong>${res.valid ? 'Ready to hire' : 'Validation errors found'}</strong>${pill(res.valid ? 'Valid v1' : plural(errs.length, 'error'), res.valid ? 'a' : 'w')}</div>`
+              + (errs.length ? `<ul class="cw-err-list">${errs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '')
+              + (warns.length ? `<ul class="cw-warn-list">${warns.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '')
+              + (p.display_name ? `<div class="cw-meta">${kv('Name & ID', `${p.display_name} (${r.employee_id || p.employee_id || 'auto'})`)}${kv('Department & role', `${r.department_name || p.department || '—'} · ${p.title || '—'}${r.assign_as_head ? ' (Department Head)' : ''}`)}${kv('Experience & level', `${cap(p.seniority || 'mid')}${r.career_level ? ` · Level ${r.career_level.level_index} (${r.career_level.title})` : ''}`)}${kv('Traits & skills', `${(p.personality_traits || []).length} traits, ${(p.skills || []).length} skills, ${(p.goals || []).length} goals`)}${res.sprite_image_meta ? kv('Sprite image', `${res.sprite_image_meta.filename} (${res.sprite_image_meta.width}×${res.sprite_image_meta.height}, ${Math.round(res.sprite_image_meta.size_bytes / 1024)} KB)`) : kv('Sprite fallback', r.sprite ? `${r.sprite.sprite_set} · ${r.sprite.body} · ${r.sprite.palette}` : 'Default')}</div>` : '');
+          };
+          const runPreview = async () => {
+            const md = mdArea.value.trim();
+            if (!md) { stEl.textContent = 'Add or upload a .md blueprint first.'; return; }
+            stEl.textContent = 'Validating…';
+            try {
+              const res = await send('POST', 'workers/blueprint/preview', {
+                markdown: md,
+                sprite_image_base64: st.spriteB64 || undefined,
+                sprite_filename: st.spriteName || undefined,
+              });
+              stEl.textContent = res.valid ? 'Blueprint validated.' : 'Fix the errors below before hiring.';
+              renderPrev(res);
+            } catch (e) {
+              stEl.textContent = e.message;
+            }
+          };
+          el.querySelector('#cw-load-example').addEventListener('click', () => {
+            mdArea.value = tplData.markdown || '';
+            mdArea.closest('form').classList.add('dirty');
+            runPreview();
+          });
+          el.querySelector('#cw-validate-btn').addEventListener('click', runPreview);
+          mdInput.addEventListener('change', () => {
+            const f = mdInput.files && mdInput.files[0];
+            if (!f) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+              mdArea.value = String(reader.result || '');
+              mdArea.closest('form').classList.add('dirty');
+              runPreview();
+            };
+            reader.readAsText(f);
+          });
+          spInput.addEventListener('change', () => {
+            const f = spInput.files && spInput.files[0];
+            if (!f) { st.spriteB64 = null; st.spriteName = null; return; }
+            st.spriteName = f.name;
+            const reader = new FileReader();
+            reader.onload = () => {
+              st.spriteB64 = String(reader.result || '');
+              spPrev.innerHTML = `<img class="cw-thumb" src="${esc(st.spriteB64)}" alt="${esc(f.name)}"/><div class="t"><b class="s">${esc(f.name)}</b><div class="m s">${Math.max(1, Math.round(f.size / 1024))} KB</div></div><button type="button" class="b pl" id="cw-clear-sp">Clear</button>`;
+              spPrev.querySelector('#cw-clear-sp').addEventListener('click', () => {
+                st.spriteB64 = null; st.spriteName = null; spInput.value = '';
+                spPrev.innerHTML = '<span class="m s">Image cleared. Layered sprite fallback will be used.</span>';
+                if (mdArea.value.trim()) runPreview();
+              });
+              if (mdArea.value.trim()) runPreview();
+            };
+            reader.readAsDataURL(f);
+          });
+        },
+      }
+    );
+  };
+  forms.customWorker = async (v, f) => {
+    const st = S.cache['cw:state'] || {};
+    const b = f.querySelector('[type=submit]');
+    b.textContent = 'Creating worker…';
+    try {
+      const res = await send('POST', 'workers/custom', {
+        markdown: String(v.markdown || ''),
+        sprite_image_base64: st.spriteB64 || undefined,
+        sprite_filename: st.spriteName || undefined,
+      });
+      closeDialog();
+      const empId = res.employee_id;
+      const empName = (res.worker_card && res.worker_card.identity && res.worker_card.identity.display_name) || empId;
+      await changed(`${empName} was created and hired.`);
+      if (empId) go('people/' + enc(empId));
+    } finally {
+      b.textContent = 'Create & hire worker';
+    }
+  };
   forms.find = async (v, f) => { const [d, p] = v.job.split('||'); const b = f.querySelector('[type=submit]'); b.textContent = 'Looking'; const pay = { count: Number(v.count), focus_notes: v.focus.trim() }; if (d) pay.department_id = d; if (p) pay.position_id = p; try { await send('POST', 'recruiting/generate-candidates', pay); f.classList.remove('dirty'); await changed('Here’s who we found.'); } finally { b.textContent = 'Find more people'; } };
   acts.hire = async (id) => { const c = items('candidates', 'candidates').find((x) => x.id === id); await send('POST', `recruiting/candidates/${enc(id)}/hire`, {}); await changed(c.display_name + ' is hired.'); };
   acts.pass = async (id) => { await send('POST', `recruiting/candidates/${enc(id)}/dismiss`, {}); await changed('Passed.'); };

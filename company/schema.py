@@ -261,6 +261,17 @@ CREATE TABLE IF NOT EXISTS worker_sprites(
   sprite_set TEXT NOT NULL REFERENCES sprite_sets(id),
   body TEXT, palette TEXT, accessories TEXT NOT NULL,
   updated_by TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS worker_sprite_images(
+  employee_id TEXT PRIMARY KEY REFERENCES employees(id),
+  filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  image_bytes BLOB NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS activity_sessions(
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL CHECK(kind IN (

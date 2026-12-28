@@ -525,7 +525,29 @@
     'Pause the company', async () => { await send('POST', 'company/pause'); closeDialog(); await changed('The company is paused.'); }, { danger: true, no: 'Keep going' });
   acts.resume = async () => { await send('POST', 'company/resume'); await changed('The company is open again.'); };
 
+  async function downloadText(path, fallbackName) {
+    const res = await fetch('/api/v1/' + path, { headers: auth(), credentials: 'same-origin' });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(explain(res.status, body.detail)), { status: res.status });
+    }
+    const text = await res.text();
+    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fallbackName || 'worker-blueprint.md';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    return text;
+  }
+
   function start() {
+    if (global.FSWorldSprites && global.FSWorldSprites.setAuthHeadersProvider) {
+      global.FSWorldSprites.setAuthHeadersProvider(auth);
+    }
     frame();
     bind();
     route();
@@ -537,7 +559,7 @@
   }
 
   global.FSApp = {
-    S, pages, acts, forms, tools, get, send, can, go, draw, refresh, changed, dialog, closeDialog, dlgHead, dlgFoot, confirm, toast,
+    S, pages, acts, forms, tools, get, send, auth, downloadText, can, go, draw, refresh, changed, dialog, closeDialog, dlgHead, dlgFoot, confirm, toast,
     mount, giveBack, fillFaces, isPaused, start,
     ui: { esc, cap, words, title, plural, usd, day, clock, ago, ic, btn, seg, hd, ico, row, list, card, col, two, sec, kv, kvh, link, pill, num, bar, empty, fld, face },
   };

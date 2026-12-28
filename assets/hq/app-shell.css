@@ -108,3 +108,12 @@ body.fs-on .wiz-modal-backdrop{background:rgba(6,7,9,.72);backdrop-filter:none;f
 body.fs-on .wiz-modal{background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:0 24px 64px rgba(0,0,0,.55);color:var(--txt)}
 body.fs-on .wiz-modal :is(h2,h3,label,input,select,textarea,button,p){font-family:inherit}
 #fs-app .b.menu::after{content:"";width:8px;height:8px;margin:-4px 2px 0 4px;border:solid var(--mut,#9a9fa9);border-width:0 1.8px 1.8px 0;transform:rotate(45deg)}
+#fs-app .cw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:12px}
+#fs-app .cw-drop{background:var(--sur2,#1b1e24);border:1px dashed var(--line,#2c303a);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+#fs-app .cw-md{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12.5px;line-height:1.45;white-space:pre;tab-size:2}
+#fs-app .cw-thumb{width:52px;height:52px;object-fit:contain;border-radius:10px;background:#0c1220;border:1px solid var(--line,#2c303a);flex:none}
+#fs-app .cw-prev{background:var(--sur2,#1b1e24);border:1px solid var(--line,#2c303a);border-radius:12px;padding:12px;margin:10px 0;display:flex;flex-direction:column;gap:8px}
+#fs-app .cw-err-list{margin:0;padding-left:18px;color:#fca5a5;font-size:13px;line-height:1.45}
+#fs-app .cw-warn-list{margin:0;padding-left:18px;color:#fcd34d;font-size:13px;line-height:1.45}
+#fs-app .cw-ul{margin:4px 0 10px;padding-left:18px;color:var(--ink,#eef0f4);font-size:14px;line-height:1.5}
+#fs-app .cw-ul li{margin:3px 0}

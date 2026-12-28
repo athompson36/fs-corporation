@@ -805,6 +805,7 @@ def command(company, actor, action, payload):
         speaker = employees[len(emp_turns) % len(employees)]
         candidates = _candidate_profiles(company, speaker, project["classification"])
         dept_id = speaker["position_id"].split(":")[0]
+        s_attrs = speaker.get("attributes") if isinstance(speaker.get("attributes"), dict) else {}
         context: dict[str, Any] = {
             "mode": current.get("mode") or ("project" if pid else "brainstorm"),
             "project": pid or "(new project brainstorm)",
@@ -813,7 +814,14 @@ def command(company, actor, action, payload):
             "attendees": current["names"],
             "speaker": speaker["display_name"],
             "role": speaker["position_id"],
-            "style": speaker["attributes"].get("communication_style"),
+            "headline": speaker.get("headline") or "",
+            "viewpoint": speaker.get("viewpoint") or "",
+            "style": s_attrs.get("communication_style"),
+            "work_style": s_attrs.get("work_style"),
+            "personality_traits": s_attrs.get("personality_traits") or [],
+            "skills": s_attrs.get("skills") or [],
+            "responsibilities": s_attrs.get("responsibilities") or [],
+            "decision_principles": s_attrs.get("decision_principles") or [],
             **_department_charter_data(company, dept_id),
             "discussion": [[t["name"], t["text"]] for t in current["turns"]],
         }

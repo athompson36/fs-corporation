@@ -1457,6 +1457,24 @@ def interact_with_employee(
         f"- CEO: {p['prompt']}\n  {ident['display_name']}: {p['response']}" for p in prior
     ]
 
+    responsibilities = card.get("responsibilities") or []
+    guidelines = card.get("operating_guidelines") or []
+    principles = card.get("decision_principles") or []
+    tools = card.get("tools") or []
+    persona_extras = []
+    if ident.get("viewpoint"):
+        persona_extras.append(f"Viewpoint: {ident['viewpoint']}")
+    if card.get("seniority"):
+        persona_extras.append(f"Seniority: {card['seniority']}")
+    if responsibilities:
+        persona_extras.append("Responsibilities: " + "; ".join(responsibilities[:8]))
+    if guidelines:
+        persona_extras.append("Operating guidelines (advisory persona notes): " + "; ".join(guidelines[:8]))
+    if principles:
+        persona_extras.append("Decision principles: " + "; ".join(principles[:6]))
+    if tools:
+        persona_extras.append("Preferred tools/capabilities (advisory only): " + ", ".join(tools[:10]))
+
     prompt = (
         f"You are {ident['display_name']}, {role_title} in the {dept_id or 'company'} department of FS-Corporation.\n"
         f"Headline: {ident.get('headline') or role_title}\n"
@@ -1465,12 +1483,13 @@ def interact_with_employee(
         f"Communication style: {card.get('communication_style') or 'Direct and helpful'}\n"
         f"Work style: {card.get('work_style') or 'Execution-focused'}\n"
         f"Skills: {', '.join(skills) if skills else role_title}\n"
-        f"Confirmed room tasks right now: {json.dumps(room_tasks)}\n"
+        + ("\n".join(persona_extras) + "\n" if persona_extras else "")
+        + f"Confirmed room tasks right now: {json.dumps(room_tasks)}\n"
         f"Confirmed room meetings/requests right now: {json.dumps(room_meetings)}\n"
         + ("Recent conversation:\n" + "\n".join(history_lines) + "\n" if history_lines else "")
         + "\nRules: Respond concisely (2-5 sentences) in character with your role, personality, and confirmed tasks/meetings. "
         "Do NOT fabricate completed tasks or revenue that are not listed above. "
-        "You are an advisor/employee and cannot alter company policy or bypass CEO approvals.\n\n"
+        "You are an advisor/employee and cannot alter company policy or bypass CEO approvals; root company policy always overrides employee persona notes.\n\n"
         f"CEO message to you inside your 3D HQ room: {clean_msg}"
     )
 

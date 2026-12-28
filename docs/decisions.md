@@ -89,6 +89,7 @@
 | ADR-085 | 2026-12-22 | Guided Desk and event-backed boardroom discussions | Preserve policy checks, explicit model invocation and saved Architect coordinates. |
 | ADR-086 | 2026-12-22 | Private assignment repositories and exact owner approval | Keep drafts out of upstream history and enforce separate review and delivery commands. |
 | ADR-093 | 2026-12-27 | Plain-language graphite-and-blue app shell over CEO Desk & Companion PWA (v0.4.4) | Five places (Today, Office, Projects, People, Money) + Settings drawn over existing panels with full v0.4.3 Boardroom/Audio/Wizard/Repo/Metrics/OTA/Desktop-auth integration; no endpoint, schema, or scope changes. |
+| ADR-094 | 2026-12-28 | Custom workers from documented Markdown blueprints (`.md`) + validated sprite images (v0.4.5, Alembic `0032`) | Pure-Python `format_version: 1` YAML-frontmatter + Markdown parser (`company/custom_worker.py`), magic-byte PNG/WebP/JPEG BLOB storage in `worker_sprite_images` (rejecting SVG/HTML), atomic transactional worker creation, round-trip `.md` export, 2D/3D/Companion sprite rendering, voice casting integration, and strict persona-vs-policy authority boundary. |
 
 ### ADR-010 detail
 
@@ -1823,6 +1824,19 @@ action to hire the best candidates for the minimum operating positions across al
 **Consequences.** Version lockstepped at **0.3.95** (no Alembic revision required). Quick Hire works
 reliably on both fresh and upgraded databases, and a single click staffs all 14 core operating
 department head seats with top-ranked existing applicants and AI-generated Department Heads.
+
+### ADR-094 — Custom Workers from Documented Markdown Blueprints (`.md`) + Sprite Images (v0.4.5)
+
+**Context.** Owners and HR needed a deterministic, repeatable, version-controllable way to create fully developed custom workers from a Markdown specification (`.md`) paired with a custom character sprite image, covering every persisted employee attribute (identity, department, primary & secondary roles, department head appointment, seniority, career ladder level, headline, background, viewpoint, growth focus, personality traits, skills, strengths, responsibilities, operating guidelines, decision principles, tools, tags, model profile pin, voice casting hints, layered sprite fallback, initial performance goals, and custom attributes) without requiring live AI token spend or manual multi-step edits.
+
+**Decision.**
+- Document canonical blueprint format `format_version: 1` in `docs/27-custom-worker-format.md` and ship a starter template at `examples/custom-worker-template.md` plus `GET /api/v1/workers/blueprint/template`.
+- Implement `company/custom_worker.py` with zero new third-party dependencies: a strict pure-Python YAML-frontmatter + Markdown section parser (failing closed on unknown frontmatter keys, unsupported versions, missing required attributes, unknown departments/models/career levels, or out-of-bounds voice/sprite specs) and a magic-byte binary image validator accepting PNG, WebP, and JPEG (16–2048 px, <= 2 MB) while rejecting SVG/HTML/XML to eliminate stored XSS.
+- Add forward-only Alembic migration `0032_worker_sprite_images` creating `worker_sprite_images` BLOB storage inside SQLite so custom sprites commit transactionally with employee creation, survive `backup`/`restore`, stay decoupled from frequent roster/HQ JSON payloads (which carry lightweight `custom_image` metadata + `sha256` URL only), and stream with `ETag`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: default-src 'none'`.
+- Wrap `create_custom_worker()` in a single `with company.tx():` transaction enforcing `organization.write` (plus `model.assign` when `model_profile` is set) and emitting `worker.custom_blueprint_created`. Keep all blueprint prose strictly advisory employee persona metadata subordinated to root company policy and CEO approvals.
+- Render custom sprite images cleanly across 2D SVG (`assets/hq/sprites.js`), 3D Isometric Campus as depth-sorted 2.5D standees (`assets/hq/world-3d.js`), Desk People/Hire/Sprite Studio (`assets/hq/app-pages.js`, `assets/hq/world-engine.js`), and Mobile Companion PWA (`companion/src/world/SpriteAvatar.tsx`, `companion/src/phone/Pages.tsx`) using authenticated `blob:` URL caches; wire `voice` attributes into `assets/hq/hq-audio.js`, rich persona attributes into 3D chat and Boardroom meetings, and add CLI `import-worker`, `export-worker`, and `worker-template` commands plus `GET /api/v1/workers/{id}/blueprint.md` round-trip export.
+
+**Consequences.** Version lockstepped at **0.4.5** with Alembic head **`0032_worker_sprite_images`**. Owners can author, version-control, share, validate, import, and export rich custom workers with custom sprite art across Desktop, Web, Phone, API, and CLI with zero extra Python packages and full transactional/policy safety.
 
 ### ADR-093 — Plain-Language Graphite-and-Blue App Shell over CEO Desk & Companion PWA (v0.4.4)
 
