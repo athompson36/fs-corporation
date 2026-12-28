@@ -90,6 +90,7 @@
 | ADR-086 | 2026-12-22 | Private assignment repositories and exact owner approval | Keep drafts out of upstream history and enforce separate review and delivery commands. |
 | ADR-093 | 2026-12-27 | Plain-language graphite-and-blue app shell over CEO Desk & Companion PWA (v0.4.4) | Five places (Today, Office, Projects, People, Money) + Settings drawn over existing panels with full v0.4.3 Boardroom/Audio/Wizard/Repo/Metrics/OTA/Desktop-auth integration; no endpoint, schema, or scope changes. |
 | ADR-094 | 2026-12-28 | Custom workers from documented Markdown blueprints (`.md`) + validated sprite images (v0.4.5, Alembic `0032`) | Pure-Python `format_version: 1` YAML-frontmatter + Markdown parser (`company/custom_worker.py`), magic-byte PNG/WebP/JPEG BLOB storage in `worker_sprite_images` (rejecting SVG/HTML), atomic transactional worker creation, round-trip `.md` export, 2D/3D/Companion sprite rendering, voice casting integration, and strict persona-vs-policy authority boundary. |
+| ADR-095 | 2026-12-28 | AI Room & Department Architect chat agent, ideal employee auto-hire, and first-class Human employees (v0.4.6) | Fail-closed `/api/v1/org/architect/{chat,apply}` endpoints (`company/org_architect.py`) and split-pane Desk builder (`assets/hq/org-architect.js`) drafting department context/rules/goals and auto-hiring ideal employees to appropriate departments/seats, plus first-class `employee_type: "human"` support across Core, `.md` blueprints, Desk, 3D HQ, and Companion Phone (Alembic stays at `0032`). |
 
 ### ADR-010 detail
 
@@ -1824,6 +1825,17 @@ action to hire the best candidates for the minimum operating positions across al
 **Consequences.** Version lockstepped at **0.3.95** (no Alembic revision required). Quick Hire works
 reliably on both fresh and upgraded databases, and a single click staffs all 14 core operating
 department head seats with top-ranked existing applicants and AI-generated Department Heads.
+
+### ADR-095 — AI Room & Department Architect Chat Agent, Ideal Employee Auto-Hire & First-Class Human Employees (v0.4.6)
+
+**Context.** Building new rooms and departments manually required drafting operational context, rules, goals, and starter positions by hand and then running separate recruiting flows to staff the department. Owners also requested first-class representation of real human executives alongside AI workers (starting with Andrew — CEO, Jeff — Director of User Experience and Design, and Branden — CFO on the live company) with clean visual distinction and editable attributes.
+
+**Decision.**
+- Add `company/org_architect.py` exposing `architect_chat()` (`POST /api/v1/org/architect/chat`, `organization.write`) and `apply_architect_plan()` (`POST /api/v1/org/architect/apply`, `organization.write`, idempotent via `Idempotency-Key`). Chat fails closed when no active AI connection is configured or spend/token caps are exhausted, reuses multi-provider failover (`select_ranked_active_models()`), logs real `billed_costs`, emits `org.architect_chat`, and treats all model outputs strictly as editable proposals until confirmed via `apply`.
+- Add `assets/hq/org-architect.js` (`window.FSOrgArchitect`) wired into **Office → Change rooms**, **People → Departments** (including live Context/Rules/Goals rendering on department pages and upgraded Add/Edit dialogs), and **People → Hire**: users converse with the Architect AI to fill department `context`, `rules`, `goals`, and starter jobs directly into the form, review/edit proposed ideal employees and target departments, and auto-hire selected staff into their appropriate departments, seats, and HQ rooms in one click.
+- Add first-class `employee_type` (`"human" | "ai"`) and `is_human` fields normalized from `employees.attributes` JSON (zero schema change — Alembic stays at `0032`), exposed across `employee()`, `worker_card()`, `development_roster()`, `_room_with_org()`, `room_detail()`, `.md` blueprint import/export (`company/custom_worker.py`), Desk/3D HQ (`Human` pill + `★` nameplate), and Companion Phone, plus `Company.ensure_human_employee()` and `scripts/provision_human_leaders.py` for idempotent executive provisioning.
+
+**Consequences.** Version lockstepped at **0.4.6** across `company/__init__.py`, `pyproject.toml`, and `companion/package.json` (Alembic stays at `0032`). Zero existing starter tests are disturbed because human leaders are provisioned explicitly via `ensure_human_employee()` / `scripts/provision_human_leaders.py` or Desk UI rather than hardcoded into generic `bootstrap_starter_workspace()`.
 
 ### ADR-094 — Custom Workers from Documented Markdown Blueprints (`.md`) + Sprite Images (v0.4.5)
 

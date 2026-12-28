@@ -53,6 +53,7 @@ ALLOWED_FRONTMATTER_KEYS = frozenset({
     "position_id",
     "assign_as_head",
     "additional_positions",
+    "employee_type",
     "seniority",
     "career_level",
     "headline",
@@ -873,6 +874,12 @@ def parse_worker_markdown(
         if norm_pos != position_id and norm_pos not in additional_positions:
             additional_positions.append(norm_pos)
 
+    # Employee type (ai | human)
+    employee_type = str(merged_fm.get("employee_type") or "ai").strip().lower()
+    if employee_type not in ("ai", "human"):
+        errors.append("employee_type must be 'ai' or 'human'")
+        employee_type = "ai"
+
     # Seniority & Career level
     seniority = str(merged_fm.get("seniority") or "mid").strip().lower()
     if seniority not in VALID_SENIORITIES:
@@ -1029,6 +1036,7 @@ def parse_worker_markdown(
         "position_id": position_id,
         "assign_as_head": assign_as_head,
         "additional_positions": additional_positions,
+        "employee_type": employee_type,
         "seniority": seniority,
         "career_level": career_level,
         "headline": headline,
@@ -1358,6 +1366,8 @@ def create_custom_worker(
         company._ceo_or_admin_companion(actor)
 
     attributes: dict[str, Any] = {
+        "employee_type": parsed.get("employee_type", "ai"),
+        "is_human": parsed.get("employee_type", "ai") == "human",
         "seniority": parsed["seniority"],
         "personality_traits": parsed["personality_traits"],
         "skills": parsed["skills"],
@@ -1550,6 +1560,8 @@ def export_worker_markdown(company, employee_id: str) -> str:
     lines.append(f"department: {_yaml_quote(dept_id)}")
     lines.append(f"title: {_yaml_quote(role_title)}")
     lines.append(f"assign_as_head: {'true' if is_head else 'false'}")
+    if card.get("employee_type") == "human" or attrs.get("employee_type") == "human":
+        lines.append("employee_type: human")
     if add_positions:
         lines.append("additional_positions:")
         for ap in add_positions:

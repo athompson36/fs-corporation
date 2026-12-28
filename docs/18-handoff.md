@@ -1,5 +1,18 @@
 # Current handoff
 
+## 2026-12-28 · 0.4.6 (ADR-095) — AI Room & Department Architect Chat Agent, Ideal Employee Auto-Hire & Human Employees
+
+- **AI Room & Department Architect Chat Agent + Auto-Hire (`company/org_architect.py`, `company/service.py`, `assets/hq/org-architect.js`, `assets/hq/app-pages.js`, `assets/hq/app-shell.css`):**
+  - Added fail-closed `POST /api/v1/org/architect/chat` (`organization.write`) powered by `select_ranked_active_models()` multi-provider failover (real token & billed cost tracking, `org.architect_chat` audit event): lets the owner converse with an AI architect to draft and refine department `context`, `rules`, `goals`, `mission`, `head_title`, `room_type`, `starter_positions`, and room sizing directly into live editable builder fields, while designing 1–6 ideal employees matched to the new or existing departments.
+  - Added idempotent `POST /api/v1/org/architect/apply` (`organization.write`, `org.architect_applied` audit event): transactionally creates or updates the department (with persisted `context`, `rules`, `goals`, and `starter_positions`), places the room at the chosen floorplan cell or auto-places it on the 3D HQ floorplan, and auto-hires every selected ideal employee into their appropriate department, position, and optional head seat with validated sprites and voice settings.
+  - Wired the split-pane **AI Room & Department Architect** (`FSOrgArchitect.open()`) into **Office → Change rooms** (`#/office/rooms`), **People → Departments** (Add/Edit/Detail + persisted Context/Rules/Goals display), and **People → Hire** (**AI Architect Chat — Create ideal employees & auto-hire**).
+- **First-Class Human Employees (`company/core.py`, `company/custom_worker.py`, `company/service.py`, `assets/hq/app-pages.js`, `assets/hq/world-3d.js`, `companion/src/phone/Pages.tsx`, `scripts/provision_human_leaders.py`):**
+  - Added `employee_type` (`"human" | "ai"`) and `is_human` normalization across `hire_employee()`, `update_worker_profile()`, `employee()`, `worker_card()`, `development_roster()`, `_room_with_org()`, `room_detail()`, `POST /api/v1/employees`, `.md` blueprint import/export (`format_version: 1`), and Desk/3D HQ/Companion Phone UI (`Human` teal pill + `★` 3D nameplate accent + editable attributes on Person profiles and manual Add Person dialog).
+  - Added idempotent `Company.ensure_human_employee()` and `scripts/provision_human_leaders.py` to provision **Andrew — CEO** (`human-andrew`, `executive`), **Jeff — Director of User Experience and Design** (`human-jeff`, `art`), and **Branden — CFO** (`human-branden`, `finance`) on the live `fs-dev` / `fs-tech.io` demo with editable starter attributes.
+- **No Alembic revision required** (stays at `0032_worker_sprite_images`; `employee_type` / `is_human` persist in `employees.attributes` JSON).
+
+**Next task** — Customize human leadership attributes/sprites for Andrew, Jeff, and Branden via Desk People profiles or `.md` blueprints as desired, and verify interactive native Windows installer upgrade from `0.4.5` → `0.4.6`.
+
 ## 2026-12-28 · 0.4.5 (ADR-094) — Custom Workers from Documented `.md` Blueprints + Sprite Images
 
 - **Documented Format & Starter Template ([docs/27-custom-worker-format.md](27-custom-worker-format.md), [examples/custom-worker-template.md](../examples/custom-worker-template.md)):**

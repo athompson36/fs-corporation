@@ -1465,8 +1465,12 @@ export type WorkerCard = {
     position_id: string;
     headline: string | null;
     background: string;
+    employee_type?: "ai" | "human";
+    is_human?: boolean;
     attributes: Record<string, unknown>;
   };
+  employee_type?: "ai" | "human";
+  is_human?: boolean;
   viewpoint: string | null;
   strengths: string[];
   skills: { id: string; name: string; platform: string }[];

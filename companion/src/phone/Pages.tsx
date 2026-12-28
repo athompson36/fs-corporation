@@ -284,8 +284,8 @@ export function People({ v, failed, go }: PageProps) {
   return (
     <><Head go={go} t={failed.people ? "Staff aren’t available" : v.staff.length ? `${plural(v.staff.length, "person works", "people work")} here` : "Nobody works here yet"}
       s={due ? `${due === 1 ? "One has" : due === 2 ? "Two have" : `${due} have`} training that’s due.` : v.staff.length ? "Everyone’s training is up to date." : "Hire someone to get started."} />
-      {v.staff.length ? <List>{v.staff.map((p) => { const [t, tone] = v.mood(p); return (
-        <Row key={p.id} lead={<Face p={v.person(p.id)} />} t={p.display_name} s={v.deptName(v.deptOf(p))} end={<Pill tone={tone}>{t}</Pill>} onClick={() => go(`people/${enc(p.id)}`)} />
+      {v.staff.length ? <List>{v.staff.map((p) => { const [t, tone] = v.mood(p); const isH = Boolean(p.is_human || p.employee_type === "human"); return (
+        <Row key={p.id} lead={<Face p={v.person(p.id)} />} t={p.display_name} s={v.deptName(v.deptOf(p))} end={<span className="fl" style={{ gap: 6 }}>{isH ? <Pill tone="h">Human</Pill> : null}<Pill tone={tone}>{t}</Pill></span>} onClick={() => go(`people/${enc(p.id)}`)} />
       ); })}</List> : null}
       <div className="pairc"><Btn onClick={() => go("people/departments")}>Departments</Btn><Btn tone="ok" onClick={() => go("people/hire")}>Hire</Btn></div></>
   );
@@ -293,12 +293,14 @@ export function People({ v, failed, go }: PageProps) {
 
 export function Person({ v, base, go, open, id, card }: PageProps & { id: string; card: WorkerCard | null }) {
   const p = v.person(id); const known = v.staff.some((x) => x.id === id); const [t, tone] = v.mood(p); const up = base.promotions.find((x) => x.employee_id === id);
+  const isHuman = Boolean(card?.is_human || card?.employee_type === "human" || p?.is_human || p?.employee_type === "human");
   return (
     <><Back to="people" label="People" go={go} />
       <div className="fl"><Face p={p} size={84} /><div><h1>{p.display_name}</h1><p className="m">{known ? `${v.jobOf(p)}, ${v.deptName(v.deptOf(p))}` : "Not on the staff list"}</p></div></div>
-      {known ? <div><Pill tone={tone}>{t}</Pill></div> : null}
+      {known ? <div className="fl" style={{ gap: 8 }}>{isHuman ? <Pill tone="h">Human</Pill> : <Pill>AI</Pill>}<Pill tone={tone}>{t}</Pill></div> : null}
       {up ? <List><Row lead={<Ico n="up" tone="a" />} t="Up for a promotion" s={v.step(up)} onClick={() => go(`today/promotion/${up.id}`)} /></List> : null}
       {card?.identity ? <Card><h2>About {String(p.display_name).split(" ")[0]}</h2><p className="say">{card.identity.background}</p>
+        <Kv k="Type">{isHuman ? "Human" : "AI"}</Kv>
         {card.seniority ? <Kv k="Experience">{words(card.seniority)}</Kv> : null}
         <Kv k="Good at">{[...[card.strengths || []].flat(), ...(card.skills || []).map((x) => x.name)].join(", ") || "Not written down"}</Kv>
         <Kv k="Jobs">{(card.position_assignments || []).map((x) => x.title).join(", ") || "None"}</Kv>

@@ -31,6 +31,7 @@ Unknown frontmatter keys **fail closed** (validation rejects them so typos like 
 | `position_id` | string | Optional\* | Shorthand `"<department>:<title>"`. Must match `department` if both are set. |
 | `assign_as_head` | boolean | Optional (`false`) | If `true`, appoints this worker as the Department Head of `department`. |
 | `additional_positions` | list[string] | Optional | Up to 8 secondary roles (`"department:Title"` or `"Title"` in the same department). |
+| `employee_type` | string | Optional (`ai`) | One of: `ai`, `human`. Marks real human team members with a distinct Human badge in Desk, 3D HQ, and Companion Phone. |
 | `seniority` | string | Optional (`mid`) | One of: `junior`, `mid`, `senior`, `staff`, `principal`, `lead`, `executive`. |
 | `career_level` | int \| string | Optional | Integer `level_index` (`1..N`), career level ID, or level title on the department career ladder. Defaults to level 1. |
 | `headline` | string | Optional | Concise 1-line specialty (<= 160 chars). Defaults to `title`. |

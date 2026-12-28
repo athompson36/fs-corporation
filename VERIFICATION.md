@@ -1,5 +1,13 @@
 # Verification record
 
+## 0.4.6 · 2026-12-28
+
+- **728 unit & integration tests pass** via `.venv/bin/python -m unittest discover -s tests` on Python 3.14.3 (including new `tests/test_org_architect_and_human_employees.py` verifying fail-closed `403` gating without an AI key or `organization.write`, loopback mock Gemini multi-turn Room & Department Architect chat drafting `context`/`rules`/`goals`/`starter_positions` + 3 ideal employees, idempotent `POST /api/v1/org/architect/apply` creating the department, placing the HQ room, and auto-hiring staff across both new and existing departments, idempotent provisioning of human executives Andrew — CEO, Jeff — Director of User Experience and Design, and Branden — CFO, profile attribute editing, `.md` blueprint round-trip export/import with `employee_type: human`, and Desk static asset delivery for `/static/hq/org-architect.js`).
+- **Bundle link & JSON check**: `.venv/bin/python scripts/check_bundle.py` → `Bundle checks passed`.
+- **Master Consultant heuristic scan**: `.venv/bin/python -m company.consultant` → 0 findings.
+- **JavaScript syntax & Companion PWA build**: `node --check assets/hq/org-architect.js assets/hq/app-pages.js assets/hq/world-3d.js` passed; `npm --prefix companion run build` (version lockstep **0.4.6**) built cleanly (`16` precached entries).
+- **Alembic head**: remains at `0032_worker_sprite_images` (no schema change required).
+
 ## 0.4.4 · 2026-12-28
 
 - **716 unit & integration tests pass** via `PYTHONPATH=. python -m unittest discover -s tests` on Python 3.14.3 (including new `tests/test_app_shell.py` covering ADR-093 script load order, Advanced tool DOM IDs, legacy `#anchor` routes, v0.4.3 Boardroom/Audio/Wizard/Kickoff/OTA/Desktop integrations, net-spend/task-count/audio/dialog-mount/SSE-unload regressions; updated `tests/test_companion_api.py`; and expanded `tests/test_desktop_local_auth.py` verifying prompt `ManagedServer.stop()` with an active `/api/v1/events/stream` SSE client, clean SQLite closure, and thread-safe Tk teardown in `desktop_launcher.py` & `api_manager_app.py`).

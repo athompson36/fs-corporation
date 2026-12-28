@@ -4109,12 +4109,15 @@ class Company:
                     attrs = {}
                 traits = attrs.get("personality_traits") if isinstance(attrs.get("personality_traits"), list) else []
                 custom_skills = attrs.get("skills") if isinstance(attrs.get("skills"), list) else []
+                emp_type = self._employee_type_from_attrs(attrs)
                 result["workers"].append({
                     "employee_id": employee["id"],
                     "display_name": employee["display_name"],
                     "position_id": employee["position_id"],
                     "headline": employee["headline"],
                     "background": employee["background"],
+                    "employee_type": emp_type,
+                    "is_human": emp_type == "human",
                     "personality_traits": traits,
                     "skills": custom_skills,
                     "work_style": attrs.get("work_style") or "",
@@ -4665,6 +4668,9 @@ class Company:
                     emp["skills"] = attrs.get("skills") if isinstance(attrs.get("skills"), list) else []
                     emp["work_style"] = attrs.get("work_style") or ""
                     emp["voice"] = attrs.get("voice") if isinstance(attrs.get("voice"), dict) else {}
+                    emp_type = self._employee_type_from_attrs(attrs)
+                    emp["employee_type"] = emp_type
+                    emp["is_human"] = emp_type == "human"
                     emp["sprite"] = self._worker_sprite(emp["id"])
                     staff.append(emp)
                     actor_ids.add(emp["id"])
@@ -5356,6 +5362,9 @@ class Company:
             except Exception:
                 eattrs = {}
             ed["voice"] = eattrs.get("voice") if isinstance(eattrs.get("voice"), dict) else {}
+            emp_type = self._employee_type_from_attrs(eattrs)
+            ed["employee_type"] = emp_type
+            ed["is_human"] = emp_type == "human"
             ed["sprite"]=sprites.get(ed["id"])
             employees.append(ed)
         return {"employees":employees,"assignments":assignments,"acquired":acquired}
@@ -6014,7 +6023,16 @@ class Company:
         due=self.training_due(employee_id)
         return self._assign_training_skills(employee_id,actor,due)
 
-    def hire_employee(self,actor,employee_id,position_id,display_name,attributes,background):
+    @staticmethod
+    def _employee_type_from_attrs(attrs):
+        if not isinstance(attrs, dict):
+            return "ai"
+        raw = str(attrs.get("employee_type") or "").strip().lower()
+        if raw == "human" or bool(attrs.get("is_human")):
+            return "human"
+        return "ai"
+
+    def hire_employee(self,actor,employee_id,position_id,display_name,attributes,background,*,employee_type=None):
         self._hr_or_ceo(actor)
         if not employee_id or not str(employee_id).strip():raise ValueError("Employee id required")
         if not display_name or not str(display_name).strip():raise ValueError("Display name required")
@@ -6023,6 +6041,18 @@ class Company:
         if not background or not str(background).strip():raise ValueError("Background required")
         if self.db.execute("SELECT 1 FROM employees WHERE id=?",(employee_id,)).fetchone():
             raise ValueError("Employee already hired")
+        norm_attrs=dict(attributes)
+        if employee_type is not None:
+            et=str(employee_type).strip().lower()
+            if et not in ("ai","human"):
+                raise ValueError("employee_type must be 'ai' or 'human'")
+            norm_attrs["employee_type"]=et
+            norm_attrs["is_human"]=(et=="human")
+        else:
+            et=self._employee_type_from_attrs(norm_attrs)
+            if et=="human" or "employee_type" in norm_attrs or "is_human" in norm_attrs:
+                norm_attrs["employee_type"]=et
+                norm_attrs["is_human"]=(et=="human")
         self.seed_development_skills()
         self.seed_career_ladders()
         with self.tx():
@@ -6030,7 +6060,7 @@ class Company:
                 """INSERT INTO employees(
                      id,position_id,display_name,attributes,background,hired_at,status)
                    VALUES(?,?,?,?,?,?,?)""",
-                (employee_id,position_id,display_name,canonical(attributes),background.strip(),now().isoformat(),"active"))
+                (employee_id,position_id,display_name,canonical(norm_attrs),background.strip(),now().isoformat(),"active"))
             department=position_id.split(":",1)[0]
             entry=self.db.execute(
                 """SELECT id FROM career_levels WHERE department_id=?
@@ -6040,11 +6070,115 @@ class Company:
                     "INSERT INTO employee_levels VALUES(?,?,?,?)",
                     (employee_id,entry["id"],now().isoformat(),actor),
                 )
-            self._event("employee.hired",{"id":employee_id,"position_id":position_id},actor_id=actor)
+            self._event("employee.hired",{"id":employee_id,"position_id":position_id,"employee_type":et},actor_id=actor)
         training=self._assign_training(employee_id,actor)
         return {"id":employee_id,"position_id":position_id,"display_name":display_name,
-                "attributes":attributes,"background":background.strip(),"training":training,
+                "attributes":norm_attrs,"background":background.strip(),"training":training,
+                "employee_type":et,"is_human":et=="human",
                 "level":self.employee_ladder(employee_id)["current_level"]}
+
+    def ensure_human_employee(
+        self,
+        actor,
+        *,
+        employee_id,
+        display_name,
+        department_id,
+        title,
+        background=None,
+        headline=None,
+        seniority="executive",
+        assign_as_head=False,
+        update_department_head_title=False,
+        sprite=None,
+    ):
+        """Idempotently create or align a human employee, their position, sprite, and optional head seat."""
+        self._hr_or_ceo(actor)
+        dept = self._department_row(department_id)
+        clean_title = str(title or "").strip()
+        if not clean_title:
+            raise ValueError("title required")
+        pos_id = f"{department_id}:{clean_title}"
+        self.ensure_department_seat(department_id)
+        if not self.db.execute("SELECT 1 FROM positions WHERE id=?", (pos_id,)).fetchone():
+            self.create_position(actor, department_id=department_id, title=clean_title)
+        if update_department_head_title and dept.get("head_title") != clean_title:
+            self.update_department(
+                actor,
+                department_id,
+                reason="human_leader_title_update",
+                head_title=clean_title,
+            )
+            with self.tx():
+                self.db.execute(
+                    "UPDATE department_seats SET title=? WHERE department_id=?",
+                    (clean_title, department_id),
+                )
+
+        bg = (background or f"Human {clean_title} for {dept['name']} (attributes ready to customize).").strip()
+        hl = (headline or f"Human {clean_title}").strip()[:160]
+        attrs = {
+            "employee_type": "human",
+            "is_human": True,
+            "seniority": str(seniority or "executive").strip().lower(),
+        }
+
+        existing = self.db.execute("SELECT id FROM employees WHERE id=?", (employee_id,)).fetchone()
+        created = False
+        if not existing:
+            self.hire_employee(
+                actor, employee_id, pos_id, display_name.strip(), attrs, bg, employee_type="human"
+            )
+            self.update_worker_profile(actor, employee_id, headline=hl, attributes=attrs)
+            created = True
+        else:
+            cur = self.employee(employee_id)
+            merged_attrs = dict(cur.get("attributes") or {})
+            merged_attrs.update({"employee_type": "human", "is_human": True})
+            merged_attrs.setdefault("seniority", attrs["seniority"])
+            with self.tx():
+                self.db.execute(
+                    "UPDATE employees SET position_id=?, display_name=? WHERE id=?",
+                    (pos_id, display_name.strip(), employee_id),
+                )
+            self.update_worker_profile(
+                actor,
+                employee_id,
+                display_name=display_name.strip(),
+                headline=cur.get("headline") or hl,
+                attributes=merged_attrs,
+            )
+
+        if isinstance(sprite, dict) and sprite.get("sprite_set"):
+            existing_sp = self.db.execute(
+                "SELECT 1 FROM worker_sprites WHERE employee_id=?", (employee_id,)
+            ).fetchone()
+            if not existing_sp:
+                self.set_worker_sprite(
+                    actor,
+                    employee_id,
+                    sprite_set=sprite["sprite_set"],
+                    body=sprite.get("body", "tailored"),
+                    palette=sprite.get("palette", "cosmic"),
+                    accessories=sprite.get("accessories") or {},
+                )
+
+        active_pa = self.db.execute(
+            "SELECT 1 FROM position_assignments WHERE position_id=? AND principal_id=? AND status='active'",
+            (pos_id, employee_id),
+        ).fetchone()
+        if not active_pa:
+            self.assign_position(actor, pos_id, employee_id)
+
+        if assign_as_head:
+            seat = self.db.execute(
+                "SELECT principal_id, status FROM department_seats WHERE department_id=?",
+                (department_id,),
+            ).fetchone()
+            if not seat or seat["principal_id"] != employee_id or seat["status"] != "active":
+                self.appoint_head(actor, department_id, employee_id)
+
+        return {"created": created, "employee": self.employee(employee_id)}
 
     def employee(self, employee_id):
         row=self.db.execute("SELECT * FROM employees WHERE id=?",(employee_id,)).fetchone()
@@ -6052,6 +6186,9 @@ class Company:
         data=dict(row)
         data["attributes"]=json.loads(data["attributes"])
         data["strengths"]=json.loads(data["strengths"]) if data.get("strengths") else []
+        emp_type=self._employee_type_from_attrs(data["attributes"])
+        data["employee_type"]=emp_type
+        data["is_human"]=(emp_type=="human")
         return data
 
     def seed_sprite_sets(self, path=None):
@@ -6296,7 +6433,7 @@ class Company:
         allowed = {
             "display_name", "headline", "viewpoint", "strengths", "growth_focus",
             "background", "attributes", "personality_traits", "communication_style",
-            "work_style", "skills",
+            "work_style", "skills", "employee_type", "is_human", "seniority",
         }
         unknown = set(fields) - allowed
         if unknown:
@@ -6335,6 +6472,18 @@ class Company:
             attributes["communication_style"] = str(fields["communication_style"] or "").strip()[:120]
         if "work_style" in fields:
             attributes["work_style"] = str(fields["work_style"] or "").strip()[:120]
+        if "employee_type" in fields:
+            et = str(fields["employee_type"] or "ai").strip().lower()
+            if et not in ("ai", "human"):
+                raise ValueError("employee_type must be 'ai' or 'human'")
+            attributes["employee_type"] = et
+            attributes["is_human"] = (et == "human")
+        elif "is_human" in fields:
+            ih = bool(fields["is_human"])
+            attributes["employee_type"] = "human" if ih else "ai"
+            attributes["is_human"] = ih
+        if "seniority" in fields and fields["seniority"] is not None:
+            attributes["seniority"] = str(fields["seniority"]).strip().lower()[:40]
         background = fields.get("background", current["background"])
         if not isinstance(background, str) or not background.strip():
             raise ValueError("background required")
@@ -6419,8 +6568,11 @@ class Company:
             )
         ]
         recent_interactions.reverse()
+        emp_type = self._employee_type_from_attrs(attrs)
         return {
             "identity": identity,
+            "employee_type": emp_type,
+            "is_human": emp_type == "human",
             "strengths": identity["strengths"],
             "viewpoint": identity.get("viewpoint"),
             "personality_traits": personality_traits,

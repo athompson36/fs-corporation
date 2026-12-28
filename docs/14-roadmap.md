@@ -574,4 +574,4 @@ Selected GitHub repository/fork IDs and App installation; exact enabled provider
 
 ## Immediate next implementation task
 
-**0.4.5 Custom Workers from Documented `.md` Blueprints + Sprite Images (ADR-094, Alembic `0032`)** is implemented, verified, and deployed on `fs-dev` and `fs-tech.io` (see [docs/27-custom-worker-format.md](27-custom-worker-format.md)). Remaining external/manual owner checks: live `fs-tech.io` admin & read-only SSO sign-in, physical phone Web Push delivery, and native Windows host installer interactive check.
+**0.4.6 AI Room & Department Architect Chat Agent, Ideal Employee Auto-Hire & Human Employees (ADR-095)** is implemented and verified (Alembic remains at `0032`). Remaining external/manual owner checks: physical phone Web Push delivery and native Windows host installer interactive check.

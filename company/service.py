@@ -1480,6 +1480,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <script src="/static/hq/metrics-ui.js"></script>
 <script src="/static/hq/project-wizard.js"></script>
 <script src="/static/hq/ota-ui.js"></script>
+<script src="/static/hq/org-architect.js"></script>
 <script>
 let headers = (function () {
   const t = (localStorage.getItem('ownerToken') || '').trim();
@@ -5968,6 +5969,66 @@ def create_app(
         return run(ident, idempotency_key, payload, lambda: (
             company.reorder_departments(ident["principal_id"], payload["items"]), 200))
 
+    @app.post("/api/v1/org/architect/chat")
+    def org_architect_chat_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.org_architect import architect_chat
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "org.architect.chat", **payload},
+            lambda: (
+                architect_chat(
+                    company,
+                    ident["principal_id"],
+                    messages=payload.get("messages"),
+                    message=payload.get("message"),
+                    current_draft=payload.get("current_draft"),
+                    mode=str(payload.get("mode") or "full"),
+                    desired_employee_count=int(
+                        payload.get("desired_employee_count")
+                        if payload.get("desired_employee_count") is not None
+                        else 3
+                    ),
+                    profile_id=payload.get("profile_id") or None,
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/org/architect/apply")
+    def org_architect_apply_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.org_architect import apply_architect_plan
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "org.architect.apply", **payload},
+            lambda: (
+                apply_architect_plan(
+                    company,
+                    ident["principal_id"],
+                    department_draft=payload.get("department_draft"),
+                    department_action=str(payload.get("department_action") or "auto"),
+                    room_spec=payload.get("room_spec"),
+                    place_room=bool(payload.get("place_room", False)),
+                    employees=payload.get("employees"),
+                    auto_hire=bool(payload.get("auto_hire", True)),
+                ),
+                200,
+            ),
+        )
+
     @app.post("/api/v1/org/positions")
     def org_positions_create(body: Command, authorization: str | None = Header(default=None),
                              idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
@@ -6477,9 +6538,44 @@ def create_app(
         ident = principal(authorization)
         scoped(ident, "organization.read")
         payload = envelope(ident, body)
-        return run(ident, idempotency_key, payload, lambda: (company.hire_employee(
-            ident["principal_id"], payload["id"], payload["position_id"], payload["display_name"],
-            payload.get("attributes") or {}, payload["background"]), 200))
+
+        def _do_hire():
+            emp_type = payload.get("employee_type")
+            if emp_type is None and payload.get("is_human"):
+                emp_type = "human"
+            attrs = dict(payload.get("attributes") or {})
+            pos_id = payload["position_id"]
+            if payload.get("ensure_position") and ":" in str(pos_id):
+                dept_id, role_title = str(pos_id).split(":", 1)
+                company.ensure_department_seat(dept_id)
+                if not company.db.execute("SELECT 1 FROM positions WHERE id=?", (pos_id,)).fetchone():
+                    company.create_position(ident["principal_id"], department_id=dept_id, title=role_title.strip())
+            res = company.hire_employee(
+                ident["principal_id"],
+                payload["id"],
+                pos_id,
+                payload["display_name"],
+                attrs,
+                payload["background"],
+                employee_type=emp_type,
+            )
+            if payload.get("headline"):
+                company.update_worker_profile(
+                    ident["principal_id"], payload["id"], headline=str(payload["headline"]).strip()[:160]
+                )
+            if payload.get("assign_position") or payload.get("assign_as_head"):
+                dept_id = str(pos_id).split(":", 1)[0]
+                company.ensure_department_seat(dept_id)
+                if not company.db.execute("SELECT 1 FROM positions WHERE id=?", (pos_id,)).fetchone():
+                    company.create_position(
+                        ident["principal_id"], department_id=dept_id, title=str(pos_id).split(":", 1)[1].strip()
+                    )
+                company.assign_position(ident["principal_id"], pos_id, payload["id"])
+                if payload.get("assign_as_head"):
+                    company.appoint_head(ident["principal_id"], dept_id, payload["id"])
+            return res, 200
+
+        return run(ident, idempotency_key, payload, _do_hire)
 
     @app.get("/api/v1/employees/{employee_id}")
     def get_employee(employee_id: str, authorization: str | None = Header(default=None)):

@@ -1437,10 +1437,13 @@
           if (bubble && !hasBubble) state.workerBubbles.delete(wt.worker.employee_id);
           if (!wt.isZoomedRoom && !wt.isHovered && !wt.isSelected && !hasBubble && !isSpeakingNow) continue;
 
+          const isHuman = Boolean(wt.worker.is_human || wt.worker.employee_type === 'human');
           const name = String(wt.worker.display_name || wt.worker.employee_id || 'Staff');
           const shortNm = name.length > 22 ? name.slice(0, 21) + '…' : name;
           const statusDot = isSpeakingNow
             ? '🔊 '
+            : isHuman
+            ? '★ '
             : wt.activeKind === 'meeting' || wt.activeKind === 'cross_department'
             ? '● '
             : wt.activeKind === 'work' || wt.activeKind === 'review'
@@ -1467,8 +1470,10 @@
             ? 'rgba(5, 150, 105, 0.94)'
             : wt.isSelected
             ? 'rgba(14, 165, 233, 0.94)'
+            : isHuman
+            ? 'rgba(12, 42, 38, 0.92)'
             : 'rgba(8, 13, 28, 0.88)';
-          ctx.strokeStyle = isSpeakingNow ? '#6ee7b7' : wt.isSelected ? '#ffffff' : (wt.activeKind ? '#34d399' : 'rgba(148,163,184,0.55)');
+          ctx.strokeStyle = isSpeakingNow ? '#6ee7b7' : wt.isSelected ? '#ffffff' : (isHuman ? '#5eead4' : (wt.activeKind ? '#34d399' : 'rgba(148,163,184,0.55)'));
           ctx.lineWidth = (wt.isSelected || isSpeakingNow) ? 1.6 : 1;
           ctx.beginPath();
           if (ctx.roundRect) ctx.roundRect(px - tw * 0.5, py - th * 0.5, tw, th, 9);
