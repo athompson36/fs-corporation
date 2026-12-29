@@ -201,12 +201,24 @@ export function Office({ v, base, api, spriteSets, scopes, go, onMutated, run, b
   const asking = new Set(base.inbox.map((x) => x.department_id));
   const busy = new Set(base.activity.map((a) => a.department_id).filter((x) => x && !asking.has(x))).size;
   const rooms = base.headquarters?.rooms?.length || 0;
+  const [hideNow, setHideNow] = useState<boolean>(() => {
+    try { return localStorage.getItem("fs_phone_now_hidden") === "1"; } catch { return false; }
+  });
+  const toggleNow = () => {
+    const next = !hideNow;
+    setHideNow(next);
+    try { localStorage.setItem("fs_phone_now_hidden", next ? "1" : "0"); } catch { /* ignore */ }
+  };
   return (
     <><Head go={go} t={!rooms ? "There’s no office yet" : busy ? `${plural(busy, "department")} ${busy === 1 ? "is" : "are"} working` : "The office is quiet"}
       s={rooms ? "Tap a room to see who’s there." : "Open one with a room for each department."} />
-      {base.activity.length ? <List>{base.activity.slice(0, 4).map((a) => (
-        <Row key={a.id} lead={<Ico n={a.kind === "review" ? "check" : "office"} tone="a" />} t={v.deptName(a.department_id)} s={asking.has(a.department_id as string) ? "Waiting on you" : v.doing(a)} />
-      ))}</List> : null}
+      {base.activity.length ? (
+        hideNow
+          ? <Btn onClick={toggleNow}>{`Show Right now (${base.activity.length})`}</Btn>
+          : <Card><div className="sb"><h2>Right now</h2><button type="button" className="bk" onClick={toggleNow}>Hide</button></div>{base.activity.slice(0, 4).map((a) => (
+            <Row key={a.id} lead={<Ico n={a.kind === "review" ? "check" : "office"} tone="a" />} t={v.deptName(a.department_id)} s={asking.has(a.department_id as string) ? "Waiting on you" : v.doing(a)} />
+          ))}</Card>
+      ) : null}
       {rooms ? null : <Btn tone="pri lg" disabled={saving || !canManageOrganization(scopes)} onClick={() => void run("The office is open.", () => api.createDefaultFloorplan())}>Open the office</Btn>}
       {rooms ? <div className="world"><HqWorldView api={api} headquarters={base.headquarters} activity={base.activity} spriteSets={spriteSets}
         canManage={canManageOrganization(scopes)} onMutated={onMutated} /></div> : null}</>
@@ -243,16 +255,31 @@ const TASK: Record<string, [string, string]> = {
   cancelled: ["Stopped", ""], failed: ["Failed", "w"], assigned: ["Handed out", "a"], review: ["Being checked", "a"],
   queued_for_head: ["Waiting for the head", ""], blocked_vacant_head: ["Nobody in charge", "w"],
 };
-export function Project({ v, base, d, scopes, go, open, id }: PageProps & { id: string }) {
+export function Project({ v, base, d, scopes, go, open, api, run, busy, id }: PageProps & { id: string }) {
   const p = base.projects.find((x) => x.id === id);
   const back = <Back to="projects" label="Projects" go={go} />;
+  const [prompt, setPrompt] = useState("Fulfill all locked items and finish queued work");
   if (!p) return <>{back}<h1>That project isn’t here</h1></>;
   const x = d[`project:${id}`] || {};
   const tasks = (x.tasks || []) as Any[]; const waiting = ((x.dispatches || []) as Any[]).filter((y) => y.status !== "assigned");
+  const locks = (x.locks || []) as Any[];
   const g = v.progress(p); const [t, tone] = v.standing(p);
   return (
     <>{back}<div className="sb"><h1>{title(id)}</h1><Pill tone={tone}>{t}</Pill></div><p className="m">{p.brief || x.brief}</p>
       {g?.all ? <Card><div className="sb"><b>{g.done} of {g.all} finished</b></div><Meter pct={(g.done / g.all) * 100} /></Card> : null}
+      {locks.length ? (
+        <Card>
+          <div className="sb"><h2>{plural(locks.length, "locked item")}</h2><Pill tone="w">Needs fix</Pill></div>
+          {locks.map((l) => (
+            <Row key={String(l.id)} t={String(l.title)} s={String(l.reason)}
+              end={<Btn tone="ok" disabled={busy || !canEnroll(scopes)} onClick={() => void run("Fixed.", () => api.fixProjectLock(id, String(l.id), String(l.fix_action)))}>{String(l.fix_label || "Fix")}</Btn>} />
+          ))}
+          <form className="stack" onSubmit={(e) => { e.preventDefault(); void run("Fulfilled locked items.", () => api.fulfillJobPrompt(id, prompt)); }}>
+            <label>Fulfill all by prompt<input value={prompt} onChange={(e) => setPrompt(e.target.value)} /></label>
+            <Btn tone="pri lg" submit disabled={busy || !canEnroll(scopes)}>Run prompt &amp; unlock all</Btn>
+          </form>
+        </Card>
+      ) : null}
       {v.needs.filter((n) => n.project === id).map((n) => <List key={n.key}><Row lead={<Ico n="q" tone="w" />} t={n.t} s={n.s} onClick={() => go(n.to)} /></List>)}
       <h2>Work</h2>
       {tasks.length || waiting.length ? <List>
@@ -279,11 +306,13 @@ export function NewProject({ base, api, go, run, busy, open }: PageProps) {
 }
 
 // ------------------------------------------------------------------ People
-export function People({ v, failed, go }: PageProps) {
+export function People({ v, d, api, scopes, failed, go, run, busy }: PageProps) {
   const due = v.staff.filter((p) => v.learning(p.id).length).length;
+  const vacCount = Number(d.openings?.vacant_count || 0);
   return (
     <><Head go={go} t={failed.people ? "Staff aren’t available" : v.staff.length ? `${plural(v.staff.length, "person works", "people work")} here` : "Nobody works here yet"}
-      s={due ? `${due === 1 ? "One has" : due === 2 ? "Two have" : `${due} have`} training that’s due.` : v.staff.length ? "Everyone’s training is up to date." : "Hire someone to get started."} />
+      s={due ? `${due === 1 ? "One has" : due === 2 ? "Two have" : `${due} have`} training that’s due.` : v.staff.length ? "Everyone’s training is up to date." : "Fill all open positions in one tap."} />
+      {vacCount > 0 ? <Btn tone="pri lg" disabled={busy || !canManageOrganization(scopes)} onClick={() => void run("All open positions filled.", () => api.fillAllOpenPositions())}>{`Fill all ${vacCount} open positions`}</Btn> : null}
       {v.staff.length ? <List>{v.staff.map((p) => { const [t, tone] = v.mood(p); const isH = Boolean(p.is_human || p.employee_type === "human"); return (
         <Row key={p.id} lead={<Face p={v.person(p.id)} />} t={p.display_name} s={v.deptName(v.deptOf(p))} end={<span className="fl" style={{ gap: 6 }}>{isH ? <Pill tone="h">Human</Pill> : null}<Pill tone={tone}>{t}</Pill></span>} onClick={() => go(`people/${enc(p.id)}`)} />
       ); })}</List> : null}
@@ -377,9 +406,11 @@ export function Hire({ v, d, api, scopes, go, run, busy }: PageProps) {
     }, "people");
   };
   const job = (id: unknown) => String(id || "").split(":")[1] || words(id);
+  const totalVac = Number(o.vacant_count || vac.length || 0);
   return (
     <><Back to="people" label="People" go={go} /><h1>{people.length ? `${plural(people.length, "person", "people")} to choose from` : "Find someone new"}</h1>
-      <p className="m">{!ok ? cannot : ready || people.length ? "Your AI writes the people you choose from." : "Connect an AI first. It writes the people you choose from."}</p>
+      <p className="m">{!ok ? cannot : totalVac ? `${plural(totalVac, "open position")} across departments — fill all at once or search individually.` : ready || people.length ? "Your AI writes the people you choose from." : "Connect an AI first. It writes the people you choose from."}</p>
+      {totalVac > 0 ? <Btn tone="pri lg" disabled={busy || !ok} onClick={() => void run("All open positions filled.", () => api.fillAllOpenPositions())}>{`Fill all ${totalVac} open positions`}</Btn> : null}
       {people.map((c) => <Card key={c.id}><div className="fl"><Face p={{ id: c.id, display_name: c.display_name, sprite: c.sprite }} size={60} /><div className="t"><b>{c.display_name}</b><p className="m s">{job(c.target_position_id)}, {v.deptName(c.target_department_id)}</p></div></div>
         <p>{c.background || c.bio || c.headline}</p><div className="wrap">{((c.personality_traits || []) as string[]).slice(0, 3).map((x) => <Pill key={x}>{words(x)}</Pill>)}</div>
         <div className="pairc"><Btn tone="ok" disabled={busy || !ok} onClick={() => void run(`${c.display_name} is hired.`, () => api.hireCandidate(c.id))}>Hire {String(c.display_name).split(" ")[0]}</Btn>
@@ -436,7 +467,7 @@ export function Hire({ v, d, api, scopes, go, run, busy }: PageProps) {
 }
 
 // ------------------------------------------------------------------ Money
-export function Money({ v, d, failed, base, api, scopes, go, open, ask, run }: PageProps) {
+export function Money({ v, d, failed, base, api, scopes, go, open, ask, run, busy }: PageProps) {
   const m = v.money; const profiles = (d.profiles?.profiles || []) as Any[]; const by = (d.usage?.by_profile || []) as Any[];
   const used = profiles.map((p) => ({ p, u: by.find((x) => x.profile_id === p.id) || {} })).sort((a, b) => (b.u.cost_cents || 0) - (a.u.cost_cents || 0));
   const paid = used.filter((x) => !isLocal(x.p) || x.u.cost_cents);
@@ -457,7 +488,23 @@ export function Money({ v, d, failed, base, api, scopes, go, open, ask, run }: P
         <Row lead={<Ico n="money" />} t="Bills, statements and credits" s="Every detail" onClick={() => open("finance")} />
       </List>
       <Card><div className="sb"><div><b>Practice money</b><p className="m s">Pretend credits. Never charged</p></div><span className="n">{usd(co.simulated_spend_cents)}</span></div>
-        {co.reserved_cents ? <Kv k="Set aside for work under way" num>{usd(co.reserved_cents)}</Kv> : null}</Card></>
+        {co.reserved_cents ? <Kv k="Set aside for work under way" num>{usd(co.reserved_cents)}</Kv> : null}</Card>
+      <Card>
+        <div className="sb"><h2>Investments (Pretend money lab)</h2><Pill tone="a">{`${((d.investments?.portfolios || []) as Any[]).length} portfolio(s)`}</Pill></div>
+        {((d.investments?.portfolios || []) as Any[]).length
+          ? ((d.investments?.portfolios || []) as Any[]).slice(0, 3).map((item) => (
+            <Row key={String(item.portfolio?.id)} t={String(item.portfolio?.name || "Portfolio")}
+              s={`${item.portfolio?.mode === "live" ? "Live" : "Pretend"} · ${((Number(item.metrics?.return_bps || 0)) / 100).toFixed(2)}%`}
+              end={<span className="n">{usd(item.metrics?.total_value_cents || 0)}</span>} />
+          ))
+          : <p className="m s">Propose a pretend-money stock &amp; crypto portfolio and trend real-time values on Desk or tap below.</p>}
+        <div className="pairc">
+          {!d.investments?.departments_ready
+            ? <Btn tone="ok" disabled={busy || !canManageOrganization(scopes)} onClick={() => void run("Investment teams active.", () => api.activateInvestmentDepartments())}>Activate teams</Btn>
+            : <Btn tone="ok" disabled={busy || !canEnroll(scopes)} onClick={() => void run("Quotes refreshed.", () => api.refreshInvestmentQuotes())}>Refresh quotes</Btn>}
+          <Btn tone="pri" disabled={busy || !canEnroll(scopes)} onClick={() => void run("Portfolio proposed.", () => api.proposeInvestmentPortfolio({ name: "Balanced Learning Fund", risk_profile: "balanced", starting_cash_usd: 100000 }))}>Propose portfolio</Btn>
+        </div>
+      </Card></>
   );
 }
 

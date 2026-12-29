@@ -490,8 +490,8 @@ Tests prompt injection boundaries.
         with tempfile.TemporaryDirectory() as tmp:
             db = str(Path(tmp) / "m0032.db")
             rev = ensure_migrations(db)
-            self.assertEqual(rev, "0032_worker_sprite_images")
-            self.assertEqual(HEAD_REVISION, "0032_worker_sprite_images")
+            self.assertEqual(rev, "0033_investments")
+            self.assertEqual(HEAD_REVISION, "0033_investments")
             c = Company(db)
             try:
                 cols = {r[1] for r in c.db.execute("PRAGMA table_info(worker_sprite_images)")}

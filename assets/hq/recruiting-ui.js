@@ -68,6 +68,7 @@
       const gateNotice = document.getElementById('recruiting-gate-notice');
       const genBtn = document.getElementById('recruiting-generate-btn');
       const quickAllBtn = document.getElementById('recruiting-quick-hire-all-btn');
+      const fillAllOpenBtn = document.getElementById('recruiting-fill-all-open-btn');
       const opSummary = document.getElementById('recruiting-operating-summary');
       const ready = Boolean(state.apiConnected && state.bestModel);
       if (badge) {
@@ -112,6 +113,16 @@
             ? `Quick Hire All Available Seats (${vac})`
             : 'Quick Hire All Available Seats';
           quickAllBtn.disabled = !(state.canWrite && vac > 0 && (ready || allCoveredByDrafts));
+        }
+      }
+      if (fillAllOpenBtn) {
+        const totalVac = (state.openings || []).filter((o) => o.vacant !== false).length;
+        if (totalVac === 0) {
+          fillAllOpenBtn.textContent = 'All Open Positions Filled ✓';
+          fillAllOpenBtn.disabled = true;
+        } else {
+          fillAllOpenBtn.textContent = `Fill All Open Positions (${totalVac})`;
+          fillAllOpenBtn.disabled = !state.canWrite;
         }
       }
       if (opSummary) {
@@ -594,6 +605,30 @@
             await onReloadAll();
           } catch (err) {
             setStatus('Quick Hire All failed: ' + (err.message || err));
+          } finally {
+            await refresh();
+          }
+        });
+      }
+
+      const fillAllOpenBtn = document.getElementById('recruiting-fill-all-open-btn');
+      if (fillAllOpenBtn) {
+        fillAllOpenBtn.addEventListener('click', async () => {
+          const focus = (document.getElementById('recruiting-focus')?.value || '').trim();
+          const selectedModel = (document.getElementById('recruiting-model-select')?.value || '').trim();
+          fillAllOpenBtn.disabled = true;
+          fillAllOpenBtn.textContent = 'Filling All Open Positions…';
+          setStatus('Filling every vacant head and team seat with onboarding certified…');
+          try {
+            const payload = { include_heads: true, include_dormant: true, use_ai: true, auto_certify_onboarding: true };
+            if (selectedModel) payload.profile_id = selectedModel;
+            if (focus) payload.focus_notes = focus;
+            const wrapped = await apiCmd('POST', '/api/v1/recruiting/fill-all-open-positions', payload, 'rec-fill-all');
+            const out = wrapped.result || wrapped;
+            setStatus(out.detail || `Filled ${out.hired_count || 0} open positions.`);
+            await onReloadAll();
+          } catch (err) {
+            setStatus('Fill All Open Positions failed: ' + (err.message || err));
           } finally {
             await refresh();
           }

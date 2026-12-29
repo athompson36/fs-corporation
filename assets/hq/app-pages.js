@@ -133,9 +133,10 @@
 
   function index() {
     const out = [['today', 'Today', 'What needs your OK'], ['office', 'Office', 'See the building, Boardroom and audio'], ['office/rooms', 'Change the rooms', 'Office'],
-      ['projects', 'Projects', 'Work under way, wizard and repos'], ['projects/goals', 'Goals', 'Projects and office metrics'], ['projects/news', 'News', 'Projects'], ['projects/new', 'New project', 'Projects'],
-      ['people', 'Staff', 'People'], ['people/departments', 'Departments', 'People'], ['people/hire', 'Hire', 'People'],
+      ['projects', 'Projects', 'Work under way, wizard and repos'], ['projects/locks', 'Locked items', 'Fix and unlock items holding up jobs'], ['projects/goals', 'Goals', 'Projects and office metrics'], ['projects/news', 'News', 'Projects'], ['projects/new', 'New project', 'Projects'],
+      ['people', 'Staff', 'People'], ['people/departments', 'Departments', 'People'], ['people/hire', 'Hire', 'People, fill all open positions'],
       ['money', 'This month', 'Money, spending'], ['money/bills', 'Bills', 'Money, statements, credits, refunds'], ['money/limits', 'Limits', 'Money'],
+      ['money/investments', 'Investments', 'Portfolios, charts, pretend money & broker connectors'],
       ['settings', 'AI', 'Settings, models, keys'], ['settings/rules', 'Rules', 'Settings, permissions'], ['settings/phones', 'Phones', 'Settings, pair a phone'],
       ['settings/connections', 'Connections', 'Settings, GitHub, news sources, keys'], ['settings/system', 'System', 'Settings, history, computers, updates'], ['settings/advanced', 'Advanced', 'Every detailed control'],
       ['settings/advanced/repos', 'Repositories', 'Department repos, local folders and GitHub PAT browser'], ['settings/advanced/metrics', 'Office metrics', 'Harmony, efficiency, quality and health'], ['settings/advanced/updates', 'Software updates', 'Check, verify and install updates']];
@@ -166,12 +167,14 @@
     if (kind && details[kind]) return details[kind](id);
     if (firstOpen()) return pages.first();
     const n = needs();
+    const lk = S.d.locks || {}; const totalLocks = Number(lk.total_locked_items || 0);
+    const lockAlert = totalLocks ? card(`<div class="fl">${ico('lock', 'w')}<div class="t"><h2>${esc(plural(totalLocks, 'locked item'))} holding up ${esc(plural(lk.affected_projects_count || 1, 'job'))}</h2><p class="m s">Fix them one by one or use a text prompt to unlock and finish everything at once.</p></div>${btn('Fix locked items', { c: 'pri', go: 'projects/locks' })}</div>`, 'lock-banner') : '';
     const checking = sessions().filter((a) => a.kind === 'review');
     const soon = checking.length ? card(`<div class="fl">${ico('clock')}<div><h2>Coming back to you soon</h2><p class="m s">${esc(checking.map((a) => `${deptName(a.department_id)} is ${doing(a).toLowerCase().replace(/ on (.*)$/, () => (a.project_id ? ' on ' + projName(a.project_id) : ''))}`).slice(0, 2).join('. '))}. You’ll get it when it passes.</p></div></div>`) : '';
     return hd(n.length ? `${plural(n.length, 'thing')} ${n.length === 1 ? 'needs' : 'need'} your OK` : 'Nothing needs you right now',
       A.isPaused() ? 'The company is paused. You can still answer; work starts when you open again.' : n.length ? 'Everything else is moving. Nothing on this list happens until you say so.' : 'When someone has a question or needs your OK, it shows up here.')
-      + two(col(n.length ? list(...n.map(needRow)) : empty('You’re all caught up', projects().length ? 'Work carries on without you.' : 'Give the company something to do.', btn(projects().length ? 'See the projects' : 'New project', { c: 'ok', go: projects().length ? 'projects' : 'projects/new' })), soon,
-        `<div class="fl">${btn('Write a note to yourself', { act: 'note', scope: 'owner.escalate', i: 'plus' })}${btn('Ask your consultant for ideas', { go: 'settings/advanced/consultant' })}</div>`), col(nowCard(), moneyCard()));
+      + two(col(lockAlert, n.length ? list(...n.map(needRow)) : empty('You’re all caught up', projects().length ? 'Work carries on without you.' : 'Give the company something to do.', btn(projects().length ? 'See the projects' : 'New project', { c: 'ok', go: projects().length ? 'projects' : 'projects/new' })), soon,
+        `<div class="fl wrap">${btn('Write a note to yourself', { act: 'note', scope: 'owner.escalate', i: 'plus' })}${btn('Investments lab', { i: 'chart', go: 'money/investments' })}${btn('Ask your consultant for ideas', { go: 'settings/advanced/consultant' })}</div>`), col(nowCard(), moneyCard()));
   };
 
   const back = ['today', 'Today'];
@@ -275,6 +278,11 @@
   const plan = () => plans().find((p) => p.id === (S.d.hq || {}).active_floorplan_id) || plans()[plans().length - 1];
   const roomName = (r) => r.label || (r.department_id ? deptName(r.department_id) : words(r.room_type));
   let view = '3d';
+  let nowHidden = (() => { try { return localStorage.getItem('fs_office_now_hidden') === '1'; } catch (_) { return false; } })();
+  function setNowHidden(flag) {
+    nowHidden = Boolean(flag);
+    try { localStorage.setItem('fs_office_now_hidden', nowHidden ? '1' : '0'); } catch (_) { /* ignore */ }
+  }
   function rightNow() {
     const q = new Set(openQuestions().map((x) => x.department_id));
     const seen = new Set(); const out = [];
@@ -288,12 +296,19 @@
     const s = `${first ? deptName(first.department_id) + ' is waiting on you. ' : ''}${plural(rooms().length, 'room')}${plan() ? ' on the ' + String(plan().name || 'main floor').toLowerCase() : ''}. Click a room to go in.`;
     return [t, s];
   }
-  function nowList() {
+  function nowList(hideable) {
     const r = rightNow().out.slice(0, 5);
-    return `<h2>Right now</h2>${r.length ? r.map((x) => {
+    const head = hideable
+      ? `<div class="sb now-hd"><h2>Right now</h2><button type="button" class="lk now-tog" data-act="toggleNow" aria-label="Hide Right now list">Hide</button></div>`
+      : '<h2>Right now</h2>';
+    return `${head}${r.length ? r.map((x) => {
       const room = rooms().find((y) => y.department_id === x[0]);
       return row(`<i class="dot ${x[2] ? 'warn' : ''}"></i>`, deptName(x[0]), x[1], '', room ? { c: 'c', go: 'office/room/' + enc(room.id) } : { c: 'c' });
     }).join('') : '<p class="m s">Nobody is working on anything at the moment.</p>'}`;
+  }
+  function nowToggleLabel() {
+    const count = rightNow().out.length;
+    return nowHidden ? (count ? `Right now (${count})` : 'Show Right now') : 'Hide Right now';
   }
   const engine = () => { try { return worldEngine; } catch (_) { return null; } }; // eslint-disable-line no-undef
   pages.office = function office(main, sub, id) {
@@ -308,11 +323,12 @@
     const soundBtn = btn(muted ? 'Muted' : 'Sound', { i: muted ? 'mute' : 'vol', act: 'soundToggle', aria: muted ? 'Unmute campus audio' : 'Mute campus audio' });
     const voicesBtn = btn('Voices', { act: 'soundMixer' });
     const boardBtn = btn('Boardroom', { i: 'q', act: 'boardroom' });
+    const nowToggleBtn = btn(nowToggleLabel(), { act: 'toggleNow', c: nowHidden ? 'ok' : '', aria: nowHidden ? 'Show Right now list' : 'Hide Right now list' });
     main.innerHTML = view === 'list' && !inRoom
       ? hd(t, s, seg([['3d', '3D', 'view'], ['plan', 'Plan', 'view'], ['list', 'List', 'view']], 'list') + boardBtn + btn('Change rooms', { i: 'room', go: 'office/rooms' }))
-        + two(list(...rooms().map((r) => row(ico('room', r.status === 'active' ? 'a' : ''), roomName(r), `${words(r.room_type)}. ${plural((r.workers || []).length, 'person', 'people')}, room for ${r.capacity}`, r.status === 'active' ? '' : pill(r.status === 'planned' ? 'Planned' : 'Closed'), { go: 'office/room/' + enc(r.id), c: 'c' }))), card(nowList()))
+        + two(list(...rooms().map((r) => row(ico('room', r.status === 'active' ? 'a' : ''), roomName(r), `${words(r.room_type)}. ${plural((r.workers || []).length, 'person', 'people')}, room for ${r.capacity}`, r.status === 'active' ? '' : pill(r.status === 'planned' ? 'Planned' : 'Closed'), { go: 'office/room/' + enc(r.id), c: 'c' }))), card(nowList(false)))
       : `<div class="stage ${inRoom ? 'in-room' : ''}"></div>${inRoom ? `<div class="over ttl">${`<button type="button" class="bk" data-go="office">${ic('back', 18)}Whole floor</button>`}<h1 tabindex="-1">${esc(roomName(inRoom))}</h1><p class="m" id="fs-room-why"></p></div><aside class="side" id="fs-room"><p class="m">Getting the latest.</p></aside>`
-        : `<div class="over ttl"><h1 tabindex="-1">${esc(t)}</h1><p class="m">${esc(s)}</p></div><div class="over tr">${seg([['3d', '3D', 'view'], ['plan', 'Plan', 'view'], ['list', 'List', 'view']], view === 'iso' ? '3d' : view)}${boardBtn}${btn('Change rooms', { i: 'room', go: 'office/rooms' })}</div><div class="over now card">${nowList()}</div><div class="over bl">${btn('', { i: 'plus', act: 'zoom', arg: 'in', c: 'sq', aria: 'Closer' })}${btn('', { i: 'minus', act: 'zoom', arg: 'out', c: 'sq', aria: 'Further away' })}${btn('Whole floor', { act: 'zoom', arg: 'fit' })}${btn('View', { act: 'viewMenu', c: 'menu' })}${soundBtn}${voicesBtn}<div id="fs-view" class="card" hidden></div></div>`}`;
+        : `<div class="over ttl"><h1 tabindex="-1">${esc(t)}</h1><p class="m">${esc(s)}</p></div><div class="over tr">${seg([['3d', '3D', 'view'], ['plan', 'Plan', 'view'], ['list', 'List', 'view']], view === 'iso' ? '3d' : view)}${boardBtn}${btn('Change rooms', { i: 'room', go: 'office/rooms' })}</div><div class="over now card" id="fs-office-now" ${nowHidden ? 'hidden' : ''}>${nowList(true)}</div><div class="over bl">${btn('', { i: 'plus', act: 'zoom', arg: 'in', c: 'sq', aria: 'Closer' })}${btn('', { i: 'minus', act: 'zoom', arg: 'out', c: 'sq', aria: 'Further away' })}${btn('Whole floor', { act: 'zoom', arg: 'fit' })}${btn('View', { act: 'viewMenu', c: 'menu' })}${nowToggleBtn}${soundBtn}${voicesBtn}<div id="fs-view" class="card" hidden></div></div>`}`;
     const host = main.querySelector('.stage');
     if (host) {
       A.mount(host, ['hq-stage']);
@@ -328,11 +344,27 @@
   pages.office.live = (main) => {
     const now = main.querySelector('.now');
     if (now) {
-      now.innerHTML = nowList();
+      now.hidden = nowHidden;
+      now.innerHTML = nowList(true);
+      const tBtn = main.querySelector('.over.bl [data-act="toggleNow"]');
+      if (tBtn) { tBtn.textContent = nowToggleLabel(); tBtn.classList.toggle('ok', nowHidden); }
       const [t, s] = officeHead();
       main.querySelector('.ttl h1').textContent = t; main.querySelector('.ttl p').textContent = s;
     } else if (S.route[1] === 'room') drawRoom(S.route[2]);
     else if (!main.querySelector('form.dirty')) { delete main.dataset.at; A.draw(true); }
+  };
+  acts.toggleNow = () => {
+    setNowHidden(!nowHidden);
+    const panel = document.getElementById('fs-office-now');
+    if (panel) panel.hidden = nowHidden;
+    const tBtn = document.querySelector('#fs-main .over.bl [data-act="toggleNow"]');
+    if (tBtn) {
+      tBtn.textContent = nowToggleLabel();
+      tBtn.classList.toggle('ok', nowHidden);
+      tBtn.setAttribute('aria-label', nowHidden ? 'Show Right now list' : 'Hide Right now list');
+    }
+    const vBox = document.getElementById('fs-view');
+    if (vBox && !vBox.hidden) { vBox.hidden = true; acts.viewMenu(); }
   };
   // Clicks in the building open this app's pages, except in the detailed office tool.
   global.FSAppOpen = (kind, id) => {
@@ -354,7 +386,7 @@
     const mir = (label, sel) => `<div class="lb">${label}</div><div class="fl wrap">${[...document.querySelectorAll(sel)].map((b, i) => `<button type="button" class="tog ${b.classList.contains('active') ? 'on' : ''}" data-act="mirror" data-arg="${esc(sel)}|${i}">${esc({ Isometric: 'Flat 3D', Cosmic: 'Night', Activity: 'What’s happening', Grid: 'Floor lines', Labels: 'Names', Motion: 'Less motion', 'Reduced motion': 'Less motion', 'Auto-orbit': 'Turn slowly', Orbit: 'Normal', 'Low angle': 'Low', Aerial: 'From above' }[b.textContent] || b.textContent)}</button>`).join('')}</div>`;
     box.innerHTML = (plans().length > 1 ? fld('Floor', 'floor', { opts: plans().map((p) => [p.id, p.name]), v: document.getElementById('hq-floor-select').value }) : '')
       + mir('Look from', '[data-hq-3d-preset],#hq-3d-autorotate') + mir('Light', '[data-hq-3d-theme]') + mir('Show', '[data-hq-layer]')
-      + `<div class="lb">Also</div><div class="fl wrap"><button type="button" class="tog ${view === 'iso' ? 'on' : ''}" data-act="view" data-arg="${view === 'iso' ? '3d' : 'iso'}">Simple drawing</button><button type="button" class="tog" data-act="fullScreen">Full screen</button><button type="button" class="tog ${document.getElementById('hq-stage').classList.contains('show-extras') ? 'on' : ''}" data-act="extras">Live feed and small map</button></div><p class="m s">Drag to turn. Scroll to go closer. Click a person to talk to them.</p>`;
+      + `<div class="lb">Also</div><div class="fl wrap"><button type="button" class="tog ${!nowHidden ? 'on' : ''}" data-act="toggleNow">Right now list</button><button type="button" class="tog ${view === 'iso' ? 'on' : ''}" data-act="view" data-arg="${view === 'iso' ? '3d' : 'iso'}">Simple drawing</button><button type="button" class="tog" data-act="fullScreen">Full screen</button><button type="button" class="tog ${document.getElementById('hq-stage').classList.contains('show-extras') ? 'on' : ''}" data-act="extras">Live feed and small map</button></div><p class="m s">Drag to turn. Scroll to go closer. Click a person to talk to them.</p>`;
     const f = box.querySelector('[name=floor]');
     if (f) f.addEventListener('change', () => { const s = document.getElementById('hq-floor-select'); s.value = f.value; s.dispatchEvent(new Event('change')); });
   };
@@ -475,7 +507,10 @@
   document.addEventListener('drop', (e) => { const c = e.target.closest && e.target.closest('[data-slot]'); if (c) { e.preventDefault(); moveRoom(e.dataTransfer.getData('text/plain'), c.dataset.slot).catch((x) => toast(x.message)); } });
 
   // ---------------------------------------------------------------- Projects
-  const P3 = (on) => seg([['projects', 'Projects'], ['projects/goals', 'Goals'], ['projects/news', 'News']], on);
+  const P3 = (on) => {
+    const tot = Number((S.d.locks || {}).total_locked_items || 0);
+    return seg([['projects', 'Projects'], ['projects/locks', tot ? `Locked (${tot})` : 'Locked items'], ['projects/goals', 'Goals'], ['projects/news', 'News']], on);
+  };
   const kindIcon = (p) => (p.domain === 'hardware' ? 'chip' : 'web');
   const kindName = (p) => (p.domain === 'hardware' ? 'Hardware' + (p.platform ? ', ' + String(p.platform).toUpperCase() : '') : 'Software');
   function progress(p) {
@@ -488,6 +523,7 @@
   function standing(p) {
     if (needs().some((n) => n.project === p.id)) return ['Waiting on you', 'w'];
     if (p.completed) return ['Finished', 'a'];
+    if (Number(p.blocker_count || 0) > 0) return [`${p.blocker_count} locked`, 'w'];
     const b = p.blockers || [];
     if (b.includes('company_paused')) return ['Paused', ''];
     if (b.includes('qc_pending')) return ['Being checked', 'a'];
@@ -496,25 +532,179 @@
     return ['Not started', ''];
   }
   pages.projects = function projectsPage(main, sub, third) {
+    if (sub === 'locks') return allLockedItemsPage();
     if (sub === 'goals') return goals();
     if (sub === 'news') return news();
     if (sub === 'new') return newProject();
-    if (sub) return third === 'work' ? handOut(sub) : project(sub);
+    if (sub) return third === 'work' ? handOut(sub) : third === 'locks' ? projectLocksPage(sub) : project(sub);
     const ps = projects().slice().sort((a, b) => (standing(b)[1] === 'w') - (standing(a)[1] === 'w'));
-    const open = ps.filter((p) => !p.completed).length; const w = ps.filter((p) => standing(p)[0] === 'Waiting on you').length;
+    const open = ps.filter((p) => !p.completed).length; const w = ps.filter((p) => standing(p)[1] === 'w').length;
     const found = items('repos', 'candidates').filter((c) => !c.enrolled); const asks = items('cross').filter((x) => x.status === 'pending_acceptance');
-    const gen = can('project.enroll') && (S.d.conn || {}).connected;
-    return hd(ps.length ? `${plural(open, 'project')} under way` : 'No projects yet', ps.length ? (w ? (w === 1 ? 'One is waiting on you.' : `${w} are waiting on you.`) : 'None of them is waiting on you.') : 'Say what you want and the company gets to work.', P3('projects'))
-      + two(col(ps.length ? list(...ps.map((p) => { const g = progress(p); const s = standing(p); return row(ico(kindIcon(p)), projName(p.id), p.brief, pill(s[0], s[1]), { go: 'projects/' + enc(p.id), c: 'tall', under: g.all ? `<div class="fl prog">${bar(g.done / g.all * 100)}<span class="m s">${g.done} of ${g.all} done</span></div>` : '<div class="m s">No work handed out yet</div>' }); })) : empty('Nothing here yet', 'Start one on the right, or bring in a folder you already have.'),
+    const canStart = can('project.enroll');
+    const totalLocks = Number((S.d.locks || {}).total_locked_items || 0);
+    return hd(ps.length ? `${plural(open, 'project')} under way` : 'No projects yet', ps.length ? (totalLocks ? `${plural(totalLocks, 'locked item')} across your projects — unlock them in one click or by prompt.` : w ? (w === 1 ? 'One needs attention.' : `${w} need attention.`) : 'Everything is moving smoothly.') : 'Say what you want and the company unlocks every step and gets to work.', P3('projects'))
+      + two(col(
+        totalLocks ? card(`<div class="fl">${ico('lock', 'w')}<div class="t"><h2>${esc(plural(totalLocks, 'locked item'))} need attention</h2><p class="m s">Correct any locked item directly or let a text prompt fulfill them all.</p></div>${btn('Open locked items', { c: 'pri', go: 'projects/locks' })}</div>`, 'lock-banner') : '',
+        ps.length ? list(...ps.map((p) => { const g = progress(p); const s = standing(p); return row(ico(kindIcon(p)), projName(p.id), p.brief, pill(s[0], s[1]), { go: 'projects/' + enc(p.id), c: 'tall', under: g.all ? `<div class="fl prog">${bar(g.done / g.all * 100)}<span class="m s">${g.done} of ${g.all} done</span></div>` : '<div class="m s">No work handed out yet</div>' }); })) : empty('Nothing here yet', 'Describe what you want on the right to start immediately with all setup unlocked.'),
         found.length ? sec('Found on this computer') + list(...found.map((c) => row(ico('box'), projName(c.id), 'A project folder that isn’t in the company yet', btn('Bring it in', { c: 'ok', act: 'bringIn', arg: c.id, scope: 'project.enroll' })))) : ''),
-      col(card(`<form data-form="plan" class="col"><h2>Start something</h2><p class="m s">Say what you want in a sentence. The company writes the plan, picks the departments and starts.</p>${fld('What do you want?', 'goal', { lines: 3, ph: 'A birdhouse camera that texts me' })}${fld('Kind', 'domain', { opts: [['software', 'Software'], ['hardware', 'Something you hold']] })}<p class="err" role="alert"></p>${btn('Plan it for me', { c: 'pri wide', submit: true, off: !gen })}${(S.d.conn || {}).connected ? '' : '<p class="m s">Connect an AI in Settings first.</p>'}</form>${btn('Guided 5-step wizard', { c: 'ok wide', i: 'plus', act: 'wizard', scope: 'project.enroll' })}${btn('Set it up myself', { c: 'wide', go: 'projects/new' })}`),
+      col(card(`<form data-form="plan" class="col"><h2>Start or unlock a job by prompt</h2><p class="m s">Type what you want done. Automatically fulfills locked items (staffing, permissions, training, hardware skills, dispatches, and independent QC).</p>${fld('Target job', 'target_project', { opts: [['', 'Create a new project']].concat(ps.filter((p) => !p.completed).map((p) => [p.id, `Unlock & finish: ${projName(p.id)}${p.locked_count ? ` (${p.locked_count} locked)` : ''}`])) })}${fld('What do you want done?', 'goal', { lines: 3, ph: 'A birdhouse camera that texts me — or: Fulfill all locked items and finish this job', req: true })}${fld('Kind (for new projects)', 'domain', { opts: [['auto', 'Auto-detect from prompt'], ['software', 'Software'], ['hardware', 'Something you hold (Hardware)']] })}<label class="fl s"><input type="checkbox" name="fulfill_locks" value="1" checked/><span>Fulfill all locked items automatically</span></label><p class="err" role="alert"></p>${btn('Run prompt & fulfill locks', { c: 'pri wide', submit: true, off: !canStart })}</form>${btn('Guided 5-step wizard', { c: 'ok wide', i: 'plus', act: 'wizard', scope: 'project.enroll' })}${btn('Set it up myself', { c: 'wide', go: 'projects/new' })}`),
         card(`<h2>Repositories</h2><p class="m s">Attach local folders or GitHub repos and review department branches.</p>${btn('Open repositories', { c: 'wide', i: 'box', go: 'settings/advanced/repos' })}`),
         card(`<h2>Between departments</h2>${asks.length ? asks.map((x) => row('', `${deptName(x.requesting_department_id)}: ${x.subject}`, `From ${deptName(x.delivering_department_id)}${x.project_id ? ', for ' + projName(x.project_id) : ''}`, '', { c: 'c' }) + btn('Accept for ' + deptName(x.delivering_department_id), { c: 'ok wide', act: 'accept', arg: x.id, scope: 'organization.write' })).join('') : '<p class="m s">Nobody is asking another department for anything.</p>'}<div class="kv">${link('Ask one department to help another', { act: 'crossAsk', scope: 'organization.write' })}</div>`)));
   };
   acts.wizard = () => { if (global.__projectWizard && global.__projectWizard.open) global.__projectWizard.open(); else go('projects/new'); };
   forms.plan = async (v, f) => {
-    f.querySelector('button').textContent = 'Planning. This can take a minute';
-    try { const r = await send('POST', 'company/auto-generate-workflow', { goal: v.goal.trim(), domain: v.domain, platform: 'esp32', use_live_model: true }); f.classList.remove('dirty'); await changed(r.detail || 'The plan is ready.'); if (r.project_id) go('projects/' + enc(r.project_id)); } finally { const b = f.querySelector('button'); if (b) b.textContent = 'Plan it for me'; }
+    const b = f.querySelector('[type=submit]');
+    b.textContent = 'Working & unlocking…';
+    try {
+      const target = String(v.target_project || '').trim();
+      const fulfillAll = Boolean(v.fulfill_locks);
+      let r;
+      if (target || fulfillAll || !(S.d.conn || {}).connected) {
+        const payload = {
+          prompt: v.goal.trim(),
+          project_id: target || undefined,
+          domain: v.domain && v.domain !== 'auto' ? v.domain : undefined,
+          platform: 'esp32',
+          auto_resume: false,
+          auto_accept: false,
+          use_live_model: true,
+        };
+        r = await send('POST', target ? `projects/${enc(target)}/fulfill-prompt` : 'projects/fulfill-prompt', payload);
+      } else {
+        r = await send('POST', 'company/auto-generate-workflow', { goal: v.goal.trim(), domain: v.domain === 'hardware' ? 'hardware' : 'software', platform: 'esp32', use_live_model: true, fulfill_locks: true });
+      }
+      f.classList.remove('dirty');
+      await changed(r.detail || 'Done — locked items fulfilled.');
+      if (r.project_id) go('projects/' + enc(r.project_id));
+    } finally {
+      if (b) b.textContent = 'Run prompt & fulfill locks';
+    }
+  };
+
+  function renderLockCard(pid, lock) {
+    const fields = (lock.editable_fields || []).map((ef) => {
+      if (ef.type === 'employee_optional') {
+        return fld(ef.label, `p:${ef.name}`, { opts: [['', 'Auto-hire best head']].concat(peopleOpts()), v: ef.default || '' });
+      }
+      if (ef.type === 'select') {
+        return fld(ef.label, `p:${ef.name}`, { opts: ef.options || [], v: ef.default || '' });
+      }
+      return fld(ef.label, `p:${ef.name}`, {
+        type: ef.type === 'number' ? 'number' : ef.type === 'url' ? 'url' : 'text',
+        step: ef.type === 'number' ? '0.01' : undefined,
+        min: ef.type === 'number' ? 0 : undefined,
+        v: ef.default == null ? '' : String(ef.default),
+      });
+    }).join('');
+    return `<div class="card lock-card ${lock.severity === 'blocker' ? 'is-blocker' : ''}">
+      <div class="fl top-a">
+        ${ico(lock.severity === 'blocker' ? 'lock' : 'check', lock.severity === 'blocker' ? 'w' : 'a')}
+        <div class="t">
+          <div class="sb"><h3>${esc(lock.title)}</h3>${pill(lock.severity === 'blocker' ? 'Locked' : 'Ready for OK', lock.severity === 'blocker' ? 'w' : 'a')}</div>
+          <p class="m s">${esc(lock.reason)}</p>
+        </div>
+      </div>
+      <form data-form="fixLock" class="lock-form">
+        <input type="hidden" name="project_id" value="${esc(pid)}"/>
+        <input type="hidden" name="lock_id" value="${esc(lock.id)}"/>
+        <input type="hidden" name="fix_action" value="${esc(lock.fix_action)}"/>
+        ${fields ? `<div class="lock-fields">${fields}</div>` : ''}
+        <p class="err" role="alert"></p>
+        <div class="fl end">${btn(lock.fix_label || 'Fix this item', { c: lock.severity === 'blocker' ? 'pri' : 'ok', submit: true, scope: 'project.enroll' })}</div>
+      </form>
+    </div>`;
+  }
+
+  function projectLocksPage(id) {
+    const p = projects().find((x) => x.id === id);
+    const d = (S.details || {})[id];
+    if (!p) return hd('That project isn’t here', '', btn('See all projects', { c: 'pri', go: 'projects' }), ['projects', 'Projects']);
+    const locks = (d && d.locks) || (((S.d.locks || {}).projects || []).find((x) => x.project_id === id) || {}).locks || [];
+    const promptCard = card(`<form data-form="jobPrompt" class="lock-prompt-box">
+      <input type="hidden" name="project_id" value="${esc(id)}"/>
+      <h2>Fulfill all locked items with a text prompt</h2>
+      <p class="m s">Describe any adjustments or simply click Run to fulfill every locked item (policy rules, dormant departments, vacant heads, overdue training, hardware skills, waiting dispatches, queued tasks, and independent QC).</p>
+      ${fld('Prompt / instructions', 'prompt', { lines: 2, v: 'Fulfill all locked items and finish this job' })}
+      <div class="fl wrap">
+        <label class="fl s"><input type="checkbox" name="auto_resume" value="1" ${A.isPaused() ? '' : 'disabled'}/><span>Resume company if paused</span></label>
+        <label class="fl s"><input type="checkbox" name="auto_accept" value="1"/><span>Accept QC-passed deliverable automatically</span></label>
+      </div>
+      <p class="err" role="alert"></p>
+      <div class="fl wrap">
+        ${btn('Run prompt & fulfill all locks', { c: 'pri', i: 'unlock', submit: true, scope: 'project.enroll' })}
+        ${btn('Back to project', { go: 'projects/' + enc(id) })}
+      </div>
+    </form>`);
+    return hd(`Locked items · ${projName(id)}`, locks.length ? `${plural(locks.length, 'item')} need attention. Correct any item right below or fulfill them all at once.` : 'Nothing is locked on this job!', btn('Back to project', { go: 'projects/' + enc(id) }), ['projects/' + enc(id), projName(id)])
+      + two(
+        col(locks.length ? locks.map((l) => renderLockCard(id, l)).join('') : empty('All clear!', 'There are no locked items left on this job.', btn('Go back to the project', { c: 'pri', go: 'projects/' + enc(id) }))),
+        col(promptCard, card(`<h2>Project summary</h2>${kv('Status', p.completed ? 'Completed' : (locks.length ? plural(locks.length, 'locked item') : 'Moving'))}${kv('Brief', p.brief || '—')}`))
+      );
+  }
+
+  function allLockedItemsPage() {
+    const lk = S.d.locks || { total_locked_items: 0, projects: [] };
+    const groups = lk.projects || [];
+    return hd(lk.total_locked_items ? `${plural(lk.total_locked_items, 'locked item')} across ${plural(groups.length, 'job')}` : 'Nothing is locked!',
+      lk.total_locked_items ? 'Correct any locked item directly on this page, or run a prompt to fulfill every lock on a job at once.' : 'Every job is clear and ready to move.',
+      P3('projects/locks'))
+      + (groups.length
+        ? col(...groups.map((g) => `<div class="col">
+            <div class="sb sec">
+              <h2>${esc(projName(g.project_id))} <span class="m s">(${esc(plural(g.locked_count, 'locked item'))})</span></h2>
+              <div class="fl">
+                ${btn('Fulfill all on this job', { c: 'pri', i: 'unlock', act: 'fulfillAllOnJob', arg: g.project_id, scope: 'project.enroll' })}
+                ${btn('Open job locks', { go: `projects/${enc(g.project_id)}/locks` })}
+              </div>
+            </div>
+            ${(g.locks || []).map((l) => renderLockCard(g.project_id, l)).join('')}
+          </div>`))
+        : empty('Zero locked items', 'All your projects are unlocked. Start a new one anytime.', btn('Go to Projects', { c: 'pri', go: 'projects' })));
+  }
+
+  forms.fixLock = async (v, f) => {
+    const b = f.querySelector('[type=submit]');
+    const orig = b ? b.textContent : '';
+    if (b) b.textContent = 'Fixing…';
+    try {
+      const params = {};
+      Object.keys(v).filter((k) => k.startsWith('p:')).forEach((k) => { params[k.slice(2)] = v[k]; });
+      const r = await send('POST', `projects/${enc(v.project_id)}/locks/fix`, {
+        lock_id: v.lock_id,
+        fix_action: v.fix_action,
+        params,
+      });
+      f.classList.remove('dirty');
+      await changed(r.detail || 'Fixed.');
+    } finally {
+      if (b) b.textContent = orig;
+    }
+  };
+  forms.jobPrompt = async (v, f) => {
+    const b = f.querySelector('[type=submit]');
+    const orig = b ? b.textContent : '';
+    if (b) b.textContent = 'Fulfilling all locked items…';
+    try {
+      const r = await send('POST', `projects/${enc(v.project_id)}/fulfill-prompt`, {
+        prompt: String(v.prompt || '').trim(),
+        auto_resume: Boolean(v.auto_resume),
+        auto_accept: Boolean(v.auto_accept),
+        use_live_model: true,
+      });
+      f.classList.remove('dirty');
+      await changed(r.detail || 'All locked items fulfilled.');
+    } finally {
+      if (b) b.textContent = orig;
+    }
+  };
+  acts.fulfillAllOnJob = async (pid) => {
+    const r = await send('POST', `projects/${enc(pid)}/fulfill-prompt`, {
+      prompt: 'Fulfill all locked items and finish queued work',
+      auto_resume: false,
+      auto_accept: false,
+      use_live_model: true,
+    });
+    await changed(r.detail || 'All locked items fulfilled.');
   };
   acts.bringIn = async (id) => { const c = items('repos', 'candidates').find((x) => x.id === id); await send('POST', 'projects', { id, brief: c.remote_url || ('Local repo ' + c.path) }); await changed(projName(id) + ' is in the company.'); };
   acts.accept = async (id) => { await send('POST', `cross-department-requests/${enc(id)}/accept`, {}); await changed('Accepted.'); };
@@ -534,40 +724,56 @@
     const mine = (t) => { const e = person(t.actor); return e ? face(e) : ico('people'); };
     const by = (t) => { const e = person(t.actor); return e ? `${e.display_name}, ${deptName(personDept(e))}` : who(t.actor); };
     const act = (t) => (t.status === 'queued' ? btn('Start', { c: 'ok', act: 'startTask', arg: t.id, scope: 'task.dispatch' }) : t.artifact_hash ? btn(passed.has(t.id) ? 'Accept it' : 'Check it', { c: 'ok', act: 'checkTask', arg: id + '|' + t.id }) : taskPill(t.status));
+    const waitAct = (x) => (x.status === 'blocked_vacant_head'
+      ? btn('Seat head', { c: 'ok', act: 'quickFixLock', arg: `${id}|lock-vacant-head-${x.department_id}|staff_department_head|${x.department_id}`, scope: 'project.enroll' })
+      : x.status === 'queued_for_head'
+        ? btn('Assign & queue', { c: 'ok', act: 'quickFixLock', arg: `${id}|lock-dispatch-${x.id}|assign_dispatch|${x.id}`, scope: 'project.enroll' })
+        : taskPill(x.status));
     const work = open.map((t) => row(mine(t), taskName(t), by(t), num(usd(t.cost != null ? t.cost : t.cost_cents)) + act(t)))
-      .concat(wait.map((x) => row(ico('people'), deptName(x.department_id), x.brief, taskPill(x.status))));
+      .concat(wait.map((x) => row(ico('people', x.status === 'blocked_vacant_head' ? 'w' : ''), deptName(x.department_id), x.brief, waitAct(x))));
     if (done.length) work.push(row(ico('check', 'a'), plural(done.length, 'finished piece'), done.slice(-3).map(taskName).join(', '), '', { act: 'finished', arg: id }));
     const gaps = d.skill_gaps || []; const queuedCount = open.filter((t) => t.status === 'queued').length;
     const repoAssigns = d.repository_assignments || [];
-    return hd(projName(id), p.brief, (queuedCount ? btn(`Run ${queuedCount} queued`, { c: 'ok', act: 'runQueued', arg: id, scope: 'task.dispatch' }) : '') + btn('Hand out work', { i: 'plus', go: `projects/${enc(id)}/work`, scope: 'project.enroll' }), ['projects', 'Projects'])
-      + two(col(q ? `<div class="card ask"><div class="fl"><span class="w">${ic('q')}</span><div class="t"><h2>${esc(deptName(q.department_id))} is waiting on you</h2><p class="m s">${esc(q.subject)}</p></div>${btn('Answer', { c: 'pri', go: 'today/question/' + enc(q.id) })}</div></div>` : '',
-        sec('The work', g.all ? `${g.done} of ${g.all} done` : ''), work.length ? list(...work) : empty('No work yet', 'Hand some out and the departments get started.', btn('Hand out work', { c: 'ok', go: `projects/${enc(id)}/work`, scope: 'project.enroll' })),
+    const locks = d.locks || [];
+    const lockBanner = locks.length ? card(`<div class="fl top-a">${ico('lock', 'w')}<div class="t"><h2>${esc(plural(locks.length, 'locked item'))} holding up this job</h2><p class="m s">${esc(locks.slice(0, 3).map((l) => l.title).join(' · '))}</p><div class="fl wrap gap">${btn('Fix all locked items', { c: 'pri', i: 'unlock', act: 'fulfillAllOnJob', arg: id, scope: 'project.enroll' })}${btn(`Correct locked items (${locks.length})`, { c: 'ok', go: `projects/${enc(id)}/locks` })}</div></div></div>`, 'lock-banner') : '';
+    const promptCard = card(`<form data-form="jobPrompt" class="lock-prompt-box"><input type="hidden" name="project_id" value="${esc(id)}"/><h2>Job prompt</h2><p class="m s">Give an instruction or tell the company to fulfill all locked items on this job.</p>${fld('Instruction', 'prompt', { lines: 2, ph: 'Fulfill all locked items, run QC, and prepare deliverables' })}<p class="err" role="alert"></p>${btn('Run prompt & unlock all', { c: 'pri wide', i: 'unlock', submit: true, scope: 'project.enroll' })}</form>`);
+    return hd(projName(id), p.brief, (locks.length ? btn(`Locked items (${locks.length})`, { c: 'ok', i: 'lock', go: `projects/${enc(id)}/locks` }) : '') + (queuedCount ? btn(`Run ${queuedCount} queued`, { c: 'ok', act: 'runQueued', arg: id, scope: 'task.dispatch' }) : '') + btn('Hand out work', { i: 'plus', go: `projects/${enc(id)}/work`, scope: 'project.enroll' }), ['projects', 'Projects'])
+      + two(col(lockBanner, q ? `<div class="card ask"><div class="fl"><span class="w">${ic('q')}</span><div class="t"><h2>${esc(deptName(q.department_id))} is waiting on you</h2><p class="m s">${esc(q.subject)}</p></div>${btn('Answer', { c: 'pri', go: 'today/question/' + enc(q.id) })}</div></div>` : '',
+        sec('The work', g.all ? `${g.done} of ${g.all} done` : ''), work.length ? list(...work) : empty('No work yet', 'Use the Job prompt on the right or hand work out directly.', btn('Hand out work', { c: 'ok', go: `projects/${enc(id)}/work`, scope: 'project.enroll' })),
         (d.timeline || []).length ? sec('Lately') + card(d.timeline.slice(0, 5).map((e) => kvh(eventWords(e), `<span class="m s">${esc(clock(e.at))}</span>`)).join('')) : ''),
-      col(card(`<h2>Practice money</h2><div class="big">${esc(usd(sum(tasks)))}</div><div class="m s">on work so far. Never charged</div>${kv('Handed to departments', usd((d.dispatches || []).reduce((n, x) => n + x.budget_cents, 0)), 'n')}`),
-        card(`<h2>Can we build it?</h2>${gaps.length ? `<p class="m s">Skills still to learn</p>${gaps.map((x) => kvh(words(typeof x === 'string' ? x : x.skill_id || x.name), '<span class="w">Not ready</span>')).join('')}` : `<p class="fl a">${ic('check', 18)}The skills are ready</p>`}<div class="kv">${link('See the skills', { act: 'skills', arg: id })}</div>`),
+      col(promptCard, card(`<h2>Practice money</h2><div class="big">${esc(usd(sum(tasks)))}</div><div class="m s">on work so far. Never charged</div>${kv('Handed to departments', usd((d.dispatches || []).reduce((n, x) => n + x.budget_cents, 0)), 'n')}`),
+        card(`<h2>Can we build it?</h2>${gaps.length ? `<p class="m s">Skills still to learn</p>${gaps.map((x) => kvh(words(typeof x === 'string' ? x : x.skill_id || x.name), '<span class="w">Not ready</span>')).join('')}` : `<p class="fl a">${ic('check', 18)}The skills are ready</p>`}<div class="kv">${link('See & fix skills', { act: 'skills', arg: id })}</div>`),
         card(`<h2>Details</h2>${kv('Kind', kindName(p))}${kv('Who can see it', { public: 'Anyone', internal: 'Company only', restricted: 'Only who you name' }[p.classification] || words(p.classification))}${p.enrolled_at ? kv('Started', day(p.enrolled_at)) : ''}${kv('GitHub', d.github ? 'Connected' : 'Not connected')}${repoAssigns.length ? kv('Repositories', plural(repoAssigns.length, 'attached repo')) : ''}<div class="kv">${link('Repositories', { go: 'settings/advanced/repos' })}</div><div class="kv">${link('Open the detailed view', { act: 'projectTools', arg: id })}</div>`)));
   }
-  const EV = { 'task.queued': 'Work added', 'task.produced': 'Work finished, ready to check', 'project.accepted': 'You accepted a piece', 'project.enrolled': 'Project started', 'owner.request_responded': 'You answered a question', 'employee.interaction': 'You talked with someone', 'policy.proposed': 'Someone asked for a rule change', 'policy.approved': 'A rule changed' };
+  const EV = { 'task.queued': 'Work added', 'task.produced': 'Work finished, ready to check', 'project.accepted': 'You accepted a piece', 'project.enrolled': 'Project started', 'project.lock_fixed': 'Locked item fixed', 'project.locks_fulfilled': 'Job locks fulfilled', 'owner.request_responded': 'You answered a question', 'employee.interaction': 'You talked with someone', 'policy.proposed': 'Someone asked for a rule change', 'policy.approved': 'A rule changed' };
   function eventWords(e) { return EV[e.kind] || words(String(e.kind || '').replace(/\./g, ' ')); }
+  acts.quickFixLock = async (arg) => {
+    const [pid, lockId, fixAction, ref] = arg.split('|');
+    const params = fixAction === 'staff_department_head' ? { department_id: ref } : fixAction === 'assign_dispatch' ? { dispatch_id: ref } : {};
+    const r = await send('POST', `projects/${enc(pid)}/locks/fix`, { lock_id: lockId, fix_action: fixAction, params });
+    await changed(r.detail || 'Fixed.');
+  };
   acts.projectTools = (id) => { go('settings/advanced/projects'); setTimeout(() => { const i = projects().findIndex((p) => p.id === id); const b = document.querySelectorAll('#project-list .desk-item-actions')[i]; if (b) b.querySelector('button').click(); }, 400); };
   acts.startTask = async (id) => { await send('POST', `tasks/${enc(id)}/dispatch-worker`, {}); await changed('Started.'); };
-  acts.runQueued = async (id) => { const r = await send('POST', `projects/${enc(id)}/run-queued`, {}); await changed(`Ran ${plural((r && r.executed_count) || 0, 'queued task')}.`); };
+  acts.runQueued = async (id) => { const r = await send('POST', `projects/${enc(id)}/run-queued`, {}); await changed(`Ran ${plural((r && r.executed_count) || (r && r.executed && r.executed.length) || 0, 'queued task')}.`); };
   acts.finished = (id) => { const l = ((S.details[id] || {}).tasks || []).filter((t) => t.status === 'accepted'); dialog(`${dlgHead('Finished pieces', 'All accepted by you.')}${l.map((t) => row(ico('check', 'a'), taskName(t), who(t.actor), num(usd(t.cost)), { c: 'c' }) + (t.deliverable_text ? `<details><summary>Read deliverable</summary><pre class="raw">${esc(t.deliverable_text)}</pre></details>` : '')).join('')}<div class="fl end">${btn('Close', { act: 'close' })}</div>`, { wide: true }); };
   acts.checkTask = (arg) => {
     const [pid, id] = arg.split('|'); const d = S.details[pid]; const t = d.tasks.find((x) => x.id === id);
     const qc = (d.qc_inspections || []).filter((x) => x.task_id === id); const pass = t.qc_verdict === 'pass' || qc.some((x) => x.verdict === 'pass' && x.artifact_hash === t.artifact_hash);
-    dialog(`${dlgHead(taskName(t), 'Made by ' + who(t.actor) + '.')}${kv('Quality', pass ? 'Passed' : (t.qc_verdict || (qc.length ? 'Sent back' : 'Not checked yet')))}${kv('Practice money', usd(t.cost), 'n')}${kv('Record', String(t.artifact_hash).slice(0, 12))}${t.deliverable_text ? `<div class="gap"><span class="lb">Deliverable</span><pre class="raw">${esc(t.deliverable_text)}</pre></div>` : ''}<p class="err" role="alert"></p><div class="fl end wrap">${btn('Close', { act: 'close' })}${pass ? '' : btn('Send it back', { act: 'qc', arg: `${arg}|fail`, scope: 'quality.inspect' }) + btn('It passes', { c: 'ok', act: 'qc', arg: `${arg}|pass`, scope: 'quality.inspect' })}${btn('Accept it', { c: 'pri', act: 'acceptTask', arg, scope: 'artifact.accept', off: !pass })}</div>${pass ? '' : '<p class="m s">You can accept it once Quality has passed it.</p>'}`, { wide: Boolean(t.deliverable_text) });
+    dialog(`${dlgHead(taskName(t), 'Made by ' + who(t.actor) + '.')}${kv('Quality', pass ? 'Passed' : (t.qc_verdict || (qc.length ? 'Sent back' : 'Not checked yet')))}${kv('Practice money', usd(t.cost), 'n')}${kv('Record', String(t.artifact_hash).slice(0, 12))}${t.deliverable_text ? `<div class="gap"><span class="lb">Deliverable</span><pre class="raw">${esc(t.deliverable_text)}</pre></div>` : ''}<p class="err" role="alert"></p><div class="fl end wrap">${btn('Close', { act: 'close' })}${pass ? '' : btn('Run independent QC check', { c: 'ok', act: 'requestQc', arg, scope: 'project.enroll' })}${btn('Accept it', { c: 'pri', act: 'acceptTask', arg, scope: 'artifact.accept', off: !pass })}</div>${pass ? '' : '<p class="m s">Independent Quality Control checks the exact artifact, then you can accept it.</p>'}`, { wide: Boolean(t.deliverable_text) });
   };
   const hash = (pid, id) => S.details[pid].tasks.find((x) => x.id === id).artifact_hash;
+  acts.requestQc = async (arg) => { const [pid, id] = arg.split('|'); const r = await send('POST', `tasks/${enc(id)}/request-qc`, {}); await changed(`QC (${r.inspector || 'Quality Control'}): ${r.verdict || 'checked'}.`); acts.checkTask(pid + '|' + id); };
   acts.qc = async (arg) => { const [pid, id, verdict] = arg.split('|'); await send('POST', `tasks/${enc(id)}/quality-inspect`, { artifact_hash: hash(pid, id), verdict }); await changed(verdict === 'pass' ? 'Passed.' : 'Sent back.'); acts.checkTask(pid + '|' + id); };
   acts.acceptTask = async (arg) => { const [pid, id] = arg.split('|'); await send('POST', `tasks/${enc(id)}/accept`, { artifact_hash: hash(pid, id) }); closeDialog(); await changed('Accepted.'); };
   acts.skills = async (id) => {
     const s = await get(`projects/${enc(id)}/skills`); const l = s.learning || [];
-    dialog(`${dlgHead('Skills this project needs', (s.gaps || []).length ? 'Work that needs a missing skill waits until it’s learned.' : 'Everything is ready.')}${l.length ? l.map((x) => { const k = x.id || x.assignment_id; return row(ico(x.status === 'certified' ? 'check' : 'idea', x.status === 'certified' ? 'a' : 'w'), words(x.skill_id || x.skill), x.status === 'certified' ? 'Ready' : `${who(x.learner || x.assignee || x.department_id)} is learning it`, x.status === 'certified' ? '' : btn('Give a page to read', { act: 'study', arg: `${id}|${k}`, scope: 'intelligence.ingest' }) + btn('Mark learned', { c: 'ok', act: 'certify', arg: `${id}|${k}`, scope: 'artifact.accept' })); }).join('') : '<p class="m s">No special skills are listed for this project.</p>'}<p class="err" role="alert"></p><div class="fl end">${btn('Close', { act: 'close' })}</div>`, { wide: true });
+    const doneOf = (x) => x.status === 'acquired' || x.status === 'certified';
+    dialog(`${dlgHead('Skills this project needs', (s.gaps || []).length ? 'Work that needs a missing skill waits until it’s learned and certified.' : 'Everything is ready.')}${l.length ? l.map((x) => { const k = x.id || x.assignment_id; return row(ico(doneOf(x) ? 'check' : 'idea', doneOf(x) ? 'a' : 'w'), words(x.skill_id || x.skill), doneOf(x) ? 'Ready' : `${who(x.learner || x.assignee || x.department_id)} is learning it`, doneOf(x) ? '' : btn('Give a page to read', { act: 'study', arg: `${id}|${k}`, scope: 'organization.write' }) + btn('Study & certify', { c: 'ok', act: 'certify', arg: `${id}|${k}`, scope: 'organization.write' })); }).join('') : '<p class="m s">No special skills are listed for this project.</p>'}<p class="err" role="alert"></p><div class="fl end">${btn('Close', { act: 'close' })}</div>`, { wide: true });
   };
-  acts.study = (arg) => { const [id, k] = arg.split('|'); const el = dialog(`${dlgHead('Give a page to read', 'It must be a secure web page from an approved site.')}<form data-form="study"><input type="hidden" name="k" value="${esc(k)}"/><input type="hidden" name="id" value="${esc(id)}"/>${fld('Web address', 'url', { type: 'url', ph: 'https://', req: true })}${dlgFoot('Send it')}</form>`); return el; };
-  forms.study = async (v) => { await send('POST', `learning/${enc(v.k)}/study-url`, { url: v.url.trim() }); closeDialog(); await changed('They have something to read.'); };
-  acts.certify = async (arg) => { const [id, k] = arg.split('|'); await send('POST', `learning/${enc(k)}/certify`, {}); await changed('Learned.'); await acts.skills(id); };
+  acts.study = (arg) => { const [id, k] = arg.split('|'); const el = dialog(`${dlgHead('Study & certify from a reference page', 'Provide an approved documentation URL or short study note.')}<form data-form="study"><input type="hidden" name="k" value="${esc(k)}"/><input type="hidden" name="id" value="${esc(id)}"/>${fld('Web address (optional)', 'url', { type: 'url', ph: 'https://docs.espressif.com/...' })}${fld('Study notes', 'summary', { lines: 2, v: 'Reviewed official documentation and board specifications.' })}${dlgFoot('Study & certify')}</form>`); return el; };
+  forms.study = async (v) => { await send('POST', `learning/${enc(v.k)}/complete-and-certify`, { url: (v.url || '').trim(), study_summary: (v.summary || '').trim() }); closeDialog(); await changed('Studied and certified.'); };
+  acts.certify = async (arg) => { const [id, k] = arg.split('|'); await send('POST', `learning/${enc(k)}/complete-and-certify`, {}); await changed('Studied and certified.'); await acts.skills(id); };
 
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
   const pickRow = (d) => `<div class="kv pickd"><label class="fl"><input type="checkbox" name="d:${esc(d.id)}" ${d.on ? 'checked' : ''}/><b>${esc(d.name)}</b></label><span class="money"><span>$</span><input name="b:${esc(d.id)}" type="number" min="0" step="0.01" aria-label="Limit for ${esc(d.name)}" value="${(d.cents / 100).toFixed(2)}"/></span></div>`;
@@ -674,9 +880,11 @@
     if (sub === 'hire') return hire();
     if (sub) return personPage(main, sub);
     const all = staff(); const due = all.filter((p) => learning(p.id).length); const st = items('staffing').filter((x) => x.status === 'pending');
-    return hd(all.length ? `${plural(all.length, 'person works', 'people work')} here` : 'Nobody works here yet', all.length ? (due.length ? `${due.length === 1 ? 'One has' : due.length + ' have'} training that’s due.` : 'Everyone’s training is up to date.') : 'Hire someone to get started.', H3('people'))
-      + two(all.length ? list(...all.map((p) => { const s = mood(p); const isH = Boolean(p.is_human || p.employee_type === 'human'); return row(face(p), p.display_name, `${personJob(p)}, ${deptName(personDept(p))}`, `${isH ? pill('Human', 'h') : ''}${pill(s[0], s[1])}`, { go: 'people/' + enc(p.id) }); })) : empty('No staff yet', 'The company can fill every department for you.', btn('Hire people', { c: 'pri', go: 'people/hire' })),
-        col(items('promotions').length || st.length ? card(`<h2>Needs your OK</h2>${items('promotions').map((x) => { const p = person(x.employee_id) || { id: x.employee_id, display_name: who(x.employee_id) }; return row(face(p), 'Promote ' + p.display_name, `${cap(levelName(x.employee_id, x.from_level))} to ${levelName(x.employee_id, x.to_level)}`, '', { c: 'c' }) + btn('Review', { c: 'ok wide', go: 'today/promotion/' + enc(x.id) }); }).join('')}${st.map((x) => row(ico('people'), staffLine(x), x.rationale, '', { c: 'c' }) + `<div class="fl">${btn('Yes', { c: 'ok wide', act: 'staffYes', arg: x.id, scope: 'organization.write' })}${btn('No', { c: 'wide', act: 'staffNo', arg: x.id, scope: 'organization.write' })}</div>`).join('')}`) : '',
+    const vacTotal = Number((S.d.openings || {}).vacant_count || 0);
+    return hd(all.length ? `${plural(all.length, 'person works', 'people work')} here` : 'Nobody works here yet', all.length ? (due.length ? `${due.length === 1 ? 'One has' : due.length + ' have'} training that’s due.` : vacTotal ? `${plural(vacTotal, 'open position')} still unfilled across your departments.` : 'Everyone’s training is up to date and every position is filled.') : 'Fill all open positions in one click to get started.', (vacTotal ? btn(`Fill all ${vacTotal} open positions`, { c: 'pri', act: 'fillAllOpen', arg: String(vacTotal), scope: 'organization.write' }) : '') + H3('people'))
+      + two(all.length ? list(...all.map((p) => { const s = mood(p); const isH = Boolean(p.is_human || p.employee_type === 'human'); return row(face(p), p.display_name, `${personJob(p)}, ${deptName(personDept(p))}`, `${isH ? pill('Human', 'h') : ''}${pill(s[0], s[1])}`, { go: 'people/' + enc(p.id) }); })) : empty('No staff yet', 'Fill every open seat across all departments in one click.', btn(vacTotal ? `Fill all ${vacTotal} open positions` : 'Hire people', { c: 'pri', act: vacTotal ? 'fillAllOpen' : undefined, arg: vacTotal ? String(vacTotal) : undefined, go: vacTotal ? undefined : 'people/hire', scope: 'organization.write' })),
+        col(vacTotal ? card(`<h2>Open positions</h2><p class="m s">${esc(plural(vacTotal, 'position'))} currently open. Fill every head and team seat in one click with onboarding certified.</p>${btn(`Fill all ${vacTotal} open positions`, { c: 'pri wide', act: 'fillAllOpen', arg: String(vacTotal), scope: 'organization.write' })}`) : '',
+          items('promotions').length || st.length ? card(`<h2>Needs your OK</h2>${items('promotions').map((x) => { const p = person(x.employee_id) || { id: x.employee_id, display_name: who(x.employee_id) }; return row(face(p), 'Promote ' + p.display_name, `${cap(levelName(x.employee_id, x.from_level))} to ${levelName(x.employee_id, x.to_level)}`, '', { c: 'c' }) + btn('Review', { c: 'ok wide', go: 'today/promotion/' + enc(x.id) }); }).join('')}${st.map((x) => row(ico('people'), staffLine(x), x.rationale, '', { c: 'c' }) + `<div class="fl">${btn('Yes', { c: 'ok wide', act: 'staffYes', arg: x.id, scope: 'organization.write' })}${btn('No', { c: 'wide', act: 'staffNo', arg: x.id, scope: 'organization.write' })}</div>`).join('')}`) : '',
           card(`<h2>Training</h2><p class="m s">${due.length ? esc(due.map((p) => p.display_name.split(' ')[0]).join(' and ')) + ' can’t take new work until theirs is done.' : 'Everyone can take new work.'}</p>${btn(due.length > 1 ? 'Schedule them all' : 'Schedule training', { c: 'wide', act: 'train', scope: 'organization.write' })}`),
           card(`<h2>Who’s missing?</h2><p class="m s">Look for departments that need another pair of hands.</p>${btn('Check now', { c: 'wide', act: 'scan', scope: 'organization.write' })}`)));
   };
@@ -715,7 +923,7 @@
           ? sec('Role blueprint') + card(`${(x.responsibilities || []).length ? `<h3>Responsibilities</h3><ul class="cw-ul">${x.responsibilities.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}${(x.operating_guidelines || []).length ? `<h3>Operating guidelines</h3><ul class="cw-ul">${x.operating_guidelines.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}${(x.decision_principles || []).length ? `<h3>Decision principles</h3><ul class="cw-ul">${x.decision_principles.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}`)
           : '',
         `<div class="sb sec"><h2>Goals</h2>${link('Add a goal', { act: 'pGoal', arg: id, scope: 'organization.write' })}</div>`, goalsL.length ? list(...goalsL.map((g) => row(ico('flag'), g.title, `Set by ${who(g.set_by)}. ${g.period}`, num('Target ' + g.target)))) : card('<p class="m">No goals set.</p>'),
-        sec('Training'), card(`${kv('Finished', plural((c.tr.records || []).filter((r) => r.certified_at).length, 'lesson'))}${kv('Still to do', (c.tr.due || []).length ? c.tr.due.map(words).join(', ') : 'Nothing')}`)),
+        sec('Training'), card(`${kv('Finished', plural((c.tr.records || []).filter((r) => r.certified_at).length, 'lesson'))}${kv('Still to do', (c.tr.due || []).length ? c.tr.due.map(words).join(', ') : 'Nothing')}${(c.tr.due || []).length ? `<div class="gap">${btn('Complete & certify training', { c: 'ok wide', act: 'certifyEmp', arg: id, scope: 'organization.write' })}</div>` : ''}`)),
       col(card(`<h2>About ${esc(first)}</h2>${kv('Type', isHuman ? 'Human' : 'AI')}${kv('Reports to', d ? 'Head of ' + d.name : 'Nobody')}${x.seniority ? kv('Experience', cap(x.seniority)) : ''}${lad.current_level ? kv('Level', `${lad.current_level.level_index}, ${lad.current_level.title}`) : ''}${isHuman ? '' : kv('Thinks with', model ? A.aiName(model) : 'Not set')}${kv('Good at', skills.slice(0, 6).join(', ') || 'Not written down')}${kv('Manner', (x.personality_traits || []).map((t, n) => (n ? t.toLowerCase() : cap(t))).join(', ') || 'Not written down')}${x.work_style ? kv('Works', x.work_style) : ''}${x.communication_style ? kv('Talks', x.communication_style) : ''}${x.viewpoint ? kv('Point of view', x.viewpoint) : ''}${(x.tools || []).length ? kv('Tools', x.tools.join(', ')) : ''}${voiceSummary ? kv('Voice', voiceSummary) : ''}${customImg ? kv('Custom sprite', `${customImg.filename} (${customImg.width}×${customImg.height})`) : ''}${jobsToo.length ? kv('Also does', jobsToo.join(', ')) : ''}${customAttrs.map(([k, v]) => kv(words(k), String(v))).join('')}<div class="kv">${link('Change these', { act: 'editPerson', arg: id, scope: 'organization.write' })}</div>`),
         card(`<h2>Last review</h2>${rev ? `<div class="big">${esc(rev.score)}</div><p class="m s">out of 100. ${esc(who(rev.reviewer))}, ${esc(day(rev.at))}</p>` : '<p class="m s">Not reviewed yet.</p>'}${btn('Write a review', { c: 'wide', act: 'review', arg: id, scope: 'organization.write' })}`),
         !promo && lad.next_level ? btn(`Put up for level ${lad.next_level.level_index}`, { c: 'wide', act: 'putUp', arg: `${id}|${lad.next_level.id}`, scope: 'organization.write' }) : ''));
@@ -750,8 +958,9 @@
   const crew = (id) => staff().filter((p) => personDept(p) === id);
   function departments() {
     const all = depts(); const open = all.filter(isOpen); const shut = all.filter((d) => !seatFilled(d)); const vac = items('openings', 'vacant_openings');
+    const vacTotal = Number((S.d.openings || {}).vacant_count || vac.length || 0);
     const div = items('divisions', 'divisions').filter((d) => d.status === 'proposed');
-    return hd(`${open.length} of ${all.length} departments are open`, shut.length ? `${shut.length === 1 ? 'One has' : shut.length + ' have'} no one in charge yet.` : 'Every department has someone in charge.', H3('people/departments'))
+    return hd(`${open.length} of ${all.length} departments are open`, shut.length ? `${shut.length === 1 ? 'One has' : shut.length + ' have'} no one in charge yet.` : vacTotal ? `${plural(vacTotal, 'open position')} ready to fill.` : 'Every department has someone in charge.', (vacTotal ? btn(`Fill all ${vacTotal} open positions`, { c: 'pri', act: 'fillAllOpen', arg: String(vacTotal), scope: 'organization.write' }) : '') + H3('people/departments'))
       + two(list(...all.map((d) => { const n = crew(d.id).length; const v = vac.filter((o) => o.department_id === d.id && !o.is_head).length; return row(ico('people', isOpen(d) ? 'a' : ''), d.name, seatFilled(d) ? d.head_title : 'No one in charge', `<span class="m s">${esc(n ? plural(n, 'person', 'people') : 'No staff yet')}${v ? ', ' + esc(plural(v, 'empty seat')) : ''}</span>${pill(isOpen(d) ? 'Open' : 'Closed', isOpen(d) ? 'a' : '')}`, { c: 'c', go: 'people/departments/' + enc(d.id) }); })),
         col(card(`<h2>Grow the company</h2><p class="m s">Ready-made groups of departments.</p>${items('packs', 'industry_packs').map((x) => kvh(words(x.industry || x.id), link('Look', { act: 'pack', arg: x.id }))).join('') || '<p class="m s">None to show.</p>'}`),
           ...div.map((d) => card(`<div class="fl">${ico('up', 'w')}<div><h2>${esc(d.name)} is ready to open</h2><p class="m s">You planned it. It waits for your OK</p></div></div>${btn('Open it', { c: 'ok wide', act: 'openDiv', arg: d.id, scope: 'organization.write' })}`)),
@@ -772,7 +981,9 @@
     const rules = Array.isArray(d.rules) ? d.rules : [];
     const goalsList = fmtGoals(d.goals);
     const hasCharter = Boolean((d.context && d.context.trim()) || rules.length || goalsList.length);
-    return hd(d.name, d.mission || '', (r ? btn('Go to their room', { go: 'office/room/' + enc(r.id) }) : '') + btn('AI Architect & Auto-Hire', { c: 'ok', i: 'q', act: 'openArchitect', arg: 'department|' + id, scope: 'organization.write' }) + btn('Hire someone', { c: 'pri', go: 'people/hire/' + enc(id) }), ['people/departments', 'Departments'])
+    const deptVac = Number(((S.d.openings || {}).vacant_by_department || {})[id] || 0);
+    const isInvDept = ['research', 'portfolio', 'risk'].includes(id);
+    return hd(d.name, d.mission || '', (isInvDept ? btn('Investments lab', { c: 'ok', i: 'chart', go: 'money/investments' }) : '') + (deptVac ? btn(`Fill ${deptVac} open seat${deptVac === 1 ? '' : 's'}`, { c: 'ok', act: 'fillDeptOpen', arg: `${id}|${deptVac}`, scope: 'organization.write' }) : '') + (r ? btn('Go to their room', { go: 'office/room/' + enc(r.id) }) : '') + btn('AI Architect & Auto-Hire', { c: 'ok', i: 'q', act: 'openArchitect', arg: 'department|' + id, scope: 'organization.write' }) + btn('Hire someone', { c: 'pri', go: 'people/hire/' + enc(id) }), ['people/departments', 'Departments'])
       + two(col(box.length ? sec('Work to hand out') + list(...box.map((x) => row(ico('box', 'w'), projName(x.project_id), x.brief || 'New work', num('Up to ' + usd(x.budget_cents)) + btn('Give to someone', { c: 'ok', act: 'assign', arg: x.id })))) : '',
         sec('Who works here'), c.length ? list(...c.map((p) => { const s = mood(p); const isH = Boolean(p.is_human || p.employee_type === 'human'); return row(face(p), p.display_name, personJob(p), `${isH ? pill('Human', 'h') : ''}${pill(s[0], s[1])}`, { go: 'people/' + enc(p.id) }); })) : empty('No staff yet', 'Hire someone, or fill the top job first.'),
         sec('Context, rules & goals') + (hasCharter
@@ -801,15 +1012,17 @@
     const o = S.d.openings || {}; const vac = o.vacant_openings || []; const all = o.all_positions || []; const seen = new Set(vac.map((x) => x.position_id));
     const jobs = vac.concat(all.filter((x) => !seen.has(x.position_id))); const cs = items('candidates', 'candidates').filter((c) => c.status === 'draft' || c.status === 'applicant');
     const ready = !!((o.api_connection || S.d.conn || {}).connected && o.best_model); const n = Number(o.minimum_operating_vacant_count || 0); const miss = o.minimum_operating_openings || [];
+    const totalVac = Number(o.vacant_count || vac.length || 0); const nonHeadVac = Number(o.vacant_non_head_count || Math.max(0, totalVac - n));
     const targets = [...new Set(cs.map((c) => c.target_position_id))]; const by = cs[0] && (cs[0].generated_by_profile_id || cs[0].generated_by_model);
     const want = S.route[2]; const jv = (x) => `${x.department_id}||${x.position_id}`; const pick = jobs.find((x) => x.department_id === want);
     const cardOf = (c) => `<div class="card cand"><div class="fl">${face(c, 64)}<div><h3>${esc(c.display_name)}</h3><span class="m s">${esc({ senior: 'Senior', mid: 'Mid-level', junior: 'Junior' }[c.seniority] || words(c.seniority || 'mid'))}${targets.length > 1 ? '. ' + esc(jobName(c.target_position_id)) + ', ' + esc(deptName(c.target_department_id)) : ''}</span></div></div><p>${esc(c.background || c.bio || c.headline || '')}</p><div class="fl wrap">${(c.personality_traits || []).slice(0, 3).map((t) => pill(cap(t))).join('')}${(c.skills || []).slice(0, 2).map((t) => pill(t)).join('')}</div>${btn('Hire ' + c.display_name.split(' ')[0], { c: 'ok wide', act: 'hire', arg: c.id, scope: 'organization.write' })}<div class="fl">${btn('Change details', { act: 'cand', arg: c.id, scope: 'organization.write' })}${btn('Pass', { c: 'pl', act: 'pass', arg: c.id, scope: 'organization.write' })}</div></div>`;
-    return hd(cs.length ? `${plural(cs.length, 'person', 'people')} for ${targets.length === 1 ? 'one job' : plural(targets.length, 'job')}` : 'Find someone new', cs.length ? `${targets.length === 1 ? jobName(targets[0]) + ', ' + deptName(cs[0].target_department_id) + '. ' : ''}${by ? 'Written for you by ' + A.aiName(by) + '.' : ''}` : ready ? 'Say which job, and your AI suggests people to choose from.' : 'Connect an AI in Settings first. It writes the people you choose from.', H3('people/hire'))
+    return hd(cs.length ? `${plural(cs.length, 'person', 'people')} for ${targets.length === 1 ? 'one job' : plural(targets.length, 'job')}` : 'Find someone new', cs.length ? `${targets.length === 1 ? jobName(targets[0]) + ', ' + deptName(cs[0].target_department_id) + '. ' : ''}${by ? 'Written for you by ' + A.aiName(by) + '.' : ''}` : totalVac ? `${plural(totalVac, 'open position')} across your departments — fill all of them in one click or search for individual hires.` : 'Every open position is filled! You can still add extra teammates below.', H3('people/hire'))
+      + (totalVac ? card(`<div class="fl">${ico('people', 'a')}<div class="t"><h2>Fill all ${totalVac} open position${totalVac === 1 ? '' : 's'} in one click</h2><p class="m s">${n ? `${plural(n, 'department head')} and ` : ''}${plural(nonHeadVac, 'team role')}. Uses your AI when connected (instant starter roster otherwise) and certifies onboarding so everyone can start working immediately.</p></div><div class="fl wrap">${btn(`Fill all ${totalVac} open positions`, { c: 'pri', act: 'fillAllOpen', arg: String(totalVac), scope: 'organization.write' })}${n ? btn(`Heads only (${n})`, { c: 'ok', act: 'fillAll', arg: n, scope: 'organization.write', off: !ready }) : ''}</div></div>`) : '')
       + card(`<form data-form="find" class="g find4">${fld('Job to fill', 'job', { v: pick ? jv(pick) : '', opts: [['', 'Any empty job']].concat(jobs.map((x) => [jv(x), `${x.title}, ${x.department_name}${x.vacant ? '' : ' (one more)'}`])) })}${fld('Anyone in mind? (optional)', 'focus', { ph: 'Patient, knows small electronics' })}${fld('How many', 'count', { v: 3, opts: [1, 2, 3, 4, 5].map((x) => [x, plural(x, 'person', 'people')]) })}${btn(cs.length ? 'Find more people' : 'Find people', { c: cs.length ? 'ok' : 'pri', submit: true, scope: 'organization.write', off: !ready })}</form><p class="err" role="alert"></p>`)
       + (cs.length ? `<div class="g three">${cs.map(cardOf).join('')}</div>` : '')
       + card(`<div class="fl">${ico('q', 'a')}<div class="t"><h2>AI Architect Chat — Create ideal employees &amp; auto-hire</h2><p class="m s">Describe the team or capabilities you need. The AI Architect designs ideal employees and auto-hires them into the appropriate departments and seats.</p></div><div class="fl wrap">${btn('Open AI Hiring Architect', { c: 'pri', i: 'q', act: 'openArchitect', arg: 'employees|' + (want || ''), scope: 'organization.write' })}</div></div>`)
       + card(`<div class="fl">${ico('doc', 'a')}<div class="t"><h2>Create a custom worker from .md + sprite</h2><p class="m s">Upload a Markdown worker blueprint (<code>.md</code>) and optional PNG, WebP, or JPEG sprite image to create a fully developed employee with all attributes, traits, skills, voice, goals, and appearance.</p></div><div class="fl wrap">${btn('Download .md template', { i: 'doc', act: 'dlTemplate' })}${btn('Create from .md + sprite', { c: 'ok', i: 'plus', act: 'customWorker', scope: 'organization.write' })}</div></div>`)
-      + (n ? card(`<div class="fl">${ico('people')}<div class="t"><h2>${n === 1 ? 'One department has' : n + ' departments have'} no one in charge</h2><p class="m s">${esc(miss.length ? miss.map((x) => x.department_name || deptName(x.department_id)).join(', ') + '. ' : '')}We can pick the best person for each.</p></div>${btn(n === 1 ? 'Fill it' : `Fill all ${n}`, { c: 'ok', act: 'fillAll', arg: n, scope: 'organization.write', off: !ready })}</div>`) : '')
+      + (n && miss.length ? card(`<div class="fl">${ico('people')}<div class="t"><h2>${n === 1 ? 'One department has' : n + ' departments have'} no one in charge</h2><p class="m s">${esc(miss.map((x) => x.department_name || deptName(x.department_id)).join(', ') + '. ')}We can pick the best person for each.</p></div>${btn(n === 1 ? 'Fill it' : `Fill all ${n}`, { c: 'ok', act: 'fillAll', arg: n, scope: 'organization.write', off: !ready })}</div>`) : '')
       + `<div class="fl">${btn('Write someone’s details yourself', { c: 'pl', act: 'byHand', scope: 'organization.write' })}${btn('See everyone you hired or passed on', { c: 'pl', go: 'settings/advanced/hiring' })}</div>`;
   }
   acts.dlTemplate = async () => { await A.downloadText('workers/blueprint/template?raw=1', 'custom-worker-template.md'); toast('Template downloaded.'); };
@@ -931,7 +1144,25 @@
   acts.hire = async (id) => { const c = items('candidates', 'candidates').find((x) => x.id === id); await send('POST', `recruiting/candidates/${enc(id)}/hire`, {}); await changed(c.display_name + ' is hired.'); };
   acts.pass = async (id) => { await send('POST', `recruiting/candidates/${enc(id)}/dismiss`, {}); await changed('Passed.'); };
   acts.cand = (id) => { go('settings/advanced/hiring'); setTimeout(() => { const el = document.querySelector(`[data-candidate-id="${CSS.escape(id)}"] button`); if (el) el.click(); }, 500); };
-  acts.fillAll = (n) => confirm(n === '1' ? 'Fill the empty top job?' : `Fill all ${n} top jobs?`, 'Your AI picks the best person for each and hires them. This uses real AI money, within your limits.', 'Hire them', async (v, f) => { await send('POST', 'recruiting/quick-hire-all', {}); closeDialog(); await changed('Every department has someone in charge.'); });
+  acts.fillAll = (n) => confirm(n === '1' ? 'Fill the empty top job?' : `Fill all ${n} top jobs?`, 'Your AI picks the best person for each and hires them. This uses real AI money, within your limits.', 'Hire them', async () => { await send('POST', 'recruiting/quick-hire-all', {}); closeDialog(); await changed('Every department has someone in charge.'); });
+  acts.fillAllOpen = (n) => confirm(`Fill all ${n} open position${n === '1' ? '' : 's'}?`, 'Fills every vacant department head and team seat across your departments, activates closed departments, and certifies onboarding so everyone is immediately ready to work.', 'Fill all open positions', async () => {
+    const r = await send('POST', 'recruiting/fill-all-open-positions', { include_heads: true, include_dormant: true, use_ai: true, auto_certify_onboarding: true });
+    closeDialog();
+    await changed(r.detail || 'All open positions filled.');
+  });
+  acts.fillDeptOpen = (arg) => {
+    const [did, n] = arg.split('|');
+    confirm(`Fill ${n} open seat${n === '1' ? '' : 's'} in ${deptName(did)}?`, 'Hires for every vacant seat in this department and certifies onboarding automatically.', 'Fill seats', async () => {
+      const r = await send('POST', 'recruiting/fill-all-open-positions', { department_id: did, include_heads: true, include_dormant: true, use_ai: true, auto_certify_onboarding: true });
+      closeDialog();
+      await changed(r.detail || `Filled open seats in ${deptName(did)}.`);
+    });
+  };
+  acts.certifyEmp = async (id) => {
+    const r = await send('POST', `employees/${enc(id)}/certify-training`, {});
+    forget(id);
+    await changed(`Completed & certified ${plural(r.certified_count || 0, 'training lesson')}.`);
+  };
   acts.byHand = () => { const o = S.d.openings || {}; const jobs = (o.vacant_openings || []).concat(o.all_positions || []); const m = new Map(jobs.map((x) => [x.position_id, `${x.title}, ${x.department_name}`])); dialog(`${dlgHead('Add a human or AI person manually')}<form data-form="byHand"><div class="g half">${fld('Name', 'name', { req: true })}${fld('Type', 'employee_type', { opts: [['ai', 'AI employee'], ['human', 'Human employee']], v: 'ai' })}</div>${fld('Existing job', 'pos', { opts: [...m] })}<div class="g half">${fld('Or custom title (optional)', 'custom_title', { ph: 'e.g. Director of UX and Design' })}${fld('Experience', 'level', { opts: [['junior', 'Junior'], ['mid', 'Mid-level'], ['senior', 'Senior'], ['executive', 'Executive']], v: 'mid' })}</div>${fld('What have they done before?', 'bg', { lines: 2, req: true })}<label class="fl" style="gap:8px;margin-top:12px;cursor:pointer"><input type="checkbox" name="assign_as_head"/><span>Put them in charge of the department</span></label>${dlgFoot('Hire them')}</form>`); };
   forms.byHand = async (v) => { const deptId = String(v.pos || '').split(':')[0]; const posId = (v.custom_title || '').trim() && deptId ? `${deptId}:${v.custom_title.trim()}` : v.pos; const prefix = v.employee_type === 'human' ? 'human-' : ''; await send('POST', 'employees', { id: prefix + slug(v.name), display_name: v.name.trim(), position_id: posId, background: v.bg.trim(), employee_type: v.employee_type || 'ai', ensure_position: true, assign_position: true, assign_as_head: Boolean(v.assign_as_head), attributes: { seniority: v.level } }); closeDialog(); await changed(v.name + ' is hired.'); };
 

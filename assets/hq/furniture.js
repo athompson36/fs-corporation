@@ -110,6 +110,24 @@
       wallLeft: '#3b3066', wallRight: '#2b234d',
       trim: '#c4b5fd', accent: '#a78bfa',
     },
+    'research-library': {
+      label: 'Investment Research',
+      floorA: '#163854', floorB: '#0e2438',
+      wallLeft: '#1d4c73', wallRight: '#143854',
+      trim: '#7dd3fc', accent: '#38bdf8',
+    },
+    'portfolio-room': {
+      label: 'Portfolio Strategy',
+      floorA: '#114237', floorB: '#0b2b24',
+      wallLeft: '#145c4b', wallRight: '#0f4438',
+      trim: '#6ee7b7', accent: '#10b981',
+    },
+    'risk-lab': {
+      label: 'Investment Risk Lab',
+      floorA: '#3f2822', floorB: '#2a1a16',
+      wallLeft: '#5c362c', wallRight: '#442720',
+      trim: '#fca5a5', accent: '#f87171',
+    },
     desk: {
       label: 'Workspace',
       floorA: '#1c2f4f', floorB: '#111d33',

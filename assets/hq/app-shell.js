@@ -28,6 +28,8 @@
     flag: '<path d="M6 21V4h11l-2 4 2 4H6"/>',
     box: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.4-2"/>',
+    chart: '<path d="M4 19h16M7 15l4-4 3 3 5-6"/>',
     vol: '<path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/>',
     mute: '<path d="M11 5 6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6"/>',
   };
@@ -155,6 +157,8 @@
     remote: 'remote-access', hosts: 'worker-hosts', secrets: 'settings/secrets-status', workers: 'workers/status',
     github: 'github/status', push: 'push/status', ota: 'ota/status', health: 'health', dash: 'dashboard',
     headInbox: 'inbox/head',
+    locks: 'projects/locks',
+    investments: 'investments/overview',
   };
   // `headers` is the sign-in the page's own script keeps; read it fresh so signing in or out takes effect.
   const auth = () => { try { return headers || {}; } catch (_) { return {}; } }; // eslint-disable-line no-undef
@@ -189,10 +193,10 @@
 
   // The server allows a limited number of requests a minute, so each page asks only for what it shows.
   const GROUPS = {
-    base: ['session', 'authMode', 'company', 'conn', 'hq', 'decisions', 'inbox', 'gov', 'consultant', 'projects', 'org', 'people', 'promotions', 'finance', 'activity', 'dash', 'health', 'profiles', 'ota'],
-    projects: ['repos', 'scorecard', 'objectives', 'metrics', 'cross', 'briefs', 'signals', 'feeds'],
+    base: ['session', 'authMode', 'company', 'conn', 'hq', 'decisions', 'inbox', 'gov', 'consultant', 'projects', 'locks', 'org', 'people', 'promotions', 'finance', 'activity', 'dash', 'health', 'profiles', 'ota'],
+    projects: ['repos', 'scorecard', 'objectives', 'metrics', 'cross', 'briefs', 'signals', 'feeds', 'locks'],
     people: ['staffing', 'openings', 'candidates', 'packs', 'divisions', 'headInbox'],
-    money: ['invoices', 'bills', 'adjustments', 'periods', 'costs', 'usage'],
+    money: ['invoices', 'bills', 'adjustments', 'periods', 'costs', 'usage', 'investments'],
     settings: ['remote', 'hosts', 'roles', 'feeds', 'secrets', 'workers', 'github', 'push', 'ota'],
   };
   const have = {};

@@ -1970,6 +1970,13 @@ class Company:
                    WHERE department_id=?""",
                 (principal_id, dept["head_title"], actor, now().isoformat(), department_id),
             )
+            self.db.execute(
+                """UPDATE project_dispatches
+                   SET status='queued_for_head', head_principal_id=?,
+                       head_inbox_at=?
+                   WHERE department_id=? AND status='blocked_vacant_head'""",
+                (principal_id, now().isoformat(), department_id),
+            )
             self._event(
                 "org.head_appointed",
                 {"department_id": department_id, "principal_id": principal_id},
@@ -6881,6 +6888,8 @@ class Company:
         cap = self.db.execute(
             "SELECT domain, platform FROM project_capabilities WHERE project_id=?",
             (project_id,)).fetchone()
+        from .job_unlock import inspect_project_locks
+        lock_info = inspect_project_locks(self, project_id)
         return {
             "id": project_id,
             "brief": row["brief"],
@@ -6895,6 +6904,8 @@ class Company:
             "qc_pass_count": qc_pass_count,
             "dispatch_count": len(departments),
             "blockers": self._project_blockers(project_id),
+            "locked_count": lock_info["locked_count"],
+            "blocker_count": lock_info["blocker_count"],
             "departments": departments,
         }
 
@@ -6973,11 +6984,16 @@ class Company:
             ]
         except Exception:
             repo_assignments = []
+        from .job_unlock import inspect_project_locks
+        lock_info = inspect_project_locks(self, project_id)
         return {**summary, "tasks": pending + enriched_tasks, "timeline": timeline,
                 "qc_inspections": qc, "dispatches": dispatches,
                 "repository_assignments": repo_assignments,
                 "github": github,
-                "skill_gaps": self.project_skill_gaps(project_id)}
+                "skill_gaps": self.project_skill_gaps(project_id),
+                "locks": lock_info["locks"],
+                "locked_count": lock_info["locked_count"],
+                "blocker_count": lock_info["blocker_count"]}
 
     def decisions_inbox(self):
         items = []

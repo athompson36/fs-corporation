@@ -28,10 +28,10 @@
   const usage = (id) => items('usage', 'by_profile').find((u) => u.profile_id === id) || {};
 
   // ---------------------------------------------------------------- Money
-  const M3 = (on) => seg([['money', 'This month'], ['money/bills', 'Bills'], ['money/limits', 'Limits']], on);
+  const M3 = (on) => seg([['money', 'This month'], ['money/bills', 'Bills'], ['money/limits', 'Limits'], ['money/investments', 'Investments']], on);
   const last = (iso) => new Date(new Date(iso).getTime() - 864e5); // the end is the first day after the period
   const periodName = (p) => { const a = new Date(p.period_start); const b = last(p.period_end); return (b - a) / 864e5 > 25 && (b - a) / 864e5 < 32 ? new Date(+a + 5 * 864e5).toLocaleDateString('en-US', { month: 'long' }) : `${day(p.period_start)} to ${day(b)}`; };
-  pages.money = (main, sub) => (sub === 'bills' ? bills() : sub === 'limits' ? limits() : month());
+  pages.money = (main, sub, third) => (sub === 'investments' && global.FSAppInvestments ? global.FSAppInvestments.render(main, third, M3) : sub === 'bills' ? bills() : sub === 'limits' ? limits() : month());
   function month() {
     const m = D.spent(); const f = S.d.finance || {}; const ps = items('periods', 'periods');
     if (S.failed.finance) return hd('Money isn’t available', S.failed.finance.message, M3('money'));

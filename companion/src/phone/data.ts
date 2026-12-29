@@ -26,11 +26,12 @@ const PATHS: Record<string, string> = {
   profiles: "model-profiles", usage: "model-usage?limit=30", bills: "finance/provider-invoices", periods: "finance/budget-periods",
   adjustments: "finance/adjustments", openings: "recruiting/openings", candidates: "recruiting/candidates",
   github: "github/status", push: "push/status", feeds: "feeds", workers: "workers/status", hosts: "worker-hosts",
+  locks: "projects/locks", investments: "investments/overview",
 };
 const ALWAYS = ["people", "finance", "gov"];
 const FOR: Record<string, string[]> = {
-  today: ["consultant", "adjustments"], office: [], projects: [], people: ["openings", "candidates"],
-  money: ["profiles", "usage", "bills", "periods", "adjustments"],
+  today: ["consultant", "adjustments", "locks"], office: [], projects: ["locks"], people: ["openings", "candidates"],
+  money: ["profiles", "usage", "bills", "periods", "adjustments", "investments"],
   settings: ["profiles", "github", "push", "feeds", "workers", "hosts"],
 };
 const FRESH = 30_000;
@@ -151,6 +152,7 @@ export function makeView(base: Base, d: Record<string, Any>) {
   const standing = (p: Any): [string, string] => {
     if (needs.some((n) => n.project === p.id)) return ["Waiting on you", "w"];
     if (p.completed) return ["Finished", "a"];
+    if (Number(p.blocker_count || 0) > 0) return [`${p.blocker_count} locked`, "w"];
     const b = (p.blockers || []) as string[];
     if (paused || b.includes("company_paused")) return ["Paused", ""];
     if (b.includes("qc_pending")) return ["Being checked", "a"];

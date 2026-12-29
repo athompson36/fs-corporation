@@ -333,10 +333,18 @@ def list_openings(company) -> dict[str, Any]:
             })
 
     operating_departments = len(depts) - len(minimum_operating_openings)
+    vacant_by_department: dict[str, int] = {}
+    for op in openings:
+        did = str(op.get("department_id") or "")
+        if did:
+            vacant_by_department[did] = vacant_by_department.get(did, 0) + 1
+    vacant_non_head_count = sum(1 for op in openings if not op.get("is_head"))
     return {
         "vacant_openings": openings,
         "minimum_operating_openings": minimum_operating_openings,
         "minimum_operating_vacant_count": len(minimum_operating_openings),
+        "vacant_non_head_count": vacant_non_head_count,
+        "vacant_by_department": vacant_by_department,
         "total_departments": len(depts),
         "operating_departments": operating_departments,
         "all_positions": all_positions,
@@ -1381,6 +1389,402 @@ def quick_hire_all_operating_seats(
         "usage_tokens": gen_meta.get("usage_tokens") or 0,
         "cost_cents": gen_meta.get("cost_cents") or 0,
         "failover_attempts": gen_meta.get("failover_attempts") or [],
+    }
+
+
+_FIRST_NAMES = (
+    "Alex", "Morgan", "Taylor", "Jordan", "Riley", "Avery", "Casey", "Quinn",
+    "Cameron", "Reese", "Rowan", "Sage", "Devon", "Harper", "Skyler", "Kendall",
+    "Nadia", "Mateo", "Zara", "Owen", "Mei", "Samir", "Tessa", "Darius",
+    "Keiko", "Rafael", "Freya", "Kieran", "Sienna", "Malik", "Amina", "Leo",
+    "Celine", "Hector", "Iris", "Callum", "Yuki", "Tariq", "Maren", "Ezra",
+    "Paloma", "Gideon", "Leila", "Jonas", "Vera", "Nikhil", "Bryn", "Soren",
+)
+_LAST_NAMES = (
+    "Chen", "Patel", "Reyes", "Kim", "Okafor", "Lindqvist", "Morales", "Tanaka",
+    "Bauer", "Haddad", "Kowalski", "Santos", "Bennett", "Nolan", "Alvarez", "Chandra",
+    "Mercer", "Vargas", "Sato", "Sterling", "Delgado", "Bhatia", "Keller", "Novak",
+    "Cho", "Gallagher", "Ferreira", "Mensah", "Rosenthal", "Sorensen", "Kapoor", "Vega",
+)
+
+
+def _pick_unique_name(seen_lower: set[str], seed_index: int) -> str:
+    total = len(_FIRST_NAMES) * len(_LAST_NAMES)
+    for offset in range(total):
+        idx = (seed_index + offset) % total
+        first = _FIRST_NAMES[idx % len(_FIRST_NAMES)]
+        last = _LAST_NAMES[(idx // len(_FIRST_NAMES) + idx) % len(_LAST_NAMES)]
+        candidate = f"{first} {last}"
+        if candidate.lower() not in seen_lower:
+            seen_lower.add(candidate.lower())
+            return candidate
+    suffix = uuid.uuid4().hex[:4].upper()
+    fallback = f"Specialist {suffix}"
+    seen_lower.add(fallback.lower())
+    return fallback
+
+
+def _create_blueprint_candidate_for_slot(
+    company,
+    actor: str,
+    slot: dict[str, Any],
+    *,
+    seen_names: set[str],
+    seed_index: int,
+    blueprint_by_pos: dict[str, dict[str, Any]],
+    blueprint_head_by_dept: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Create a rich, role-grounded draft candidate for any open position (head or specialist)."""
+    dept_id = str(slot["department_id"])
+    dept_name = str(slot.get("department_name") or dept_id.title())
+    pos_id = str(slot["position_id"])
+    title = str(slot.get("title") or "Specialist")
+    is_head = bool(slot.get("is_head"))
+    purpose = str(slot.get("purpose") or f"Deliver core {dept_name} outcomes.").strip()
+
+    bp = blueprint_by_pos.get(pos_id)
+    if not bp and is_head:
+        bp = blueprint_head_by_dept.get(dept_id)
+
+    if bp and bp["display_name"].lower() not in seen_names:
+        display_name = bp["display_name"]
+        seen_names.add(display_name.lower())
+    else:
+        display_name = _pick_unique_name(seen_names, seed_index)
+
+    headline = f"{title} — {dept_name}"
+    background = (
+        bp["background"]
+        if bp and bp.get("background")
+        else f"Experienced {title} in {dept_name}. Focused on: {purpose[:220]}"
+    )
+    viewpoint = (
+        f"Keep {dept_name} deliverables verifiable, timely, and aligned with owner goals."
+        if is_head
+        else f"Execute high-craft {title.lower()} work cleanly and surface blockers early."
+    )
+    growth_focus = f"Elevate {dept_name} capability in {title.lower()}"
+    comm_style = "Clear, structured, and executive" if is_head else "Concise, proactive, and collaborative"
+    work_style = "High-ownership leader" if is_head else "Methodical specialist"
+    traits = (
+        ["Decisive", "Accountable", "Collaborative", "Analytical"]
+        if is_head
+        else ["Detail-oriented", "Reliable", "Collaborative", "Adaptable"]
+    )
+    skills = list(dict.fromkeys([
+        title,
+        f"{dept_name} Operations",
+        "Quality Standards",
+        "Cross-Team Coordination",
+    ]))
+    sprite_raw = bp.get("sprite") if bp else None
+    sprite = _normalize_sprite(company, sprite_raw, dept_id)
+    # Vary palette deterministically across team members so sprites look distinct in 3D HQ
+    if not sprite_raw:
+        sets = {s["id"]: s for s in company.list_sprite_sets().get("sprite_sets", [])}
+        spec = sets.get(sprite["sprite_set"]) or {}
+        palettes = spec.get("allowed_palettes") or spec.get("palettes") or [sprite["palette"]]
+        bodies = spec.get("body") or spec.get("bodies") or [sprite["body"]]
+        sprite["palette"] = palettes[seed_index % len(palettes)]
+        sprite["body"] = bodies[seed_index % len(bodies)]
+
+    cid = f"cand-{uuid.uuid4().hex[:12]}"
+    stamp = now().isoformat()
+    with company.tx():
+        company.db.execute(
+            """INSERT INTO recruiting_candidates(
+                 id, created_at, updated_at, created_by, status,
+                 display_name, target_department_id, target_position_id, assign_as_head,
+                 headline, background, viewpoint, growth_focus,
+                 communication_style, work_style,
+                 personality_json, skills_json, sprite_json,
+                 generated_by_profile_id, generated_by_model, hired_employee_id)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                cid, stamp, stamp, actor, "draft",
+                display_name, dept_id, pos_id, 1 if is_head else 0,
+                headline[:160], background[:600], viewpoint[:240], growth_focus[:160],
+                comm_style[:120], work_style[:120],
+                canonical(traits), canonical(skills), canonical(sprite),
+                "blueprint-starter", "deterministic-roster", None,
+            ),
+        )
+        row = company.db.execute("SELECT * FROM recruiting_candidates WHERE id=?", (cid,)).fetchone()
+    return _serialize_candidate(row)
+
+
+def fill_all_open_positions(
+    company,
+    actor: str,
+    *,
+    department_id: str | None = None,
+    include_heads: bool = True,
+    include_dormant: bool = True,
+    use_ai: bool = True,
+    auto_certify_onboarding: bool = True,
+    profile_id: str | None = None,
+    focus_notes: str = "",
+) -> dict[str, Any]:
+    """One-click hiring for EVERY open position (both department heads and team roles).
+
+    - Optionally scoped to a single *department_id*.
+    - Reuses matching draft applicants first.
+    - Uses connected AI model batches for remaining slots when *use_ai* is True and an AI
+      connection is available, gracefully falling back to curated role-grounded roster
+      profiles (honestly labeled as ``blueprint_starter``) when offline or if a provider fails.
+    - Activates dormant departments (when *include_dormant* is True), appoints heads,
+      assigns positions, styles 3D sprites, and optionally completes auditable onboarding
+      study + independent HR/CEO certification so every new hire can work immediately.
+    """
+    from company.auto_bootstrap import WORKFORCE_BLUEPRINT
+    from company.project_wizard import _certify_employee_onboarding
+
+    company._hr_or_ceo(actor)
+    company.bootstrap_starter_workspace(actor)
+    company.seed_career_ladders()
+
+    openings_before = list_openings(company)
+    raw_vacant = list(openings_before.get("vacant_openings") or [])
+    if department_id and str(department_id).strip():
+        target_d = str(department_id).strip()
+        raw_vacant = [o for o in raw_vacant if str(o.get("department_id") or "") == target_d]
+    if not include_heads:
+        raw_vacant = [o for o in raw_vacant if not o.get("is_head")]
+
+    # Sort heads first so every department head is seated before team roles
+    vacant_slots = sorted(
+        raw_vacant,
+        key=lambda o: (0 if o.get("is_head") else 1, str(o.get("department_id") or ""), str(o.get("position_id") or "")),
+    )
+    if not vacant_slots:
+        total_emps = int(company.db.execute("SELECT COUNT(*) FROM employees WHERE status='active'").fetchone()[0])
+        return {
+            "already_staffed": True,
+            "hired": [],
+            "hired_count": 0,
+            "heads_filled": 0,
+            "positions_filled": 0,
+            "from_existing_applicants": 0,
+            "ai_generated_count": 0,
+            "blueprint_generated_count": 0,
+            "certified_count": 0,
+            "remaining_vacant_count": 0,
+            "total_employees": total_emps,
+            "detail": "All open positions are already filled.",
+        }
+
+    drafts = list_candidates(company, status="draft").get("candidates", [])
+    used_draft_ids: set[str] = set()
+    plan: list[dict[str, Any]] = []
+    unfilled_slots: list[dict[str, Any]] = []
+
+    for slot in vacant_slots:
+        pid = str(slot.get("position_id") or "").lower()
+        did = str(slot.get("department_id") or "").lower()
+        exact = [
+            c for c in drafts
+            if c["id"] not in used_draft_ids
+            and str(c.get("target_position_id") or "").strip().lower() == pid
+        ]
+        dept_match = exact or [
+            c for c in drafts
+            if c["id"] not in used_draft_ids
+            and str(c.get("target_department_id") or "").strip().lower() == did
+        ]
+        if dept_match:
+            scored = sorted(
+                ((_score_candidate_for_department(c, slot), c) for c in dept_match),
+                key=lambda x: x[0],
+                reverse=True,
+            )
+            best_score, best_cand = scored[0]
+            used_draft_ids.add(best_cand["id"])
+            plan.append({
+                "slot": slot,
+                "candidate": best_cand,
+                "selection_source": "best_existing_applicant",
+                "fit_score": best_score,
+            })
+        else:
+            unfilled_slots.append(slot)
+
+    existing_names = {
+        str(r["display_name"]).strip().lower()
+        for r in company.db.execute("SELECT display_name FROM employees")
+    } | {str(c.get("display_name") or "").strip().lower() for c in drafts}
+
+    ai_generated_by_pos: dict[str, dict[str, Any]] = {}
+    ai_meta: dict[str, Any] = {"usage_tokens": 0, "cost_cents": 0, "profile_id": None, "model_used": None}
+    # If AI is enabled & connected, use AI for up to 15 head/priority seats cleanly, then starter blueprint for any remainder or offline
+    if use_ai and unfilled_slots:
+        conn = api_connection_status(company)
+        if conn.get("connected"):
+            head_slots = [s for s in unfilled_slots if s.get("is_head")]
+            if head_slots:
+                sprite_sets = company.list_sprite_sets().get("sprite_sets", [])
+                sprite_summary = [
+                    {
+                        "id": s["id"],
+                        "bodies": s.get("body") or s.get("bodies") or [],
+                        "palettes": s.get("allowed_palettes") or s.get("palettes") or [],
+                        "accessories": s.get("layers") or s.get("accessories") or {},
+                    }
+                    for s in sprite_sets
+                ]
+                try:
+                    gen = _generate_elite_candidates_for_slots(
+                        company,
+                        actor,
+                        head_slots,
+                        existing_names=list(existing_names),
+                        sprite_summary=sprite_summary,
+                        focus_notes=focus_notes,
+                        profile_id=profile_id,
+                    )
+                    ai_meta = gen
+                    for s in head_slots:
+                        c = gen["created_by_dept"].get(s["department_id"])
+                        if c:
+                            ai_generated_by_pos[s["position_id"]] = c
+                            existing_names.add(str(c.get("display_name") or "").strip().lower())
+                except Exception:
+                    pass
+
+    blueprint_by_pos = {spec["position_id"]: spec for spec in WORKFORCE_BLUEPRINT}
+    blueprint_head_by_dept = {spec["department_id"]: spec for spec in WORKFORCE_BLUEPRINT if spec.get("is_head")}
+
+    for idx, slot in enumerate(unfilled_slots):
+        ai_cand = ai_generated_by_pos.get(slot["position_id"])
+        if ai_cand:
+            plan.append({
+                "slot": slot,
+                "candidate": ai_cand,
+                "selection_source": "ai_generated_best",
+                "fit_score": _score_candidate_for_department(ai_cand, slot),
+            })
+        else:
+            bp_cand = _create_blueprint_candidate_for_slot(
+                company,
+                actor,
+                slot,
+                seen_names=existing_names,
+                seed_index=idx + len(existing_names),
+                blueprint_by_pos=blueprint_by_pos,
+                blueprint_head_by_dept=blueprint_head_by_dept,
+            )
+            plan.append({
+                "slot": slot,
+                "candidate": bp_cand,
+                "selection_source": "blueprint_starter",
+                "fit_score": _score_candidate_for_department(bp_cand, slot),
+            })
+
+    hired_records: list[dict[str, Any]] = []
+    heads_filled = 0
+    positions_filled = 0
+    from_existing = 0
+    ai_generated = 0
+    blueprint_generated = 0
+    certified_count = 0
+
+    for item in plan:
+        slot = item["slot"]
+        cand = item["candidate"]
+        dept_id = slot["department_id"]
+        is_head = bool(slot.get("is_head"))
+        company.ensure_department_seat(dept_id)
+        if include_dormant:
+            dept_row = company.db.execute(
+                "SELECT status, initially_active FROM departments WHERE id=?", (dept_id,)
+            ).fetchone()
+            if dept_row and (dept_row["status"] == "dormant" or not dept_row["initially_active"]):
+                company.update_department(actor, dept_id, status="active", initially_active=True)
+
+        hire_out = hire_candidate(
+            company,
+            actor,
+            cand["id"],
+            overrides={
+                "target_department_id": dept_id,
+                "target_position_id": slot["position_id"],
+                "assign_as_head": is_head,
+            },
+        )
+        emp_id = hire_out["employee_id"]
+        if auto_certify_onboarding:
+            done_skills = _certify_employee_onboarding(company, actor, emp_id)
+            if done_skills:
+                certified_count += 1
+
+        if is_head:
+            heads_filled += 1
+        else:
+            positions_filled += 1
+        src = item["selection_source"]
+        if src == "best_existing_applicant":
+            from_existing += 1
+        elif src == "ai_generated_best":
+            ai_generated += 1
+        else:
+            blueprint_generated += 1
+
+        hired_records.append({
+            "candidate_id": cand["id"],
+            "employee_id": emp_id,
+            "display_name": cand["display_name"],
+            "department_id": dept_id,
+            "department_name": slot["department_name"],
+            "position_id": slot["position_id"],
+            "title": slot["title"],
+            "is_head": is_head,
+            "room_id": hire_out.get("room_id"),
+            "selection_source": src,
+        })
+
+    openings_after = list_openings(company)
+    remaining = int(openings_after.get("vacant_count") or 0)
+    total_emps = int(company.db.execute("SELECT COUNT(*) FROM employees WHERE status='active'").fetchone()[0])
+
+    with company.tx():
+        company._event(
+            "recruiting.fill_all_open_positions_completed",
+            {
+                "department_id": department_id,
+                "hired_count": len(hired_records),
+                "heads_filled": heads_filled,
+                "positions_filled": positions_filled,
+                "from_existing_applicants": from_existing,
+                "ai_generated_count": ai_generated,
+                "blueprint_generated_count": blueprint_generated,
+                "certified_count": certified_count,
+                "remaining_vacant_count": remaining,
+                "total_employees": total_emps,
+            },
+            actor_id=actor,
+        )
+
+    return {
+        "already_staffed": False,
+        "hired": hired_records,
+        "hired_count": len(hired_records),
+        "heads_filled": heads_filled,
+        "positions_filled": positions_filled,
+        "from_existing_applicants": from_existing,
+        "ai_generated_count": ai_generated,
+        "blueprint_generated_count": blueprint_generated,
+        "certified_count": certified_count,
+        "remaining_vacant_count": remaining,
+        "total_employees": total_emps,
+        "profile_id": ai_meta.get("profile_id"),
+        "model_used": ai_meta.get("model_used"),
+        "usage_tokens": ai_meta.get("usage_tokens") or 0,
+        "cost_cents": ai_meta.get("cost_cents") or 0,
+        "detail": (
+            f"Filled {len(hired_records)} open position(s) "
+            f"({heads_filled} head(s), {positions_filled} team role(s)). "
+            + (f"Certified onboarding for {certified_count} hire(s). " if certified_count else "")
+            + f"{total_emps} total active staff."
+        ),
     }
 
 

@@ -325,8 +325,8 @@ class RecruitingAndUsdLimitsTests(unittest.TestCase):
 
     def test_migration_0031_applied_cleanly_on_file_db(self):
         rev = ensure_migrations(self.db_path)
-        self.assertEqual(rev, "0032_worker_sprite_images")
-        self.assertEqual(HEAD_REVISION, "0032_worker_sprite_images")
+        self.assertEqual(rev, "0033_investments")
+        self.assertEqual(HEAD_REVISION, "0033_investments")
         tables = {
             r[0]
             for r in self.company.db.execute(

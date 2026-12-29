@@ -1,5 +1,22 @@
 # Current handoff
 
+## 2026-12-28 · 0.4.7 (ADR-096) — Job Locked-Item Correction & Prompt Fulfillment, Hideable 3D Right-Now List, Fill All Open Positions & Investment Paper-Trading Lab (Alembic `0033`)
+
+- **Job Locked Items, Inline Correction & Text Prompt Fulfillment (`company/job_unlock.py`, `company/core.py`, `company/auto_bootstrap.py`, `company/service.py`, `assets/hq/app-pages.js`, `companion/src/phone/Pages.tsx`):**
+  - Built `inspect_project_locks()`, `list_all_locked_items()`, `fix_project_lock()`, `fulfill_job_prompt()`, `run_independent_qc_inspection()`, and `complete_and_certify_learning()`, plus fixed `Company.appoint_head()` so seating a department head automatically transitions `blocked_vacant_head` dispatches back to `queued_for_head`.
+  - Fixed Desk skill certification status check (`'acquired' || 'certified'`) and CEO quality inspection dead-end (`POST /api/v1/tasks/{id}/request-qc` runs independent seated Quality Control where `inspector != producer != CEO`).
+  - Added dedicated **Locked items** views (`projects/locks` and `projects/<id>/locks`) where every locked item can be edited and corrected right on the locked item page, plus a **Text Prompt** on Projects, Project detail, and Locked Items pages that fulfills all resolvable locked items in a job (while honoring R14 company pause, R18 study+certification, R19 independent QC, and R20 HR/CEO certification).
+- **Hideable "Right now" List on 3D Floor Plan (`assets/hq/app-pages.js`, `assets/hq/app-shell.css`, `companion/src/phone/Pages.tsx`):**
+  - Added an inline **Hide** control in the `"Right now"` card on the 3D campus overlay, a bottom-left show/hide toggle pill with live active count, and a `"Right now list"` toggle in the `View` menu, persisted in `localStorage` (`fs_office_now_hidden`; plus `fs_phone_now_hidden` on Phone Office).
+- **One-Click Fill All Open Positions (`company/recruiting.py`, `company/service.py`, `assets/hq/app-pages.js`, `assets/hq/recruiting-ui.js`, `companion/src/phone/Pages.tsx`):**
+  - Added `fill_all_open_positions()` (`POST /api/v1/recruiting/fill-all-open-positions`) filling every vacant department head and team/specialist position (company-wide or per-department) with optional AI generation, curated role-grounded starter fallback, and automatic auditable onboarding certification so new hires can take work immediately.
+- **Investment Departments, Pure-SVG Graphs/Charts, Real-Time Trending, Paper Learning & PoC-Gated Real-Money Connectors (`company/investments.py`, `alembic/versions/0033_investments.py`, `company/schema.py`, `company/migrate.py`, `company/local_secrets.py`, `assets/hq/app-investments.js`, `assets/hq/app-money.js`, `assets/hq/furniture.js`):**
+  - Added migration `0033_investments` (7 tables using integer cents & micro-units) and 1-click activation/staffing/room placement for Investment Research, Portfolio Strategy, and Investment Risk (`research-library`, `portfolio-room`, `risk-lab` furniture themes).
+  - Built **Money → Investments** studio with pretend-money (`mode='paper'`) portfolio proposals, pure-SVG value trend line/area chart, asset allocation donut chart, holding performance bars, ticker price sparklines, real-time HTTPS Yahoo Finance & CoinGecko quote fetching (honest fail-closed errors offline + explicit manual/replay quotes), optional 60s auto-trend polling, paper trade execution, market learning & refinement journal, and objective Proof-of-Concept graduation gates.
+  - Added fail-closed broker & crypto wallet connectors (**E*TRADE**, **Alpaca**, **Charles Schwab**, **Coinbase**, **Kraken**, **EVM Crypto Wallet**, **Solana Wallet**) storing credentials strictly in the local `0600` API Manager vault (`KNOWN_PROVIDER_KEYS`), enforcing per-order & daily `$` caps, PoC graduation, per-order owner approval, and host-level `FS_CORP_LIVE_TRADING_ENABLED=true` gate.
+
+**Next task** — Run live HTTPS quote refresh & interactive Desk/Phone walkthrough on `fs-dev` / `https://fs-tech.io/corp-demo/desk`, and when ready after paper-trading Proof-of-Concept validation, implement the signed host OAuth session exchange for owner-chosen E*TRADE / broker / wallet sandbox accounts.
+
 ## 2026-12-28 · 0.4.6 (ADR-095) — AI Room & Department Architect Chat Agent, Ideal Employee Auto-Hire & Human Employees
 
 - **AI Room & Department Architect Chat Agent + Auto-Hire (`company/org_architect.py`, `company/service.py`, `assets/hq/org-architect.js`, `assets/hq/app-pages.js`, `assets/hq/app-shell.css`):**

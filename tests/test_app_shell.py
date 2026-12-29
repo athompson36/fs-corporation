@@ -41,7 +41,7 @@ class AppShellTests(unittest.TestCase):
         self.assertRegex(js, r"delete main\.dataset\.at;[^\n]*\n\s*main\.innerHTML = `[^`]*One moment")
 
     def test_desk_shell_has_no_outside_addresses_or_keys(self):
-        for name in ("app-shell.js", "app-pages.js", "app-money.js"):
+        for name in ("app-shell.js", "app-pages.js", "app-investments.js", "app-money.js"):
             js = _read(HQ / name)
             self.assertNotRegex(js, r"https?://(?!127\.0\.0\.1|localhost|www\.w3\.org)[a-z0-9.-]+/[^'\"` ]*\.js")
             self.assertNotRegex(js, r"\b(sk|ghp|AIza)[-_A-Za-z0-9]{20,}")
@@ -72,7 +72,7 @@ class AppShellTests(unittest.TestCase):
         self.assertIn("ota-updates-panel", money)
 
     def test_app_shell_js_passes_node_syntax_check(self):
-        for name in ("app-shell.js", "app-pages.js", "app-money.js"):
+        for name in ("app-shell.js", "app-pages.js", "app-investments.js", "app-money.js"):
             res = subprocess.run(
                 ["node", "--check", str(HQ / name)],
                 capture_output=True,

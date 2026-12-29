@@ -53,6 +53,20 @@ KNOWN_PROVIDER_KEYS: tuple[tuple[str, str, str], ...] = (
     ("MODEL_PROVIDER_API_KEY", "Generic OpenAI-Compatible", "openai"),
     ("CUSTOM_AGENT_API_KEY", "Custom Agent HTTP", "custom-agent"),
     ("GITHUB_TOKEN", "GitHub Personal Access Token (Private & Public Repos)", "github"),
+    ("ETRADE_CONSUMER_KEY", "E*TRADE Brokerage Consumer Key (Sandbox/Live)", "etrade"),
+    ("ETRADE_CONSUMER_SECRET", "E*TRADE Brokerage Consumer Secret", "etrade"),
+    ("ETRADE_OAUTH_TOKEN", "E*TRADE OAuth Access Token", "etrade"),
+    ("ETRADE_OAUTH_TOKEN_SECRET", "E*TRADE OAuth Token Secret", "etrade"),
+    ("ALPACA_API_KEY", "Alpaca Stock & Crypto Trading API Key", "alpaca"),
+    ("ALPACA_API_SECRET", "Alpaca Stock & Crypto Trading API Secret", "alpaca"),
+    ("SCHWAB_APP_KEY", "Charles Schwab Trading App Key", "schwab"),
+    ("SCHWAB_APP_SECRET", "Charles Schwab Trading App Secret", "schwab"),
+    ("COINBASE_API_KEY", "Coinbase Advanced Trade API Key", "coinbase"),
+    ("COINBASE_API_SECRET", "Coinbase Advanced Trade API Secret", "coinbase"),
+    ("KRAKEN_API_KEY", "Kraken Crypto Exchange API Key", "kraken"),
+    ("KRAKEN_API_SECRET", "Kraken Crypto Exchange API Secret", "kraken"),
+    ("CRYPTO_EVM_RPC_URL", "EVM Crypto Wallet RPC Endpoint (Read/Broadcast)", "crypto_wallet_evm"),
+    ("CRYPTO_SOLANA_RPC_URL", "Solana Wallet RPC Endpoint (Read/Broadcast)", "crypto_wallet_solana"),
 )
 
 _LOCK = threading.RLock()

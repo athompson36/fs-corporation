@@ -33,7 +33,32 @@ listed scope can still receive 403 from those routes.
 | POST /meetings/approve-plan | 1-click approve & start project directly from the editable Meeting Summary Sidebar | project.enroll |
 | POST /meetings/queue-decisions | Queue the synthesized brainstorming plan & start dependencies into CEO Pending Decisions Inbox | project.enroll |
 | POST /meetings/decisions/{id}/decide | Approve (with optional edited `$ USD` budgets) or dismiss a queued `project_kickoff` decision | project.enroll |
-| GET /projects/{id} | Project detail, tasks, timeline, dispatches | company.read |
+| GET /projects/locks | List every locked/blocked item across all open projects with actionable fix metadata | company.read |
+| POST /projects/fulfill-prompt | Plain-text job prompt that creates or unlocks a job and fulfills all resolvable locked items (staffing, dormant activation, policy grants, onboarding/hardware skills, dispatch assignment, execution, independent QC) | project.enroll |
+| GET /projects/{id}/locks | Inspect all locked items currently holding up a single project | company.read |
+| POST /projects/{id}/locks/fix | Correct a single locked item directly from the Locked Items page with optional owner-edited fields | project.enroll |
+| POST /projects/{id}/fulfill-prompt | Fulfill all resolvable locked items on an existing project using owner text prompt guidance | project.enroll |
+| POST /tasks/{id}/request-qc | Trigger an independent Quality Control inspection by a seated QC principal (never CEO or task producer) | project.enroll |
+| POST /learning/{id}/complete-and-certify | Document study evidence under the assigned learner and independently certify it (`reviewer != learner`) | organization.write |
+| POST /employees/{id}/certify-training | Complete and independently certify all due onboarding/development training for an employee | organization.write |
+| POST /recruiting/fill-all-open-positions | Fill every open position (heads and specialist roles, globally or per `department_id`) with optional AI + starter roster fallback and automatic onboarding certification | organization.write |
+| GET /investments/overview | Investment departments status, pretend/live portfolios with metrics, snapshots, learnings, and broker/wallet connector readiness | company.read |
+| POST /investments/departments/activate | Activate Investment Research, Portfolio Strategy, and Investment Risk departments, place HQ rooms, and optionally staff them | organization.write |
+| POST /investments/portfolios/propose | Propose a pretend-money (`mode="paper"`) portfolio with integer-cent allocation weights | project.enroll |
+| GET /investments/portfolios/{id} | Portfolio holdings, sparklines, trend snapshots, trade ledger, learnings, allocation breakdown, and PoC readiness | company.read |
+| POST /investments/portfolios/{id}/approve-paper | Owner approves and allocates pretend cash into a proposed paper portfolio | project.enroll |
+| POST /investments/portfolios/{id}/paper-trade | Execute a pretend-money buy or sell trade with integer-cent and micro-unit accounting | project.enroll |
+| POST /investments/portfolios/{id}/refine | Run a market-learning & strategy refinement review across Research, Portfolio Strategy, and Risk | project.enroll |
+| POST /investments/portfolios/{id}/risk-review | Run Investment Risk concentration & drawdown review | project.enroll |
+| POST /investments/portfolios/{id}/qc-audit | Run independent Quality Control accounting & paper/live separation audit | project.enroll |
+| POST /investments/portfolios/{id}/promote-live | Graduate a PoC-verified paper portfolio to owner-gated live mode (fails closed until all PoC checks + vault keys pass) | company.pause |
+| POST /investments/portfolios/{id}/live-orders | Propose a bounded real-money order checked against PoC graduation, vault keys, per-order cap, and daily cap | company.pause |
+| POST /investments/live-orders/{id}/decide | Approve or reject a pending live order (live wire dispatch remains fail-closed unless `FS_CORP_LIVE_TRADING_ENABLED=true`) | company.pause |
+| POST /investments/quotes/refresh | Fetch real-time HTTPS quotes (Yahoo Finance stocks/ETFs, CoinGecko crypto), persist ticks, and append trend snapshots (honest fail-closed errors if offline) | project.enroll |
+| POST /investments/quotes/manual | Record explicit `manual` or `replay_fixture` quotes and append trend snapshots | project.enroll |
+| GET /investments/connectors | List E*TRADE, Alpaca, Schwab, Coinbase, Kraken, EVM & Solana wallet connector statuses (masked vault readiness only) | company.read |
+| POST /investments/connectors/{id}/configure | Save non-secret connector environment, enabled flag, and dollar caps (rejects secrets with `403`) | company.pause |
+| GET /projects/{id} | Project detail, tasks, timeline, dispatches, locked items | company.read |
 | GET /decisions/inbox | Unified pending policy, consultant, expansion items | company.read |
 | GET /owner-inbox | Owner feedback/escalation requests (optional `status` query filter) | company.read |
 | POST /owner-inbox | Create owner request (heads need `owner.escalate`) | owner.escalate |

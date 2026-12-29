@@ -936,6 +936,73 @@ export class ApiClient {
     return this.post(`/api/v1/recruiting/candidates/${encodeURIComponent(id)}/dismiss`, {}, `mobile-pass-${id}`);
   }
 
+  fillAllOpenPositions(payload: Record<string, unknown> = {}) {
+    return this.post<{ result?: Record<string, unknown> }>(
+      "/api/v1/recruiting/fill-all-open-positions",
+      { include_heads: true, include_dormant: true, use_ai: true, auto_certify_onboarding: true, ...payload },
+      `mobile-fill-open-${Date.now()}`,
+    );
+  }
+
+  fulfillJobPrompt(projectId: string | null, prompt: string, opts: Record<string, unknown> = {}) {
+    const path = projectId
+      ? `/api/v1/projects/${encodeURIComponent(projectId)}/fulfill-prompt`
+      : "/api/v1/projects/fulfill-prompt";
+    return this.post<{ result?: Record<string, unknown> }>(
+      path,
+      { prompt, use_live_model: true, ...opts },
+      `mobile-prompt-${Date.now()}`,
+    );
+  }
+
+  fixProjectLock(projectId: string, lockId: string, fixAction: string, params: Record<string, unknown> = {}) {
+    return this.post<{ result?: Record<string, unknown> }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/locks/fix`,
+      { lock_id: lockId, fix_action: fixAction, params },
+      `mobile-fix-lock-${lockId}-${Date.now()}`,
+    );
+  }
+
+  certifyEmployeeTraining(employeeId: string) {
+    return this.post(
+      `/api/v1/employees/${encodeURIComponent(employeeId)}/certify-training`,
+      {},
+      `mobile-cert-emp-${employeeId}-${Date.now()}`,
+    );
+  }
+
+  activateInvestmentDepartments() {
+    return this.post(
+      "/api/v1/investments/departments/activate",
+      { staff_team: true, place_rooms: true },
+      `mobile-inv-activate-${Date.now()}`,
+    );
+  }
+
+  proposeInvestmentPortfolio(payload: Record<string, unknown>) {
+    return this.post(
+      "/api/v1/investments/portfolios/propose",
+      payload,
+      `mobile-inv-propose-${Date.now()}`,
+    );
+  }
+
+  approvePaperPortfolio(portfolioId: string) {
+    return this.post(
+      `/api/v1/investments/portfolios/${encodeURIComponent(portfolioId)}/approve-paper`,
+      { fetch_live_quotes: true },
+      `mobile-inv-approve-${portfolioId}`,
+    );
+  }
+
+  refreshInvestmentQuotes(portfolioId?: string) {
+    return this.post(
+      "/api/v1/investments/quotes/refresh",
+      portfolioId ? { portfolio_id: portfolioId } : {},
+      `mobile-inv-quotes-${Date.now()}`,
+    );
+  }
+
   pushSubscriptions() {
     return this.get<{ subscriptions: { id: string; endpoint: string; created_at: string; status: string }[] }>(
       "/api/v1/push/subscriptions",

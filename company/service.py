@@ -778,6 +778,7 @@ form.compact { border-top: 1px solid var(--glass-border); margin-top: 0.6rem; pa
 <div class="row" style="justify-content:space-between;align-items:center;margin:0.5rem 0 0;gap:0.5rem">
 <div class="row" style="margin:0;gap:0.5rem;align-items:center">
 <button type="button" class="chip chip-success" id="recruiting-quick-hire-all-btn" data-req-scope="organization.write" disabled>Quick Hire All Available Seats</button>
+<button type="button" class="chip active" id="recruiting-fill-all-open-btn" data-req-scope="organization.write" disabled>Fill All Open Positions</button>
 <span id="recruiting-operating-summary" class="muted" style="font-size:0.79rem"></span>
 </div>
 <div class="row" style="margin:0" role="group" aria-label="Candidate filter">
@@ -4133,6 +4134,7 @@ loadDiagnostics().catch(() => {});
 </script>
 <script src="/static/hq/app-shell.js"></script>
 <script src="/static/hq/app-pages.js"></script>
+<script src="/static/hq/app-investments.js"></script>
 <script src="/static/hq/app-money.js"></script>
 </body>
 </html>
@@ -5646,6 +5648,7 @@ def create_app(
                     domain=str(payload.get("domain") or "software"),
                     platform=str(payload.get("platform") or "esp32"),
                     use_live_model=bool(payload.get("use_live_model", True)),
+                    fulfill_locks=bool(payload.get("fulfill_locks", False)),
                 ),
                 200,
             ),
@@ -6220,6 +6223,42 @@ def create_app(
         scoped(ident, "company.read")
         return company.list_local_repos()
 
+    @app.get("/api/v1/projects/locks")
+    def list_all_project_locks_route(authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        from company.job_unlock import list_all_locked_items
+        return list_all_locked_items(company)
+
+    @app.post("/api/v1/projects/fulfill-prompt")
+    def fulfill_job_prompt_new_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.job_unlock import fulfill_job_prompt
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "projects.fulfill_prompt", **payload},
+            lambda: (
+                fulfill_job_prompt(
+                    company,
+                    ident["principal_id"],
+                    prompt=str(payload.get("prompt") or payload.get("goal") or ""),
+                    project_id=(str(payload.get("project_id") or "").strip() or None),
+                    domain=(str(payload.get("domain") or "").strip() or None),
+                    platform=(str(payload.get("platform") or "").strip() or None),
+                    auto_resume=bool(payload.get("auto_resume", False)),
+                    auto_accept=bool(payload.get("auto_accept", False)),
+                    use_live_model=bool(payload.get("use_live_model", True)),
+                ),
+                200,
+            ),
+        )
+
     @app.get("/api/v1/projects/{project_id}")
     def get_project(project_id: str, authorization: str | None = Header(default=None)):
         ident = principal(authorization)
@@ -6230,6 +6269,154 @@ def create_app(
             return detail
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/v1/projects/{project_id}/locks")
+    def get_project_locks_route(project_id: str, authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        from company.job_unlock import inspect_project_locks
+        try:
+            return inspect_project_locks(company, project_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/projects/{project_id}/locks/fix")
+    def fix_project_lock_route(
+            project_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.job_unlock import fix_project_lock
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "projects.fix_lock", "project_id": project_id, **payload},
+            lambda: (
+                fix_project_lock(
+                    company,
+                    ident["principal_id"],
+                    project_id,
+                    lock_id=str(payload.get("lock_id") or ""),
+                    fix_action=str(payload.get("fix_action") or ""),
+                    params=payload.get("params") if isinstance(payload.get("params"), dict) else payload,
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/projects/{project_id}/fulfill-prompt")
+    def fulfill_job_prompt_existing_route(
+            project_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.job_unlock import fulfill_job_prompt
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "projects.fulfill_prompt", "project_id": project_id, **payload},
+            lambda: (
+                fulfill_job_prompt(
+                    company,
+                    ident["principal_id"],
+                    prompt=str(payload.get("prompt") or payload.get("goal") or ""),
+                    project_id=project_id,
+                    auto_resume=bool(payload.get("auto_resume", False)),
+                    auto_accept=bool(payload.get("auto_accept", False)),
+                    use_live_model=bool(payload.get("use_live_model", True)),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/tasks/{task_id}/request-qc")
+    def request_independent_qc_route(
+            task_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.job_unlock import run_independent_qc_inspection
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "tasks.request_qc", "task_id": task_id, **payload},
+            lambda: (
+                run_independent_qc_inspection(
+                    company,
+                    ident["principal_id"],
+                    task_id,
+                    use_live_model=bool(payload.get("use_live_model", True)),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/learning/{assignment_id}/complete-and-certify")
+    def complete_and_certify_learning_route(
+            assignment_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.job_unlock import complete_and_certify_learning
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "learning.complete_and_certify", "assignment_id": assignment_id, **payload},
+            lambda: (
+                complete_and_certify_learning(
+                    company,
+                    ident["principal_id"],
+                    assignment_id,
+                    url=str(payload.get("url") or ""),
+                    study_summary=str(payload.get("study_summary") or ""),
+                    title=str(payload.get("title") or ""),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/employees/{employee_id}/certify-training")
+    def certify_employee_training_route(
+            employee_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.job_unlock import complete_and_certify_learning
+        def _do():
+            company._hr_or_ceo(ident["principal_id"])
+            due = company.training_due(employee_id)
+            if due:
+                company._assign_training(employee_id, ident["principal_id"])
+            rows = company.db.execute(
+                "SELECT id FROM learning_assignments WHERE learner=? AND status != 'acquired'",
+                (employee_id,),
+            ).fetchall()
+            done = [
+                complete_and_certify_learning(
+                    company,
+                    ident["principal_id"],
+                    r["id"],
+                    study_summary=str(payload.get("study_summary") or ""),
+                )
+                for r in rows
+            ]
+            return {"ok": True, "employee_id": employee_id, "certified": done, "certified_count": len(done)}, 200
+        return run(ident, idempotency_key, {"action": "employee.certify_training", "employee_id": employee_id, **payload}, _do)
 
     @app.post("/api/v1/projects/{project_id}/run-queued")
     def run_project_queued_tasks(
@@ -7681,6 +7868,427 @@ def create_app(
                     ident["principal_id"],
                     profile_id=payload.get("profile_id") or None,
                     focus_notes=str(payload.get("focus_notes") or ""),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/recruiting/fill-all-open-positions")
+    def recruiting_fill_all_open_positions_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.recruiting import fill_all_open_positions
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "recruiting.fill_all_open_positions", **payload},
+            lambda: (
+                fill_all_open_positions(
+                    company,
+                    ident["principal_id"],
+                    department_id=(str(payload.get("department_id") or "").strip() or None),
+                    include_heads=bool(payload.get("include_heads", True)),
+                    include_dormant=bool(payload.get("include_dormant", True)),
+                    use_ai=bool(payload.get("use_ai", True)),
+                    auto_certify_onboarding=bool(payload.get("auto_certify_onboarding", True)),
+                    profile_id=payload.get("profile_id") or None,
+                    focus_notes=str(payload.get("focus_notes") or ""),
+                ),
+                200,
+            ),
+        )
+
+    # ---------------------------------------------------------------- Investments, Paper Learning & Broker/Wallet Connectors
+    @app.get("/api/v1/investments/overview")
+    def investments_overview_route(authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        from company.investments import list_investment_overview
+        return list_investment_overview(company)
+
+    @app.post("/api/v1/investments/departments/activate")
+    def investments_activate_departments_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "organization.write")
+        payload = envelope(ident, body)
+        from company.investments import ensure_investment_departments
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.activate_departments", **payload},
+            lambda: (
+                ensure_investment_departments(
+                    company,
+                    ident["principal_id"],
+                    staff_team=bool(payload.get("staff_team", True)),
+                    place_rooms=bool(payload.get("place_rooms", True)),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/investments/portfolios/propose")
+    def investments_propose_portfolio_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.investments import propose_portfolio
+        cash_cents = (
+            int(payload["starting_cash_cents"])
+            if "starting_cash_cents" in payload and payload["starting_cash_cents"] is not None
+            else int(round(float(payload.get("starting_cash_usd", 100000)) * 100))
+        )
+        raw_syms = payload.get("symbols")
+        if isinstance(raw_syms, str):
+            syms = [s.strip() for s in raw_syms.split(",") if s.strip()]
+        elif isinstance(raw_syms, list):
+            syms = [str(s).strip() for s in raw_syms if str(s).strip()]
+        else:
+            syms = None
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.propose_portfolio", **payload},
+            lambda: (
+                propose_portfolio(
+                    company,
+                    ident["principal_id"],
+                    name=str(payload.get("name") or ""),
+                    strategy_thesis=str(payload.get("strategy_thesis") or ""),
+                    risk_profile=str(payload.get("risk_profile") or "balanced"),
+                    starting_cash_cents=cash_cents,
+                    asset_focus=str(payload.get("asset_focus") or "mixed"),
+                    symbols=syms,
+                    use_live_model=bool(payload.get("use_live_model", True)),
+                ),
+                200,
+            ),
+        )
+
+    @app.get("/api/v1/investments/portfolios/{portfolio_id}")
+    def investments_portfolio_detail_route(portfolio_id: str, authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        from company.investments import portfolio_detail
+        try:
+            return portfolio_detail(company, portfolio_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/investments/portfolios/{portfolio_id}/approve-paper")
+    def investments_approve_paper_route(
+            portfolio_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.investments import approve_and_fund_paper_portfolio
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.approve_paper", "portfolio_id": portfolio_id, **payload},
+            lambda: (
+                approve_and_fund_paper_portfolio(
+                    company,
+                    ident["principal_id"],
+                    portfolio_id,
+                    fetch_live_quotes=bool(payload.get("fetch_live_quotes", False)),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/investments/portfolios/{portfolio_id}/paper-trade")
+    def investments_paper_trade_route(
+            portfolio_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.investments import execute_paper_trade
+        notional_c = (
+            int(payload["notional_cents"])
+            if "notional_cents" in payload and payload["notional_cents"] is not None
+            else (int(round(float(payload["notional_usd"]) * 100)) if payload.get("notional_usd") not in (None, "") else None)
+        )
+        price_c = (
+            int(payload["price_cents"])
+            if "price_cents" in payload and payload["price_cents"] is not None
+            else (int(round(float(payload["price_usd"]) * 100)) if payload.get("price_usd") not in (None, "") else None)
+        )
+        qty_m = int(payload["quantity_micros"]) if payload.get("quantity_micros") not in (None, "") else None
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.paper_trade", "portfolio_id": portfolio_id, **payload},
+            lambda: (
+                execute_paper_trade(
+                    company,
+                    ident["principal_id"],
+                    portfolio_id,
+                    symbol=str(payload.get("symbol") or ""),
+                    side=str(payload.get("side") or "buy"),
+                    asset_class=(str(payload.get("asset_class") or "").strip() or None),
+                    notional_cents=notional_c,
+                    quantity_micros=qty_m,
+                    price_cents=price_c,
+                    rationale=str(payload.get("rationale") or ""),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/investments/portfolios/{portfolio_id}/refine")
+    def investments_refine_route(
+            portfolio_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.investments import refine_portfolio_strategy
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.refine", "portfolio_id": portfolio_id, **payload},
+            lambda: (
+                refine_portfolio_strategy(
+                    company,
+                    ident["principal_id"],
+                    portfolio_id,
+                    notes=str(payload.get("notes") or ""),
+                    use_live_model=bool(payload.get("use_live_model", True)),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/investments/portfolios/{portfolio_id}/risk-review")
+    def investments_risk_review_route(
+            portfolio_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.investments import run_investment_risk_review
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.risk_review", "portfolio_id": portfolio_id, **payload},
+            lambda: (run_investment_risk_review(company, ident["principal_id"], portfolio_id), 200),
+        )
+
+    @app.post("/api/v1/investments/portfolios/{portfolio_id}/qc-audit")
+    def investments_qc_audit_route(
+            portfolio_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.investments import run_investment_qc_audit
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.qc_audit", "portfolio_id": portfolio_id, **payload},
+            lambda: (run_investment_qc_audit(company, ident["principal_id"], portfolio_id), 200),
+        )
+
+    @app.post("/api/v1/investments/portfolios/{portfolio_id}/promote-live")
+    def investments_promote_live_route(
+            portfolio_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        payload = envelope(ident, body)
+        from company.investments import promote_portfolio_to_live
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.promote_live", "portfolio_id": portfolio_id, **payload},
+            lambda: (
+                promote_portfolio_to_live(
+                    company,
+                    ident["principal_id"],
+                    portfolio_id,
+                    connector_id=str(payload.get("connector_id") or ""),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/investments/portfolios/{portfolio_id}/live-orders")
+    def investments_propose_live_order_route(
+            portfolio_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        payload = envelope(ident, body)
+        from company.investments import propose_live_order
+        notional_c = (
+            int(payload["notional_cents"])
+            if "notional_cents" in payload and payload["notional_cents"] is not None
+            else int(round(float(payload.get("notional_usd") or 0) * 100))
+        )
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.propose_live_order", "portfolio_id": portfolio_id, **payload},
+            lambda: (
+                propose_live_order(
+                    company,
+                    ident["principal_id"],
+                    portfolio_id,
+                    connector_id=str(payload.get("connector_id") or ""),
+                    symbol=str(payload.get("symbol") or ""),
+                    side=str(payload.get("side") or "buy"),
+                    asset_class=(str(payload.get("asset_class") or "").strip() or None),
+                    notional_cents=notional_c,
+                    price_cents=(int(payload["price_cents"]) if payload.get("price_cents") not in (None, "") else None),
+                    rationale=str(payload.get("rationale") or ""),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/investments/live-orders/{trade_id}/decide")
+    def investments_decide_live_order_route(
+            trade_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        payload = envelope(ident, body)
+        from company.investments import decide_live_order
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.decide_live_order", "trade_id": trade_id, **payload},
+            lambda: (
+                decide_live_order(
+                    company,
+                    ident["principal_id"],
+                    trade_id,
+                    decision=str(payload.get("decision") or ""),
+                    reason=str(payload.get("reason") or ""),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/investments/quotes/refresh")
+    def investments_refresh_quotes_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.investments import refresh_market_quotes
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.refresh_quotes", **payload},
+            lambda: (
+                refresh_market_quotes(
+                    company,
+                    ident["principal_id"],
+                    portfolio_id=(str(payload.get("portfolio_id") or "").strip() or None),
+                    symbols=(payload.get("symbols") if isinstance(payload.get("symbols"), list) else None),
+                ),
+                200,
+            ),
+        )
+
+    @app.post("/api/v1/investments/quotes/manual")
+    def investments_manual_quotes_route(
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "project.enroll")
+        payload = envelope(ident, body)
+        from company.investments import record_manual_quotes
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.manual_quotes", **payload},
+            lambda: (
+                record_manual_quotes(
+                    company,
+                    ident["principal_id"],
+                    list(payload.get("quotes") or []),
+                    portfolio_id=(str(payload.get("portfolio_id") or "").strip() or None),
+                    source=str(payload.get("source") or "manual"),
+                ),
+                200,
+            ),
+        )
+
+    @app.get("/api/v1/investments/connectors")
+    def investments_connectors_route(authorization: str | None = Header(default=None)):
+        ident = principal(authorization)
+        scoped(ident, "company.read")
+        from company.investments import list_connectors
+        return {"connectors": list_connectors(company)}
+
+    @app.post("/api/v1/investments/connectors/{connector_id}/configure")
+    def investments_configure_connector_route(
+            connector_id: str,
+            body: Command,
+            authorization: str | None = Header(default=None),
+            idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+        ident = principal(authorization)
+        scoped(ident, "company.pause")
+        payload = envelope(ident, body)
+        from company.investments import configure_connector
+        max_order_c = (
+            int(payload["max_order_cents"])
+            if "max_order_cents" in payload and payload["max_order_cents"] is not None
+            else int(round(float(payload.get("max_order_usd", 100)) * 100))
+        )
+        daily_c = (
+            int(payload["daily_limit_cents"])
+            if "daily_limit_cents" in payload and payload["daily_limit_cents"] is not None
+            else int(round(float(payload.get("daily_limit_usd", 500)) * 100))
+        )
+        return run(
+            ident,
+            idempotency_key,
+            {"action": "investments.configure_connector", "connector_id": connector_id, **payload},
+            lambda: (
+                configure_connector(
+                    company,
+                    ident["principal_id"],
+                    connector_id,
+                    enabled=bool(payload.get("enabled", False)),
+                    environment=str(payload.get("environment") or "sandbox"),
+                    max_order_cents=max_order_c,
+                    daily_limit_cents=daily_c,
+                    config=payload.get("config") if isinstance(payload.get("config"), dict) else {},
                 ),
                 200,
             ),
